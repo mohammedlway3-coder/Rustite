@@ -6,5 +6,9 @@ service cloud.firestore {
         && request.auth.uid == userId
         && request.auth.token.email_verified == true;
     }
+    // Password reset challenges are managed only by trusted Cloud Functions.
+    match /passwordResetChallenges/{challengeId} {
+      allow read, write: if false;
+    }
   }
 }
