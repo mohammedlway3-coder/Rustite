@@ -39,6 +39,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.credentials.CredentialManager
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
@@ -792,6 +793,23 @@ browser = WebView(this)
             authOrExplain()?.signOut()
             refresh()
             Toast.makeText(this, "Signed out of Rustite.", Toast.LENGTH_SHORT).show()
+
+            // Also clear Google's provider-side session. Firebase signOut() alone
+            // does not notify Credential Manager, which can leave a stale session
+            // and cause later Google authorization attempts to fail with
+            // "[16] Account reauth failed".
+            lifecycleScope.launch {
+                try {
+                    CredentialManager.create(this@MainActivity)
+                        .clearCredentialState(ClearCredentialStateRequest())
+                } catch (error: Exception) {
+                    recordDevError(
+                        "Google credential sign-out",
+                        "Could not clear Credential Manager session",
+                        error
+                    )
+                }
+            }
         }
         val note = TextView(this).apply {
             text = "Sign-in is optional. Sync requires Firestore to be enabled in Firebase. Google linking is optional and requires the Google provider enabled. Website passwords are not synced."
