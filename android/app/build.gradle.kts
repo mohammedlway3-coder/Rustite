@@ -12,8 +12,8 @@ android {
         applicationId = "dev.rustite.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.1.9"
+        versionCode = 20
+        versionName = "1.2.0"
     }
 
     signingConfigs {
@@ -45,6 +45,7 @@ android {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.9.0"))
     implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-functions")
     implementation("com.google.firebase:firebase-firestore")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
