@@ -671,11 +671,13 @@ browser = WebView(this)
         val register = makeButton("Create account with email", backgroundColor, textColor, 50)
         val signIn = makeButton("Sign in with email", backgroundColor, textColor, 50)
         val verify = makeButton("Resend verification email", backgroundColor, textColor, 50)
+        val forgotPassword = makeButton("Forgot password?", backgroundColor, textColor, 50)
         val googleLink = makeButton("Link Google account (optional)", backgroundColor, textColor, 50)
         val syncNow = makeButton("Sync tabs, bookmarks & settings", accentColor, Color.WHITE, 50)
         val signOut = makeButton("Sign out", backgroundColor, textColor, 50)
         authButtons.addView(register, LinearLayout.LayoutParams(-1, dp(50)))
         authButtons.addView(signIn, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        authButtons.addView(forgotPassword, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         authButtons.addView(verify, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         authButtons.addView(googleLink, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         authButtons.addView(syncNow, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
@@ -698,12 +700,14 @@ browser = WebView(this)
             }
             register.isEnabled = user == null
             signIn.isEnabled = user == null
+            forgotPassword.isEnabled = user == null
             verify.isEnabled = user != null && !user.isEmailVerified
             signOut.isEnabled = user != null
             val googleAlreadyLinked = user?.providerData?.any { it.providerId == "google.com" } == true
             googleLink.isEnabled = user != null && user.isEmailVerified && !googleAlreadyLinked
             register.alpha = if (register.isEnabled) 1f else 0.45f
             signIn.alpha = if (signIn.isEnabled) 1f else 0.45f
+            forgotPassword.alpha = if (forgotPassword.isEnabled) 1f else 0.45f
             verify.alpha = if (verify.isEnabled) 1f else 0.45f
             signOut.alpha = if (signOut.isEnabled) 1f else 0.45f
             googleLink.alpha = if (googleLink.isEnabled) 1f else 0.45f
@@ -774,6 +778,7 @@ browser = WebView(this)
         }
         register.setOnClickListener { credentialsDialog(true) }
         signIn.setOnClickListener { credentialsDialog(false) }
+        forgotPassword.setOnClickListener { showPasswordResetFlow() }
         verify.setOnClickListener {
             val auth = authOrExplain() ?: return@setOnClickListener
             auth.currentUser?.sendEmailVerification()?.addOnCompleteListener { task ->
@@ -799,6 +804,125 @@ browser = WebView(this)
     }
 
 
+
+    private fun showPasswordResetFlow() {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val email = EditText(this).apply {
+            hint = "Account email address"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        fields.addView(email)
+        val requestDialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Forgot Rustite password?")
+            .setMessage("We'll email a six-digit temporary code if a verified Rustite email account exists.")
+            .setView(fields)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Send code", null)
+            .create()
+        requestDialog.setOnShowListener {
+            requestDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val mail = email.text.toString().trim()
+                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(mail).matches()) {
+                    email.error = "Enter a valid email address"
+                    return@setOnClickListener
+                }
+                val sendButton = requestDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                sendButton.isEnabled = false
+                com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+                    .getHttpsCallable("requestPasswordResetCode")
+                    .call(hashMapOf("email" to mail))
+                    .addOnSuccessListener {
+                        requestDialog.dismiss()
+                        showPasswordResetCodeDialog(mail)
+                    }
+                    .addOnFailureListener { error ->
+                        sendButton.isEnabled = true
+                        recordDevError("Password reset", "Could not request reset code", error)
+                        android.widget.Toast.makeText(
+                            this,
+                            "Could not request a reset code right now. Check your connection and try again.",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+            }
+        }
+        requestDialog.show()
+    }
+
+    private fun showPasswordResetCodeDialog(email: String) {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val code = EditText(this).apply {
+            hint = "6-digit email code"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+        }
+        val newPassword = EditText(this).apply {
+            hint = "New password (at least 8 characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val confirmPassword = EditText(this).apply {
+            hint = "Confirm new password"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        fields.addView(code)
+        fields.addView(newPassword)
+        fields.addView(confirmPassword)
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Verify your email")
+            .setMessage("Enter the code sent to $email. It expires in 10 minutes.")
+            .setView(fields)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Reset password", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val enteredCode = code.text.toString().trim()
+                val password = newPassword.text.toString()
+                if (!enteredCode.matches(Regex("\\d{6}"))) {
+                    code.error = "Enter the six-digit code"
+                    return@setOnClickListener
+                }
+                if (password.length < 8 || password.length > 128) {
+                    newPassword.error = "Use 8 to 128 characters"
+                    return@setOnClickListener
+                }
+                if (password != confirmPassword.text.toString()) {
+                    confirmPassword.error = "Passwords do not match"
+                    return@setOnClickListener
+                }
+                val resetButton = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                resetButton.isEnabled = false
+                com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+                    .getHttpsCallable("verifyPasswordResetCode")
+                    .call(hashMapOf("email" to email, "code" to enteredCode, "newPassword" to password))
+                    .addOnSuccessListener {
+                        try {
+                            com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
+                        } catch (_: Exception) { }
+                        dialog.dismiss()
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle("Password updated")
+                            .setMessage("Your Rustite password has been changed. You can now sign in with your new password.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                    .addOnFailureListener { error ->
+                        resetButton.isEnabled = true
+                        recordDevError("Password reset", "Code verification or password update failed", error)
+                        val message = (error as? com.google.firebase.functions.FirebaseFunctionsException)
+                            ?.message ?: "The code could not be verified. Check it or request a new one."
+                        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
+        dialog.show()
+    }
 
     private fun startGoogleAccountLink(button: Button) {
         val auth = try {
