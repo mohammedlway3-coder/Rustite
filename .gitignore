@@ -2,3 +2,7 @@
 *.class
 *.exe
 rustite-app
+
+# Firebase Cloud Functions dependencies
+functions/node_modules/
+functions/.runtimeconfig.json
