@@ -66,6 +66,9 @@ class MainActivity : ComponentActivity() {
     private var selectionMode = false
     private var tabActionPopup: android.widget.PopupWindow? = null
     private var updateReceiverRegistered = false
+    private var unlockedThisLaunch = false
+    private var versionTapCount = 0
+    private var versionTapReset = Handler(Looper.getMainLooper())
     private var accountStatusRefresh: (() -> Unit)? = null
     private var cloudSyncEnabled = false
     private var pendingUpdateDownloadId = -1L
@@ -102,6 +105,10 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!unlockedThisLaunch && prefs.getString("browser_lock_hash", null) != null) {
+            showBrowserUnlockScreen()
+            return
+        }
         cloudSyncEnabled = prefs.getBoolean("cloud_sync_enabled", false)
         window.statusBarColor = backgroundColor
         val updateFilter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
@@ -1182,6 +1189,81 @@ browser.settings.domStorageEnabled = true
         setContentView(browserRoot)
     }
 
+
+    private fun showBrowserUnlockScreen() {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(28), dp(28), dp(28), dp(28)); setBackgroundColor(backgroundColor) }
+        layout.addView(TextView(this).apply { text = "RUSTITE LOCKED"; textSize = 23f; setTextColor(accentColor); gravity = Gravity.CENTER })
+        layout.addView(TextView(this).apply { text = "Enter your local browser password to continue."; textSize = 14f; setTextColor(mutedColor); gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(20)) })
+        val field = EditText(this).apply { hint = "Browser password"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD; setTextColor(textColor); setHintTextColor(mutedColor); background = rounded(panelColor, 12); setPadding(dp(14), dp(12), dp(14), dp(12)) }
+        layout.addView(field, LinearLayout.LayoutParams(-1, dp(52)))
+        layout.addView(makeButton("Unlock browser", accentColor, Color.WHITE, 50).apply {
+            setOnClickListener {
+                val savedSalt = prefs.getString("browser_lock_salt", "").orEmpty()
+                val savedHash = prefs.getString("browser_lock_hash", "").orEmpty()
+                if (securePasswordHash(field.text.toString(), savedSalt) == savedHash) { unlockedThisLaunch = true; recreate() }
+                else Toast.makeText(this@MainActivity, "Password didn't match.", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(12) })
+        setContentView(layout)
+    }
+
+    private fun securePasswordHash(password: String, salt: String): String {
+        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest((salt + password).toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun showBrowserPasswordSetup() {
+        val currentHash = prefs.getString("browser_lock_hash", null)
+        val input = EditText(this).apply { hint = "New password (at least 6 characters)"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(4)); addView(input, LinearLayout.LayoutParams(-1, dp(52))) }
+        val dialog = android.app.AlertDialog.Builder(this).setTitle(if (currentHash == null) "Set browser password" else "Change browser password").setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .setNeutralButton(if (currentHash == null) " " else "Remove lock", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(-1).setOnClickListener {
+                val password = input.text.toString()
+                if (password.length < 6) { input.error = "Use at least 6 characters"; return@setOnClickListener }
+                val saltBytes = ByteArray(16); java.security.SecureRandom().nextBytes(saltBytes)
+                val salt = saltBytes.joinToString("") { "%02x".format(it) }
+                prefs.edit().putString("browser_lock_salt", salt).putString("browser_lock_hash", securePasswordHash(password, salt)).apply()
+                Toast.makeText(this, "Browser password enabled.", Toast.LENGTH_SHORT).show(); dialog.dismiss()
+            }
+            if (currentHash != null) dialog.getButton(-3).setOnClickListener {
+                prefs.edit().remove("browser_lock_hash").remove("browser_lock_salt").apply()
+                Toast.makeText(this, "Browser lock removed.", Toast.LENGTH_SHORT).show(); dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showIconChoices() {
+        val labels = arrayOf("Classic red", "Red flame", "Midnight")
+        val aliases = arrayOf(".LauncherClassic", ".LauncherFlame", ".LauncherMidnight")
+        val current = prefs.getInt("launcher_icon_choice", 0)
+        android.app.AlertDialog.Builder(this).setTitle("Launcher icon").setSingleChoiceItems(labels, current) { dialog, which ->
+            val components = arrayOf("dev.rustite.LauncherClassic", "dev.rustite.LauncherFlame", "dev.rustite.LauncherMidnight")
+            val settings = packageManager
+            try {
+                components.forEachIndexed { i, name -> settings.setComponentEnabledSetting(android.content.ComponentName(this, name), if (i == which) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP) }
+                prefs.edit().putInt("launcher_icon_choice", which).apply()
+                Toast.makeText(this, "Icon updated. Your launcher may refresh shortly.", Toast.LENGTH_LONG).show()
+            } catch (_: Exception) { Toast.makeText(this, "Could not change launcher icon.", Toast.LENGTH_SHORT).show() }
+            dialog.dismiss()
+        }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showAppNameChoices() {
+        val labels = arrayOf("Rustite Browser", "Rustite", "Rustite Red", "Night Browser")
+        val components = arrayOf("dev.rustite.LauncherClassic", "dev.rustite.LauncherFlame", "dev.rustite.LauncherMidnight")
+        android.app.AlertDialog.Builder(this).setTitle("Launcher name").setItems(labels) { _, which ->
+            val alias = if (which == 0 || which == 1) 0 else which - 1
+            components.forEachIndexed { i, name -> packageManager.setComponentEnabledSetting(android.content.ComponentName(this, name), if (i == alias) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP) }
+            prefs.edit().putInt("launcher_name_choice", which).apply()
+            Toast.makeText(this, "Launcher name changed. It may take a moment to update.", Toast.LENGTH_LONG).show()
+        }.setNegativeButton("Cancel", null).show()
+    }
+
     private fun showSettings() {
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1208,6 +1290,30 @@ browser.settings.domStorageEnabled = true
             setOnClickListener { openSecureDnsSettings() }
         }, LinearLayout.LayoutParams(-1, dp(52)))
         note("Android manages system-wide Secure DNS (DNS-over-HTTPS/TLS). Rustite opens its protected system setting; select a provider there to enable it.")
+        heading("CUSTOMIZATION")
+        content.addView(makeButton("Change launcher icon", panelColor, textColor, 50).apply {
+            setOnClickListener { showIconChoices() }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        content.addView(makeButton("Change app name", panelColor, textColor, 50).apply {
+            setOnClickListener { showAppNameChoices() }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        content.addView(makeButton(if (prefs.getString("browser_lock_hash", null) == null) "Set browser password" else "Change / remove browser password", panelColor, textColor, 50).apply {
+            setOnClickListener { showBrowserPasswordSetup() }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        note("Launcher changes may take a moment to appear. Browser password is stored only on this device.")
+        val versionName = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "Unknown" } catch (_: Exception) { "Unknown" }
+        val version = TextView(this).apply {
+            text = "Rustite Browser · v$versionName"
+            textSize = 12f; setTextColor(mutedColor); gravity = Gravity.CENTER
+            setPadding(0, dp(20), 0, dp(16))
+            setOnClickListener {
+                versionTapCount++
+                versionTapReset.removeCallbacksAndMessages(null)
+                versionTapReset.postDelayed({ versionTapCount = 0 }, 1800)
+                if (versionTapCount >= 10) { versionTapCount = 0; showDeveloperConsole() }
+            }
+        }
+        content.addView(version, LinearLayout.LayoutParams(-1, dp(48)))
         heading("APPEARANCE")
         content.addView(TextView(this).apply { text = "Website brightness"; textSize = 14f; setTextColor(textColor) })
         val brightness = android.widget.SeekBar(this).apply {
