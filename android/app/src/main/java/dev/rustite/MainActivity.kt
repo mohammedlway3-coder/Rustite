@@ -14,6 +14,10 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Icon
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -728,6 +732,23 @@ browser.settings.domStorageEnabled = true
         actions.addView(copy, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(6) })
         actions.addView(clear, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(6) })
         screen.addView(actions)
+        val devControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        devControls.addView(makeButton("Clear web cache", panelColor, textColor, 44).apply {
+            setOnClickListener { if (::browser.isInitialized) browser.clearCache(true); Toast.makeText(this@MainActivity, "Web cache cleared.", Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(5) })
+        devControls.addView(makeButton("Reload page", panelColor, textColor, 44).apply {
+            setOnClickListener { if (::browser.isInitialized) browser.loadUrl(browser.url ?: HOME_URL) }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(5) })
+        screen.addView(devControls, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+        val debugToggle = android.widget.Switch(this).apply {
+            text = "Allow WebView remote debugging"; setTextColor(textColor)
+            isChecked = getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
+            setOnCheckedChangeListener { _, enabled ->
+                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).edit().putBoolean("web_debugging", enabled).apply()
+                WebView.setWebContentsDebuggingEnabled(enabled)
+            }
+        }
+        screen.addView(debugToggle)
         val body = TextView(this).apply { textSize = 12f; setTextColor(textColor); typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(dp(12), dp(12), dp(12), dp(12)); background = rounded(panelColor, 12) }
         fun readLogs(): String {
             val logs = try { org.json.JSONArray(getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getString("entries", "[]") ?: "[]") } catch (_: Exception) { org.json.JSONArray() }
@@ -1275,6 +1296,57 @@ browser.settings.domStorageEnabled = true
             }.setNegativeButton("Cancel", null).show()
     }
 
+    private fun beginCustomShortcut() {
+        if (Build.VERSION.SDK_INT < 26) {
+            Toast.makeText(this, "Custom launcher shortcuts require Android 8 or newer.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(pick, 7401)
+    }
+
+    @Deprecated("Legacy activity result retained for compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 7401 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+        val name = EditText(this).apply { hint = "Shortcut name"; setText(prefs.getString("custom_shortcut_name", "Rustite")); setSingleLine(true) }
+        android.app.AlertDialog.Builder(this).setTitle("Name your shortcut").setView(name)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create") { _, _ -> createCustomShortcut(uri, name.text.toString().trim().ifBlank { "Rustite" }) }.show()
+    }
+
+    private fun createCustomShortcut(uri: Uri, label: String) {
+        if (Build.VERSION.SDK_INT < 26) return
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val maxDimension = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            val sample = Integer.highestOneBit((maxDimension / 256).coerceAtLeast(1))
+            val bitmap = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            } ?: throw IllegalStateException("Image could not be opened")
+            val iconBitmap = Bitmap.createScaledBitmap(bitmap, 192, 192, true)
+            val shortcut = ShortcutInfo.Builder(this, "rustite_custom_" + java.lang.System.currentTimeMillis())
+                .setShortLabel(label.take(25)).setLongLabel(label.take(60))
+                .setIcon(Icon.createWithBitmap(iconBitmap))
+                .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW)).build()
+            val manager = getSystemService(ShortcutManager::class.java)
+            if (manager.isRequestPinShortcutSupported) {
+                prefs.edit().putString("custom_shortcut_name", label).putString("custom_shortcut_image_uri", uri.toString()).apply()
+                manager.requestPinShortcut(shortcut, null)
+                Toast.makeText(this, "Shortcut request sent to your launcher.", Toast.LENGTH_LONG).show()
+            } else Toast.makeText(this, "Your launcher does not support pinned shortcuts.", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            Toast.makeText(this, "Could not create shortcut: " + (error.localizedMessage ?: "image error"), Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun showSettings() {
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1308,6 +1380,11 @@ browser.settings.domStorageEnabled = true
         content.addView(makeButton("Change app name", panelColor, textColor, 50).apply {
             setOnClickListener { showAppNameChoices() }
         }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        content.addView(makeButton("Create custom icon + name shortcut", panelColor, textColor, 50).apply {
+            setOnClickListener { beginCustomShortcut() }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        note("This creates a custom home-screen shortcut. Android does not allow replacing the installed app's package icon with an arbitrary image at runtime.")
+
         content.addView(makeButton(if (prefs.getString("browser_lock_hash", null) == null) "Set browser password" else "Change / remove browser password", panelColor, textColor, 50).apply {
             setOnClickListener { showBrowserPasswordSetup() }
         }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
