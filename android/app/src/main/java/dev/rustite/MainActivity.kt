@@ -283,6 +283,8 @@ browser = WebView(this)
                     saveBrowserSession()
                 }
                 offerSavedLogin(url)
+                watchForLoginSubmission(url)
+                uiHandler.postDelayed({ checkLoginSaveResult() }, 2500)
             }
         }
         val pageFrame = FrameLayout(this)
@@ -632,6 +634,79 @@ browser = WebView(this)
 
 
     /** Offer a domain-matched credential only after a user-visible confirmation. */
+    private val savePromptedAccounts = mutableSetOf<String>()
+
+    /** Observe an actual user form submission, then ask only if the page appears to accept it. */
+    @SuppressLint("JavascriptInterface")
+    private fun watchForLoginSubmission(pageUrl: String?) {
+        val uri = try { android.net.Uri.parse(pageUrl ?: return) } catch (_: Exception) { return }
+        if (uri.scheme != "https" || uri.host.isNullOrBlank()) return
+        // If a login is already stored for this site, the existing fill prompt is more useful.
+        if (try { SavedCredentialVault(this).credentialFor(uri.host!!) != null } catch (_: Exception) { false }) return
+
+        val script = """
+            (function(){
+              if(window.__rustiteSaveWatch) return;
+              window.__rustiteSaveWatch=true;
+              document.addEventListener('submit',function(ev){
+                const form=ev.target;
+                if(!form || !form.querySelector) return;
+                const pw=form.querySelector('input[type="password"]');
+                if(!pw) return;
+                const inputs=Array.from(form.querySelectorAll('input'));
+                const user=inputs.find(e=>e!==pw && (e.type==='email'||e.autocomplete==='username'||/user|email|login/i.test(e.name+' '+e.id)));
+                const snapshot={host:location.hostname,url:location.href,username:user?user.value:'',password:pw.value};
+                if(!snapshot.password) return;
+                setTimeout(function(){
+                  try {
+                    const stillHasPassword=!!document.querySelector('input[type="password"]');
+                    const text=(document.body?document.body.innerText:'').toLowerCase();
+                    const positive=/\b(log ?out|sign ?out|my account|welcome|profile|dashboard)\b/.test(text);
+                    const accepted=location.href!==snapshot.url || !stillHasPassword || positive;
+                    if(accepted && location.protocol==='https:' && location.hostname===snapshot.host &&
+                       snapshot.username && snapshot.password) {
+                      window.__rustiteSaveResult=JSON.stringify(snapshot);
+                    }
+                  } catch(e){}
+                },1800);
+              },true);
+            })();
+        """.trimIndent()
+        browser.evaluateJavascript(script, null)
+    }
+
+    private fun checkLoginSaveResult() {
+        browser.evaluateJavascript("window.__rustiteSaveResult || null") { raw ->
+            try {
+                if (raw == null || raw == "null") return@evaluateJavascript
+                val decoded = org.json.JSONTokener(raw).nextValue() as? String ?: return@evaluateJavascript
+                val data = org.json.JSONObject(decoded)
+                val host = data.optString("host").lowercase()
+                val username = data.optString("username")
+                val password = data.optString("password")
+                val page = android.net.Uri.parse(browser.url ?: return@evaluateJavascript)
+                if (page.scheme != "https" || page.host?.lowercase() != host ||
+                    host.isBlank() || username.isBlank() || password.isEmpty()) return@evaluateJavascript
+                val key = "$host|$username"
+                if (!savePromptedAccounts.add(key)) return@evaluateJavascript
+                // Clear the JavaScript result immediately; do not retain it in the page.
+                browser.evaluateJavascript("window.__rustiteSaveResult=null", null)
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Save login for $host?")
+                    .setMessage("Rustite noticed a successful-looking sign-in. Save this username and password in your encrypted on-device Password Manager?")
+                    .setNegativeButton("Not now", null)
+                    .setPositiveButton("Save") { _, _ ->
+                        try {
+                            SavedCredentialVault(this@MainActivity).save(host, username, password)
+                            Toast.makeText(this@MainActivity, "Login saved securely on this device.", Toast.LENGTH_SHORT).show()
+                        } catch (_: Exception) {
+                            Toast.makeText(this@MainActivity, "Could not save this login securely.", Toast.LENGTH_LONG).show()
+                        }
+                    }.show()
+            } catch (_: Exception) { }
+        }
+    }
+
     private fun offerSavedLogin(pageUrl: String?) {
         val uri = try { android.net.Uri.parse(pageUrl ?: return) } catch (_: Exception) { return }
         if (uri.scheme != "https" || uri.host.isNullOrBlank()) return
