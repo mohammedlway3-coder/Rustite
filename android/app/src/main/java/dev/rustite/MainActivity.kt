@@ -204,6 +204,24 @@ browser = WebView(this)
         browser.setBackgroundColor(Color.WHITE)
         browser.settings.javaScriptEnabled = prefs.getBoolean("javascript", true)
         browser.addJavascriptInterface(LoginCaptureBridge(), "RustiteLoginCapture")
+        // Pull-to-refresh is enabled by default and starts only at page top.
+        var pullStartY = 0f
+        var pullRefreshing = false
+        browser.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { pullStartY = event.y; pullRefreshing = false }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (prefs.getBoolean("pull_refresh_enabled", true) && !pullRefreshing &&
+                        browser.scrollY <= 0 && event.y - pullStartY > dp(112)) {
+                        pullRefreshing = true
+                        Toast.makeText(this, "Refreshing page…", Toast.LENGTH_SHORT).show()
+                        browser.reload()
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> pullRefreshing = false
+            }
+            false
+        }
         browser.settings.domStorageEnabled = true
         // Let Chromium reuse its disk/memory cache rather than bypassing it.
         browser.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
@@ -503,7 +521,7 @@ browser = WebView(this)
         entries.add("Secure DNS · Android Private DNS" to { openSecureDnsSettings() })
         entries.add("Bookmark this page" to { addCurrentBookmark() })
         entries.add("Saved bookmarks" to { showBookmarks() })
-        entries.add("Reload page" to { browser.reload() })
+        // Pull down at the top of a page to refresh, keeping the menu uncluttered.
         entries.add("Clear cached files" to { browser.clearCache(true); Toast.makeText(this, "Temporary web cache cleared.", Toast.LENGTH_SHORT).show() })
         entries.add("Home" to { loadHome() })
         entries.add("New tab" to { addTab() })
@@ -886,6 +904,18 @@ browser = WebView(this)
         render()
     }
 
+    private fun styleRustiteDialog(dialog: android.app.AlertDialog) {
+        dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
+            setColor(Color.rgb(17, 17, 21)); cornerRadius = dp(20).toFloat()
+            setStroke(dp(1), Color.rgb(125, 27, 43))
+        })
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(textColor)
+        listOf(android.app.AlertDialog.BUTTON_POSITIVE, android.app.AlertDialog.BUTTON_NEGATIVE,
+            android.app.AlertDialog.BUTTON_NEUTRAL).forEach { which ->
+            dialog.getButton(which)?.setTextColor(if (which == android.app.AlertDialog.BUTTON_POSITIVE) accentColor else mutedColor)
+        }
+    }
+
     private fun showAccountScreen() {
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1020,6 +1050,9 @@ browser = WebView(this)
                 }
             }
             dialog.show()
+            styleRustiteDialog(dialog)
+            email.setTextColor(textColor); email.setHintTextColor(mutedColor)
+            password.setTextColor(textColor); password.setHintTextColor(mutedColor)
         }
         register.setOnClickListener { credentialsDialog(true) }
         signIn.setOnClickListener { credentialsDialog(false) }
@@ -1360,6 +1393,28 @@ browser = WebView(this)
         toggle("JavaScript", "javascript", true) { browser.settings.javaScriptEnabled = it; browser.reload() }
         toggle("Desktop site", "desktop", false) { browser.settings.userAgentString = if (it) android.webkit.WebSettings.getDefaultUserAgent(this).replace(" Mobile", "") else android.webkit.WebSettings.getDefaultUserAgent(this); browser.reload() }
         toggle("Show side tabs", "tabs_visible", true) { tabsVisible = it; tabRail.visibility = if (it) View.VISIBLE else View.GONE }
+        heading("GESTURES")
+        toggle("Pull down to refresh", "pull_refresh_enabled", true)
+        note("Swipe down from the top of a webpage to reload it.")
+        heading("PRIVACY & PERFORMANCE")
+        toggle("Load images", "load_images", true) { browser.settings.loadsImagesAutomatically = it; browser.reload() }
+        toggle("Block third-party cookies", "block_third_party_cookies", true) {
+            if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(browser, !it)
+        }
+        content.addView(makeButton("Clear browsing cookies", panelColor, textColor, 50).apply {
+            setOnClickListener {
+                android.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Clear browsing cookies?")
+                    .setMessage("This may sign you out of websites. Rustite's saved passwords are not deleted.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Clear") { _, _ ->
+                        android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                        android.webkit.CookieManager.getInstance().flush()
+                        Toast.makeText(this@MainActivity, "Website cookies cleared.", Toast.LENGTH_SHORT).show()
+                    }.show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(50)))
+        note("Website cookies and saved Password Manager entries are separate.")
         heading("MORE")
         content.addView(makeButton("Reset settings", Color.rgb(115, 20, 30), Color.WHITE, 50).apply {
             setOnClickListener {
