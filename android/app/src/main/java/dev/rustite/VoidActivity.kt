@@ -173,7 +173,7 @@ class VoidActivity : ComponentActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 260f, y: Float = 260f, w: Int = 420, h: Int = 540) {
+    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540) {
         val card = makeCard(id, "WEBSITE", x, y, w, h)
         val web = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
@@ -194,7 +194,7 @@ class VoidActivity : ComponentActivity() {
         saveBoard()
     }
 
-    private fun addNote(id: String = UUID.randomUUID().toString(), x: Float = 420f, y: Float = 360f,
+    private fun addNote(id: String = UUID.randomUUID().toString(), x: Float = 2760f, y: Float = 2380f,
                         w: Int = 300, h: Int = 260, content: String = "") {
         val card = makeCard(id, "NOTE", x, y, w, h)
         val editor = EditText(this).apply {
@@ -307,8 +307,8 @@ class VoidActivity : ComponentActivity() {
         for (i in 0 until saved.length()) {
             val item = saved.optJSONObject(i) ?: continue
             val id = item.optString("id", UUID.randomUUID().toString())
-            val x = item.optDouble("x", 260.0).toFloat()
-            val y = item.optDouble("y", 260.0).toFloat()
+            val x = item.optDouble("x", 2260.0).toFloat()
+            val y = item.optDouble("y", 2260.0).toFloat()
             val w = item.optInt("w", 420).coerceAtLeast(240)
             val h = item.optInt("h", 540).coerceAtLeast(180)
             when (item.optString("type")) {
