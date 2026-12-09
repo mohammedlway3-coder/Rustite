@@ -91,11 +91,13 @@ class MainActivity : ComponentActivity() {
     }
     private data class TabState(var url: String = "rustite://home", var title: String = "New tab", var icon: Bitmap? = null)
 
-    private val backgroundColor = Color.rgb(7, 7, 9)
-    private val panelColor = Color.rgb(20, 20, 24)
-    private val accentColor = Color.rgb(235, 35, 55)
-    private val textColor = Color.rgb(245, 243, 250)
-    private val mutedColor = Color.rgb(150, 145, 150)
+    private val backgroundColor = Color.rgb(10, 15, 20)
+    private val panelColor = Color.rgb(23, 32, 40)
+    private val accentColor = Color.rgb(69, 214, 190)
+    private val textColor = Color.rgb(237, 245, 248)
+    private val mutedColor = Color.rgb(148, 166, 177)
+    @Volatile private var activePageHost: String = ""
+    private val trackerDomains = setOf("doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagmanager.com", "google-analytics.com", "analytics.google.com", "adservice.google.com", "adnxs.com", "adsrvr.org", "adform.net", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "scorecardresearch.com", "quantserve.com", "hotjar.com", "clarity.ms", "segment.io", "segment.com", "mixpanel.com", "amplitude.com", "branch.io", "appsflyer.com", "adjust.com", "facebook.net", "connect.facebook.net", "pixel.facebook.com", "analytics.twitter.com", "ads-twitter.com", "analytics.tiktok.com", "snap.licdn.com", "ads.linkedin.com", "amazon-adsystem.com", "advertising.com", "pubmatic.com", "openx.net", "rubiconproject.com", "casalemedia.com", "yieldmo.com", "smartadserver.com", "lijit.com", "sharethrough.com", "media.net", "moatads.com", "eyeota.net", "bluekai.com", "demdex.net", "everesttech.net", "rlcdn.com", "bidswitch.net", "contextweb.com", "adroll.com", "track.hubspot.com", "pixel.wp.com", "stats.wp.com", "sentry.io")
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -289,12 +291,18 @@ browser.settings.domStorageEnabled = true
             }
         }
         browser.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
+                val host = request?.url?.host?.lowercase() ?: return null
+                if (!request.isForMainFrame && shouldBlockTracker(host)) return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                return null
+            }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 return uri.scheme?.lowercase() !in listOf("http", "https")
             }
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 pageLoadFailed = false
+                activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
                 resetCraneOverlay()
                 pageOverlay.visibility = View.GONE
                 loadingAnimator?.cancel()
@@ -333,6 +341,7 @@ browser.settings.domStorageEnabled = true
                 }
             }
             override fun onPageFinished(view: WebView?, url: String?) {
+                activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
                 uiHandler.removeCallbacks(showLoadingOverlay)
                 loadingAnimator?.cancel()
                 if (!pageLoadFailed) pageOverlay.visibility = View.GONE
