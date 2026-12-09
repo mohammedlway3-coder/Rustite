@@ -12,7 +12,7 @@ android {
         applicationId = "dev.rustite.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
+        versionCode = System.getenv("RUSTITE_VERSION_CODE")?.toIntOrNull() ?: 22
         versionName = "1.2.2"
     }
 
