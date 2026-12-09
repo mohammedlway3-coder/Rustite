@@ -174,11 +174,16 @@ class VoidActivity : ComponentActivity() {
             settings.domStorageEnabled = true
             settings.loadsImagesAutomatically = prefs.getBoolean("load_images", true)
             settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+            // Match the normal Rustite browser's standard/desktop identity preference.
+            val defaultAgent = android.webkit.WebSettings.getDefaultUserAgent(this@VoidActivity)
+            settings.userAgentString = if (prefs.getBoolean("desktop", false)) defaultAgent.replace(" Mobile", "") else defaultAgent
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             // Rustite WebViews share Android's app-wide CookieManager.
             CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(
+                this, !prefs.getBoolean("block_third_party_cookies", true)
+            )
             webViewClient = WebViewClient()
             webChromeClient = WebChromeClient()
             loadUrl(url)
