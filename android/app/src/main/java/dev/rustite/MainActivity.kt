@@ -1237,31 +1237,34 @@ browser.settings.domStorageEnabled = true
         dialog.show()
     }
 
+    private fun setLauncherCombination(nameIndex: Int, iconIndex: Int) {
+        val selectedName = nameIndex.coerceIn(0, 2)
+        val selectedIcon = iconIndex.coerceIn(0, 2)
+        for (n in 0..2) for (i in 0..2) {
+            val component = android.content.ComponentName(this, "dev.rustite.LauncherN${n}I${i}")
+            packageManager.setComponentEnabledSetting(component, if (n == selectedName && i == selectedIcon) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+        }
+        prefs.edit().putInt("launcher_name_choice", selectedName).putInt("launcher_icon_choice", selectedIcon).apply()
+    }
+
     private fun showIconChoices() {
-        val labels = arrayOf("Classic red", "Red flame", "Midnight")
-        val aliases = arrayOf(".LauncherClassic", ".LauncherFlame", ".LauncherMidnight")
-        val current = prefs.getInt("launcher_icon_choice", 0)
-        android.app.AlertDialog.Builder(this).setTitle("Launcher icon").setSingleChoiceItems(labels, current) { dialog, which ->
-            val components = arrayOf("dev.rustite.LauncherClassic", "dev.rustite.LauncherFlame", "dev.rustite.LauncherMidnight")
-            val settings = packageManager
-            try {
-                components.forEachIndexed { i, name -> settings.setComponentEnabledSetting(android.content.ComponentName(this, name), if (i == which) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP) }
-                prefs.edit().putInt("launcher_icon_choice", which).apply()
-                Toast.makeText(this, "Icon updated. Your launcher may refresh shortly.", Toast.LENGTH_LONG).show()
-            } catch (_: Exception) { Toast.makeText(this, "Could not change launcher icon.", Toast.LENGTH_SHORT).show() }
-            dialog.dismiss()
-        }.setNegativeButton("Cancel", null).show()
+        val labels = arrayOf("Classic red", "Flame", "Midnight")
+        android.app.AlertDialog.Builder(this).setTitle("Launcher icon")
+            .setSingleChoiceItems(labels, prefs.getInt("launcher_icon_choice", 0).coerceIn(0, 2)) { dialog, which ->
+                setLauncherCombination(prefs.getInt("launcher_name_choice", 0), which)
+                Toast.makeText(this, "Icon updated. Launcher refresh may take a moment.", Toast.LENGTH_LONG).show()
+                dialog.dismiss()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun showAppNameChoices() {
-        val labels = arrayOf("Rustite Browser", "Rustite", "Rustite Red", "Night Browser")
-        val components = arrayOf("dev.rustite.LauncherClassic", "dev.rustite.LauncherFlame", "dev.rustite.LauncherMidnight")
-        android.app.AlertDialog.Builder(this).setTitle("Launcher name").setItems(labels) { _, which ->
-            val alias = if (which == 0 || which == 1) 0 else which - 1
-            components.forEachIndexed { i, name -> packageManager.setComponentEnabledSetting(android.content.ComponentName(this, name), if (i == alias) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP) }
-            prefs.edit().putInt("launcher_name_choice", which).apply()
-            Toast.makeText(this, "Launcher name changed. It may take a moment to update.", Toast.LENGTH_LONG).show()
-        }.setNegativeButton("Cancel", null).show()
+        val labels = arrayOf("Rustite Browser", "Rustite", "Rustite Private")
+        android.app.AlertDialog.Builder(this).setTitle("Launcher name")
+            .setSingleChoiceItems(labels, prefs.getInt("launcher_name_choice", 0).coerceIn(0, 2)) { dialog, which ->
+                setLauncherCombination(which, prefs.getInt("launcher_icon_choice", 0))
+                Toast.makeText(this, "Launcher name updated. It may take a moment to refresh.", Toast.LENGTH_LONG).show()
+                dialog.dismiss()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun showSettings() {
