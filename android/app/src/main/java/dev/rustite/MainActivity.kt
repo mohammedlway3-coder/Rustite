@@ -688,7 +688,7 @@ browser = WebView(this)
 
     private fun verifyPendingLoginCapture() {
         val captured = pendingLoginCapture ?: return
-        if (System.currentTimeMillis() - pendingLoginCaptureAt > 30000) {
+        if (System.currentTimeMillis() - pendingLoginCaptureAt > 120000) {
             pendingLoginCapture = null
             return
         }
@@ -712,9 +712,17 @@ browser = WebView(this)
           })($hostJs,$originJs);
         """.trimIndent()
         browser.evaluateJavascript(probe) { result ->
-            if (result != "\"success\"") return@evaluateJavascript
             if (pendingLoginCapture !== captured) return@evaluateJavascript
+            if (result != "\"success\"") {
+                // Multi-step authentication can keep the login form open or change
+                // the page without a full navigation. Retry while the candidate is in memory.
+                uiHandler.postDelayed({
+                    if (pendingLoginCapture === captured) verifyPendingLoginCapture()
+                }, 1600)
+                return@evaluateJavascript
+            }
             pendingLoginCapture = null
+            if (pendingLoginCapture !== captured) return@evaluateJavascript
             val key = "$host|$username"
             if (!savePromptedAccounts.add(key)) return@evaluateJavascript
             android.app.AlertDialog.Builder(this@MainActivity)
