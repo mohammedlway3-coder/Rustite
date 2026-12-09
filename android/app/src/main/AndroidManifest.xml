@@ -9,13 +9,31 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true" />
-        <activity-alias android:name=".LauncherClassic" android:targetActivity=".MainActivity" android:label="Rustite Browser" android:icon="@drawable/ic_launcher" android:enabled="true" android:exported="true">
+        <activity-alias android:name=".LauncherN0I0" android:targetActivity=".MainActivity" android:label="Rustite Browser" android:icon="@drawable/ic_launcher" android:enabled="true" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
-        <activity-alias android:name=".LauncherFlame" android:targetActivity=".MainActivity" android:label="Rustite Red" android:icon="@drawable/ic_launcher_flame" android:enabled="false" android:exported="true">
+        <activity-alias android:name=".LauncherN0I1" android:targetActivity=".MainActivity" android:label="Rustite Browser" android:icon="@drawable/ic_launcher_flame" android:enabled="false" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
-        <activity-alias android:name=".LauncherMidnight" android:targetActivity=".MainActivity" android:label="Night Browser" android:icon="@drawable/ic_launcher_midnight" android:enabled="false" android:exported="true">
+        <activity-alias android:name=".LauncherN0I2" android:targetActivity=".MainActivity" android:label="Rustite Browser" android:icon="@drawable/ic_launcher_midnight" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherN1I0" android:targetActivity=".MainActivity" android:label="Rustite" android:icon="@drawable/ic_launcher" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherN1I1" android:targetActivity=".MainActivity" android:label="Rustite" android:icon="@drawable/ic_launcher_flame" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherN1I2" android:targetActivity=".MainActivity" android:label="Rustite" android:icon="@drawable/ic_launcher_midnight" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherN2I0" android:targetActivity=".MainActivity" android:label="Rustite Private" android:icon="@drawable/ic_launcher" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherN2I1" android:targetActivity=".MainActivity" android:label="Rustite Private" android:icon="@drawable/ic_launcher_flame" android:enabled="false" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".LauncherN2I2" android:targetActivity=".MainActivity" android:label="Rustite Private" android:icon="@drawable/ic_launcher_midnight" android:enabled="false" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
     </application>
