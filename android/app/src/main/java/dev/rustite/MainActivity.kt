@@ -105,6 +105,8 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // recreate() creates a fresh Activity. Carry unlock only in its launch Intent.
+        unlockedThisLaunch = intent.getBooleanExtra("rustite_browser_unlocked", false)
         if (!unlockedThisLaunch && prefs.getString("browser_lock_hash", null) != null) {
             showBrowserUnlockScreen()
             return
@@ -628,7 +630,6 @@ browser.settings.domStorageEnabled = true
     private fun showBrowserMenu(anchor: View) {
         val entries = mutableListOf<Pair<String, () -> Unit>>()
         entries.add("Settings" to { showSettings() })
-        entries.add("Developer Console" to { showDeveloperConsole() })
         entries.add("Rustite account" to { showAccountScreen() })
 
         entries.add("Check for updates" to { checkForUpdates() })
@@ -1200,8 +1201,12 @@ browser.settings.domStorageEnabled = true
             setOnClickListener {
                 val savedSalt = prefs.getString("browser_lock_salt", "").orEmpty()
                 val savedHash = prefs.getString("browser_lock_hash", "").orEmpty()
-                if (securePasswordHash(field.text.toString(), savedSalt) == savedHash) { unlockedThisLaunch = true; recreate() }
-                else Toast.makeText(this@MainActivity, "Password didn't match.", Toast.LENGTH_SHORT).show()
+                if (savedSalt.isNotBlank() && savedHash.isNotBlank() &&
+                    securePasswordHash(field.text.toString(), savedSalt) == savedHash) {
+                    unlockedThisLaunch = true
+                    intent.putExtra("rustite_browser_unlocked", true)
+                    recreate()
+                } else Toast.makeText(this@MainActivity, "Password didn't match.", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(12) })
         setContentView(layout)
