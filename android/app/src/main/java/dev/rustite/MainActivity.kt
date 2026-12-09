@@ -1996,35 +1996,29 @@ browser.settings.domStorageEnabled = true
         Toast.makeText(this, "Checking for Rustite updates…", Toast.LENGTH_SHORT).show()
         Thread {
             try {
-                val connection = java.net.URL("https://api.github.com/repos/mohammedlway3-coder/Rustite/releases/latest")
-                    .openConnection() as java.net.HttpURLConnection
+                val metadataUrl = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite/updates/latest.json?t=${System.currentTimeMillis()}"
+                val connection = java.net.URL(metadataUrl).openConnection() as java.net.HttpURLConnection
                 connection.connectTimeout = 12000
                 connection.readTimeout = 12000
-                connection.setRequestProperty("Accept", "application/vnd.github+json")
                 connection.setRequestProperty("User-Agent", "Rustite-Android")
-                val release = org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                val metadata = org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
                 connection.disconnect()
-                val latestTag = release.optString("tag_name").removePrefix("v")
-                val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
-                if (compareVersions(latestTag, current) <= 0) {
-                    runOnUiThread { Toast.makeText(this, "Rustite is up to date ($current).", Toast.LENGTH_LONG).show() }
+
+                val latestCode = metadata.optLong("versionCode", 0L)
+                val latestName = metadata.optString("versionName", "latest build")
+                val apkUrl = metadata.optString("apkUrl")
+                val packageInfo = packageManager.getPackageInfo(packageName, 0)
+                val installedCode = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()
+                if (latestCode <= 0L || apkUrl.isBlank()) throw IllegalStateException("Latest build metadata is incomplete")
+                if (latestCode <= installedCode) {
+                    runOnUiThread { Toast.makeText(this, "Rustite is up to date (build $installedCode).", Toast.LENGTH_LONG).show() }
                     return@Thread
                 }
-                val assets = release.optJSONArray("assets")
-                var apkUrl: String? = null
-                if (assets != null) for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    if (asset.optString("name").endsWith(".apk", true)) {
-                        apkUrl = asset.optString("browser_download_url")
-                        break
-                    }
-                }
-                if (apkUrl.isNullOrBlank()) throw IllegalStateException("No APK found in the latest release")
                 runOnUiThread {
-                    Toast.makeText(this, "Rustite $latestTag found. Downloading update…", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Rustite $latestName (build $latestCode) found. Downloading…", Toast.LENGTH_LONG).show()
                     val request = DownloadManager.Request(Uri.parse(apkUrl))
-                        .setTitle("Rustite $latestTag")
-                        .setDescription("Downloading Rustite update")
+                        .setTitle("Rustite build $latestCode")
+                        .setDescription("Downloading the latest Rustite build")
                         .setMimeType("application/vnd.android.package-archive")
                         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                         .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "rustite-update.apk")
