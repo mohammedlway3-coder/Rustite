@@ -134,7 +134,7 @@ class VoidActivity : ComponentActivity() {
         board.scaleY = boardScale
     }
 
-    private fun toolButton(label: String, action: () -> Unit) = Button(this).apply {
+    private fun toolButton(label: String, action: (View) -> Unit) = Button(this).apply {
         text = label
         textSize = 10f
         isAllCaps = false
@@ -142,7 +142,7 @@ class VoidActivity : ComponentActivity() {
         background = rounded(panel, 12)
         minWidth = dp(42)
         setPadding(dp(7), 0, dp(7), 0)
-        setOnClickListener { action() }
+        setOnClickListener { action(it) }
     }
 
     private fun promptWebsite() {
