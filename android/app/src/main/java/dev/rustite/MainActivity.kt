@@ -252,7 +252,7 @@ browser = WebView(this)
         browser.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             try {
                 val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
-                    .replace(Regex("[\\\\/:*?\\"<>|]"), "_").take(120)
+                    .replace(Regex("""[\\/:*?"<>|]"""), "_").take(120)
                 val request = DownloadManager.Request(Uri.parse(url))
                     .setTitle(fileName)
                     .setDescription("Downloading from Rustite")
