@@ -494,6 +494,7 @@ browser = WebView(this)
         entries.add("Settings" to { showSettings() })
         entries.add("Developer Console" to { showDeveloperConsole() })
         entries.add("Rustite account" to { showAccountScreen() })
+        entries.add("Password Manager" to { showPasswordManager() })
         entries.add("Check for updates" to { checkForUpdates() })
         entries.add("Secure DNS · Android Private DNS" to { openSecureDnsSettings() })
         entries.add("Bookmark this page" to { addCurrentBookmark() })
@@ -628,6 +629,118 @@ browser = WebView(this)
         }
     }
 
+
+    private fun showPasswordManager() {
+        val vault = SavedCredentialVault(this)
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            setBackgroundColor(backgroundColor)
+        }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(makeButton("‹", panelColor, textColor, 44).apply {
+            contentDescription = "Back to browser"
+            setOnClickListener { restoreBrowserScreen() }
+        })
+        top.addView(TextView(this).apply {
+            text = "  PASSWORD MANAGER"; textSize = 18f; setTextColor(textColor)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        screen.addView(top, LinearLayout.LayoutParams(-1, dp(54)))
+        val intro = TextView(this).apply {
+            text = "Saved logins are encrypted with a key protected by Android Keystore and remain on this device. Only save passwords for sites you trust."
+            textSize = 13f; setTextColor(mutedColor); setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        screen.addView(intro)
+        val add = makeButton("＋ Save a website login", accentColor, Color.WHITE, 50)
+        screen.addView(add, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(14) })
+        val entries = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun render() {
+            entries.removeAllViews()
+            val logins = try { vault.list() } catch (e: Exception) {
+                Toast.makeText(this, "Could not open the encrypted password vault.", Toast.LENGTH_LONG).show()
+                emptyList()
+            }
+            if (logins.isEmpty()) {
+                entries.addView(TextView(this).apply {
+                    text = "No saved website logins yet."
+                    textSize = 14f; setTextColor(textColor); setPadding(dp(8), dp(14), dp(8), dp(14))
+                })
+            }
+            logins.forEach { item ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = rounded(panelColor, 12)
+                }
+                row.addView(TextView(this).apply {
+                    text = item.host; textSize = 14f; setTextColor(accentColor)
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                })
+                row.addView(TextView(this).apply {
+                    text = item.username; textSize = 13f; setTextColor(textColor)
+                    setPadding(0, dp(3), 0, dp(8))
+                })
+                row.addView(makeButton("Delete saved login", backgroundColor, textColor, 42).apply {
+                    textSize = 12f
+                    setOnClickListener {
+                        android.app.AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Delete saved login?")
+                            .setMessage("Remove the encrypted login for ${item.host}? This cannot be undone.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Delete") { _, _ ->
+                                vault.delete(item.id)
+                                render()
+                            }.show()
+                    }
+                })
+                entries.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            }
+        }
+        add.setOnClickListener {
+            val fields = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(8), dp(20), 0)
+            }
+            val website = EditText(this).apply { hint = "Website (https://example.com)" }
+            val username = EditText(this).apply { hint = "Username or email" }
+            val password = EditText(this).apply {
+                hint = "Website password"
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            fields.addView(website); fields.addView(username); fields.addView(password)
+            val dialog = android.app.AlertDialog.Builder(this)
+                .setTitle("Save website login")
+                .setView(fields)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val uri = android.net.Uri.parse(website.text.toString().trim())
+                    if (uri.scheme != "https" || uri.host.isNullOrBlank() ||
+                        username.text.toString().isBlank() || password.text.isNullOrEmpty()) {
+                        website.error = "Use a valid HTTPS website and enter both credentials"
+                        return@setOnClickListener
+                    }
+                    try {
+                        vault.save(uri.host!!, username.text.toString(), password.text.toString())
+                        password.text?.clear()
+                        dialog.dismiss()
+                        render()
+                        Toast.makeText(this, "Login saved in the encrypted local vault.", Toast.LENGTH_SHORT).show()
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "Could not securely save this login on this device.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            dialog.show()
+        }
+        screen.addView(entries, LinearLayout.LayoutParams(-1, -1))
+        setContentView(screen)
+        render()
+    }
 
     private fun showAccountScreen() {
         val screen = LinearLayout(this).apply {
@@ -782,7 +895,7 @@ browser = WebView(this)
 
         }
         val note = TextView(this).apply {
-            text = "Sign-in is optional. Sync requires Firestore to be enabled in Firebase. Google linking is optional and requires the Google provider enabled. Website passwords are not synced."
+            text = "Sign-in is optional. Sync requires Firestore to be enabled in Firebase. Rustite does not use Google account linking. Website passwords are stored separately in the encrypted on-device Password Manager."
             textSize = 12f; setTextColor(mutedColor); setLineSpacing(dp(4).toFloat(), 1f)
             setPadding(dp(4), dp(16), dp(4), 0)
         }
