@@ -130,10 +130,8 @@ class VoidActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.pointerCount > 1 || event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
-            gestureScaleDetector?.onTouchEvent(event)
-            return true
-        }
+        gestureScaleDetector?.onTouchEvent(event)
+        if (event.pointerCount > 1 || event.actionMasked == MotionEvent.ACTION_POINTER_UP) return true
         return super.dispatchTouchEvent(event)
     }
 
