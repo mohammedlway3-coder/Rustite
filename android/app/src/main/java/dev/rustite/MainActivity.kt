@@ -734,6 +734,420 @@ browser.settings.domStorageEnabled = true
 
 
     /** Offer a domain-matched credential only after a user-visible confirmation. */
+    private fun styleRustiteDialog(dialog: android.app.AlertDialog) {
+        dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
+            setColor(Color.rgb(17, 17, 21)); cornerRadius = dp(20).toFloat()
+            setStroke(dp(1), Color.rgb(125, 27, 43))
+        })
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(textColor)
+        listOf(android.app.AlertDialog.BUTTON_POSITIVE, android.app.AlertDialog.BUTTON_NEGATIVE,
+            android.app.AlertDialog.BUTTON_NEUTRAL).forEach { which ->
+            dialog.getButton(which)?.setTextColor(if (which == android.app.AlertDialog.BUTTON_POSITIVE) accentColor else mutedColor)
+        }
+    }
+
+    private fun showAccountScreen() {
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            setBackgroundColor(backgroundColor)
+        }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(makeButton("‹", panelColor, textColor, 44).apply {
+            contentDescription = "Back to browser"
+            setOnClickListener { restoreBrowserScreen() }
+        })
+        top.addView(TextView(this).apply {
+            text = "  RUSTITE ACCOUNT"; textSize = 19f; setTextColor(textColor)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        screen.addView(top, LinearLayout.LayoutParams(-1, dp(54)))
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+            background = rounded(panelColor, 18)
+        }
+        val status = TextView(this).apply {
+            textSize = 13f; setTextColor(accentColor); typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val description = TextView(this).apply {            text = "Create or sign in to your Rustite account with your email and password. Email verification is required for cloud sync. Manage your account and sync tabs, bookmarks, and settings. Website passwords are never synced."
+            textSize = 14f; setTextColor(textColor); setLineSpacing(dp(5).toFloat(), 1f)
+            setPadding(0, dp(12), 0, dp(16))
+        }
+        card.addView(status)
+        card.addView(description)
+        val authButtons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val register = makeButton("Create account with email", backgroundColor, textColor, 50)
+        val signIn = makeButton("Sign in with email", backgroundColor, textColor, 50)
+        val verify = makeButton("Resend verification email", backgroundColor, textColor, 50)
+        val forgotPassword = makeButton("Forgot password?", backgroundColor, textColor, 50)
+        val syncNow = makeButton("Sync tabs, bookmarks & settings", accentColor, Color.WHITE, 50)
+        val signOut = makeButton("Sign out", backgroundColor, textColor, 50)
+        authButtons.addView(register, LinearLayout.LayoutParams(-1, dp(50)))
+        authButtons.addView(signIn, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        authButtons.addView(forgotPassword, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        authButtons.addView(verify, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        authButtons.addView(syncNow, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        authButtons.addView(signOut, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        card.addView(authButtons)
+        screen.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+
+        fun authOrExplain(): com.google.firebase.auth.FirebaseAuth? = try {
+            com.google.firebase.auth.FirebaseAuth.getInstance()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Firebase is not configured yet. Add your Rustite Firebase app config to enable accounts.", Toast.LENGTH_LONG).show()
+            null
+        }
+        fun renderAccountStatus() {
+            val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
+            status.text = when {
+                user == null -> "SIGNED OUT"
+                user.isEmailVerified -> "SIGNED IN · ${user.email ?: "EMAIL ACCOUNT"}"
+                else -> "SIGNED IN · EMAIL NOT VERIFIED"
+            }
+            register.isEnabled = user == null
+            signIn.isEnabled = user == null
+            forgotPassword.isEnabled = user == null
+            verify.isEnabled = user != null && !user.isEmailVerified
+            signOut.isEnabled = user != null
+            register.alpha = if (register.isEnabled) 1f else 0.45f
+            signIn.alpha = if (signIn.isEnabled) 1f else 0.45f
+            forgotPassword.alpha = if (forgotPassword.isEnabled) 1f else 0.45f
+            verify.alpha = if (verify.isEnabled) 1f else 0.45f
+            signOut.alpha = if (signOut.isEnabled) 1f else 0.45f
+        }
+        fun refresh() {
+            val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
+            if (user == null) {
+                renderAccountStatus()
+                return
+            }
+            // Email verification happens outside Rustite. Reload the Firebase user
+            // so isEmailVerified reflects the server's latest account state.
+            user.reload().addOnCompleteListener { renderAccountStatus() }
+        }
+        accountStatusRefresh = { refresh() }
+        fun credentialsDialog(create: Boolean) {
+            val auth = authOrExplain() ?: return
+            val fields = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(8), dp(20), 0)
+            }
+            val email = EditText(this).apply {
+                hint = "Email address"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            }
+            val password = EditText(this).apply {
+                hint = "Password (at least 6 characters)"
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            fields.addView(email)
+            fields.addView(password)
+            val dialog = android.app.AlertDialog.Builder(this)
+                .setTitle(if (create) "Create Rustite account" else "Sign in to Rustite")
+                .setView(fields)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton(if (create) "Create" else "Sign in", null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val mail = email.text.toString().trim()
+                    val pass = password.text.toString()
+                    if (!android.util.Patterns.EMAIL_ADDRESS.matcher(mail).matches() || pass.length < 6) {
+                        Toast.makeText(this, "Enter a valid email and a password of at least 6 characters.", Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    val task = if (create) auth.createUserWithEmailAndPassword(mail, pass)
+                               else auth.signInWithEmailAndPassword(mail, pass)
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                    task.addOnCompleteListener { result ->
+                        dialog.dismiss()
+                        if (result.isSuccessful) {
+                            val user = auth.currentUser
+                            if (create && user != null) {
+                                user.sendEmailVerification().addOnCompleteListener { sent ->
+                                    Toast.makeText(this, if (sent.isSuccessful) "Account created. Check your email to verify it." else "Account created; sign in and request verification again.", Toast.LENGTH_LONG).show()
+                                    refresh()
+                                }
+                            } else {
+                                Toast.makeText(this, if (user?.isEmailVerified == true) "Signed in successfully." else "Signed in. Please verify your email.", Toast.LENGTH_LONG).show()
+                                refresh()
+                            }
+                        } else {
+                            Toast.makeText(this, result.exception?.localizedMessage ?: "Authentication failed.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            dialog.show()
+            styleRustiteDialog(dialog)
+            email.setTextColor(textColor); email.setHintTextColor(mutedColor)
+            password.setTextColor(textColor); password.setHintTextColor(mutedColor)
+        }
+        register.setOnClickListener { credentialsDialog(true) }
+        signIn.setOnClickListener { credentialsDialog(false) }
+        forgotPassword.setOnClickListener { showPasswordResetFlow() }
+        verify.setOnClickListener {
+            val auth = authOrExplain() ?: return@setOnClickListener
+            auth.currentUser?.sendEmailVerification()?.addOnCompleteListener { task ->
+                Toast.makeText(this, if (task.isSuccessful) "Verification email sent." else task.exception?.localizedMessage ?: "Could not send verification email.", Toast.LENGTH_LONG).show()
+            }
+        }
+        syncNow.setOnClickListener { showCloudSyncChoices() }
+        signOut.setOnClickListener {
+            cloudSyncEnabled = false
+            authOrExplain()?.signOut()
+            refresh()
+            Toast.makeText(this, "Signed out of Rustite.", Toast.LENGTH_SHORT).show()
+
+        }
+        val note = TextView(this).apply {
+            text = "Sign-in is optional. Sync requires Firestore to be enabled in Firebase. Rustite does not use Google account linking. Website passwords are stored separately in the encrypted on-device Password Manager."
+            textSize = 12f; setTextColor(mutedColor); setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(dp(4), dp(16), dp(4), 0)
+        }
+        screen.addView(note)
+        setContentView(screen)
+        refresh()
+    }
+
+
+
+    private fun showPasswordResetFlow() {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val email = EditText(this).apply {
+            hint = "Account email address"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        fields.addView(email)
+        val requestDialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Forgot Rustite password?")
+            .setMessage("We'll email a six-digit temporary code if a verified Rustite email account exists.")
+            .setView(fields)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Send code", null)
+            .create()
+        requestDialog.setOnShowListener {
+            requestDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val mail = email.text.toString().trim()
+                if (!android.util.Patterns.EMAIL_ADDRESS.matcher(mail).matches()) {
+                    email.error = "Enter a valid email address"
+                    return@setOnClickListener
+                }
+                val sendButton = requestDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                sendButton.isEnabled = false
+                com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+                    .getHttpsCallable("requestPasswordResetCode")
+                    .call(hashMapOf("email" to mail))
+                    .addOnSuccessListener {
+                        requestDialog.dismiss()
+                        showPasswordResetCodeDialog(mail)
+                    }
+                    .addOnFailureListener { error ->
+                        sendButton.isEnabled = true
+                        recordDevError("Password reset", "Could not request reset code", error)
+                        android.widget.Toast.makeText(
+                            this,
+                            "Could not request a reset code right now. Check your connection and try again.",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+            }
+        }
+        requestDialog.show()
+    }
+
+    private fun showPasswordResetCodeDialog(email: String) {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val code = EditText(this).apply {
+            hint = "6-digit email code"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+        }
+        val newPassword = EditText(this).apply {
+            hint = "New password (at least 8 characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val confirmPassword = EditText(this).apply {
+            hint = "Confirm new password"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        fields.addView(code)
+        fields.addView(newPassword)
+        fields.addView(confirmPassword)
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Verify your email")
+            .setMessage("Enter the code sent to $email. It expires in 10 minutes.")
+            .setView(fields)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Reset password", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val enteredCode = code.text.toString().trim()
+                val password = newPassword.text.toString()
+                if (!enteredCode.matches(Regex("\\d{6}"))) {
+                    code.error = "Enter the six-digit code"
+                    return@setOnClickListener
+                }
+                if (password.length < 8 || password.length > 128) {
+                    newPassword.error = "Use 8 to 128 characters"
+                    return@setOnClickListener
+                }
+                if (password != confirmPassword.text.toString()) {
+                    confirmPassword.error = "Passwords do not match"
+                    return@setOnClickListener
+                }
+                val resetButton = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                resetButton.isEnabled = false
+                com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+                    .getHttpsCallable("verifyPasswordResetCode")
+                    .call(hashMapOf("email" to email, "code" to enteredCode, "newPassword" to password))
+                    .addOnSuccessListener {
+                        try {
+                            com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
+                        } catch (_: Exception) { }
+                        dialog.dismiss()
+                        android.app.AlertDialog.Builder(this)
+                            .setTitle("Password updated")
+                            .setMessage("Your Rustite password has been changed. You can now sign in with your new password.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                    .addOnFailureListener { error ->
+                        resetButton.isEnabled = true
+                        recordDevError("Password reset", "Code verification or password update failed", error)
+                        val message = (error as? com.google.firebase.functions.FirebaseFunctionsException)
+                            ?.message ?: "The code could not be verified. Check it or request a new one."
+                        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun addCurrentBookmark() {
+        val url = normalizedTabUrl(browser.url)
+        if (url == "rustite://home") {
+            Toast.makeText(this, "Open a website before bookmarking it.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val list = try { org.json.JSONArray(prefs.getString("bookmarks", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        for (i in 0 until list.length()) if (list.optJSONObject(i)?.optString("url") == url) {
+            Toast.makeText(this, "Already bookmarked.", Toast.LENGTH_SHORT).show(); return
+        }
+        list.put(org.json.JSONObject().put("url", url).put("title", tabs.getOrNull(activeTab)?.title ?: url))
+        prefs.edit().putString("bookmarks", list.toString()).apply()
+        if (cloudSyncEnabled) scheduleCloudSync()
+        Toast.makeText(this, "Bookmark saved.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showBookmarks() {
+        val list = try { org.json.JSONArray(prefs.getString("bookmarks", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        if (list.length() == 0) { Toast.makeText(this, "No saved bookmarks yet.", Toast.LENGTH_SHORT).show(); return }
+        val titles = Array(list.length()) { i -> list.optJSONObject(i)?.optString("title", "Saved page") ?: "Saved page" }
+        android.app.AlertDialog.Builder(this).setTitle("Rustite bookmarks").setItems(titles) { _, index ->
+            val url = list.optJSONObject(index)?.optString("url").orEmpty()
+            if (url.startsWith("https://") || url.startsWith("http://")) navigate(url)
+        }.setNegativeButton("Close", null).show()
+    }
+
+    private fun showCloudSyncChoices() {
+        val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
+        if (user == null || !user.isEmailVerified) {
+            Toast.makeText(this, "Sign in and verify your email before syncing.", Toast.LENGTH_LONG).show(); return
+        }
+        val choices = arrayOf("Upload this device to cloud", "Restore cloud data to this device")
+        android.app.AlertDialog.Builder(this).setTitle("Rustite cloud sync").setItems(choices) { _, choice ->
+            cloudSyncEnabled = true
+            if (choice == 0) uploadCloudData() else restoreCloudData()
+        }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun cloudPayload(): Map<String, Any> {
+        val settings = org.json.JSONObject()
+        listOf("brightness", "search_engine", "javascript", "desktop", "tabs_visible").forEach { key ->
+            if (prefs.contains(key)) settings.put(key, prefs.all[key])
+        }
+        return mapOf(
+            "session_tabs" to (prefs.getString("session_tabs", "[]") ?: "[]"),
+            "session_active_tab" to prefs.getInt("session_active_tab", 0),
+            "bookmarks" to (prefs.getString("bookmarks", "[]") ?: "[]"),
+            "settings_json" to settings.toString(),
+            "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+        )
+    }
+
+    private fun cloudDocument() = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        .collection("rustiteUsers").document(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser!!.uid)
+
+    private fun uploadCloudData(showMessage: Boolean = true) {
+        try {
+            cloudDocument().set(cloudPayload()).addOnSuccessListener {
+                prefs.edit().putBoolean("cloud_sync_enabled", true).apply()
+                cloudSyncEnabled = true
+                if (showMessage) Toast.makeText(this, "Rustite data uploaded. Sync is enabled on this device.", Toast.LENGTH_LONG).show()
+            }.addOnFailureListener { error ->
+                if (showMessage) Toast.makeText(this, "Cloud upload failed: ${error.localizedMessage ?: "check Firestore setup"}", Toast.LENGTH_LONG).show()
+            }
+        } catch (error: Exception) {
+            if (showMessage) Toast.makeText(this, "Cloud sync unavailable: ${error.localizedMessage ?: "Firebase setup needed"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun restoreCloudData() {
+        try {
+            cloudDocument().get().addOnSuccessListener { document ->
+                if (!document.exists()) {
+                    Toast.makeText(this, "No cloud backup exists yet. Choose Upload this device first.", Toast.LENGTH_LONG).show(); return@addOnSuccessListener
+                }
+                prefs.edit()
+                    .putString("session_tabs", document.getString("session_tabs") ?: "[]")
+                    .putInt("session_active_tab", (document.getLong("session_active_tab") ?: 0L).toInt())
+                    .putString("bookmarks", document.getString("bookmarks") ?: "[]")
+                    .apply()
+                try {
+                    val settings = org.json.JSONObject(document.getString("settings_json") ?: "{}")
+                    val edit = prefs.edit()
+                    listOf("brightness", "search_engine", "javascript", "desktop", "tabs_visible").forEach { key ->
+                        if (settings.has(key)) when (val value = settings.get(key)) {
+                            is Boolean -> edit.putBoolean(key, value)
+                            is Number -> edit.putFloat(key, value.toFloat())
+                            is String -> edit.putString(key, value)
+                        }
+                    }
+                    edit.putBoolean("cloud_sync_enabled", true).apply()
+                } catch (_: Exception) { }
+                cloudSyncEnabled = true
+                restoreBrowserSession()
+                if (tabs.isEmpty()) tabs.add(TabState())
+                activeTab = activeTab.coerceIn(0, tabs.lastIndex)
+                loadTabAt(activeTab)
+                Toast.makeText(this, "Cloud data restored to this device.", Toast.LENGTH_LONG).show()
+            }.addOnFailureListener { error ->
+                Toast.makeText(this, "Cloud restore failed: ${error.localizedMessage ?: "check Firestore setup"}", Toast.LENGTH_LONG).show()
+            }
+        } catch (error: Exception) {
+            Toast.makeText(this, "Cloud sync unavailable: ${error.localizedMessage ?: "Firebase setup needed"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val cloudSyncHandler = Handler(Looper.getMainLooper())
+    private val cloudSyncRunnable = Runnable { uploadCloudData(showMessage = false) }
+    private fun scheduleCloudSync() {
+        if (!cloudSyncEnabled) return
+        val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
+        if (user == null || !user.isEmailVerified) return
+        cloudSyncHandler.removeCallbacks(cloudSyncRunnable)
+        cloudSyncHandler.postDelayed(cloudSyncRunnable, 1800)
+    }
+
     private fun restoreBrowserScreen() {
         accountStatusRefresh = null
         setContentView(browserRoot)
