@@ -456,7 +456,7 @@ browser.settings.domStorageEnabled = true
     }
 
     private fun showTabActionPopup() {
-        if (tabs.isEmpty() || selectedTabs.isEmpty()) return
+        if (tabs.isEmpty()) return
         tabActionPopup?.dismiss()
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -468,7 +468,7 @@ browser.settings.domStorageEnabled = true
             }
         }
         card.addView(TextView(this).apply {
-            text = "TAB ACTIONS  ·  " + selectedTabs.size + " SELECTED"
+            text = "TAB CONTROL  ·  " + selectedTabs.size + " SELECTED"
             textSize = 10f
             setTextColor(accentColor)
             setPadding(dp(6), dp(2), dp(6), dp(8))
@@ -482,18 +482,25 @@ browser.settings.domStorageEnabled = true
                 }
             }, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(6) })
         }
+        action("＋  New tab") { addTab() }
+        action("Restore recently closed tab") { restoreLastClosedTab() }
+        action(if (tabsVisible) "Hide side tabs" else "Show side tabs") { toggleTabs() }
+        action("Tab groups") { showTabGroups() }
         action("Select all tabs") {
             selectedTabs.clear()
             selectedTabs.addAll(tabs.indices)
+            selectionMode = true
             refreshTabRail()
             showTabActionPopup()
         }
-        action("Close selected") { closeSelectedTabs() }
-        action("Close other tabs") { closeOtherTabs() }
-        action("Cancel selection") {
-            selectionMode = false
-            selectedTabs.clear()
-            refreshTabRail()
+        if (selectedTabs.isNotEmpty()) {
+            action("Close selected (" + selectedTabs.size + ")") { closeSelectedTabs() }
+            action("Close other tabs") { closeOtherTabs() }
+            action("Clear selection") {
+                selectionMode = false
+                selectedTabs.clear()
+                refreshTabRail()
+            }
         }
         val popup = android.widget.PopupWindow(card, dp(220), -2, false).apply {
             isOutsideTouchable = false
@@ -675,13 +682,10 @@ browser.settings.domStorageEnabled = true
         entries.add("Bookmark this page" to { addCurrentBookmark() })
         entries.add("Saved bookmarks" to { showBookmarks() })
         entries.add("Homepage shortcuts" to { showHomeShortcutsManager() })
+        entries.add("Tab management popup" to { showTabActionPopup() })
         entries.add("Downloads" to { showDownloads() })
-        entries.add("Restore recently closed tab" to { restoreLastClosedTab() })
         entries.add("Home" to { loadHome() })
-        entries.add("New tab" to { addTab() })
-        entries.add((if (tabsVisible) "Hide side tabs" else "Show side tabs") to { toggleTabs() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
-        entries.add("Tab groups" to { showTabGroups() })
         entries.add("Site controls" to { showSiteControls() })
         entries.add("Protection report" to { showSiteProtectionDialog() })
         entries.add("Settings" to { showSettings() })
@@ -691,12 +695,6 @@ browser.settings.domStorageEnabled = true
             val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, browser.url ?: HOME_URL) }
             startActivity(Intent.createChooser(share, "Share page"))
         })
-        if (selectionMode) {
-            entries.add("Select all tabs" to { selectedTabs.clear(); selectedTabs.addAll(tabs.indices); refreshTabRail(); showTabActionPopup() })
-            entries.add("Close selected (" + selectedTabs.size + ")" to { closeSelectedTabs() })
-            entries.add("Close other tabs" to { closeOtherTabs() })
-            entries.add("Cancel selection" to { selectionMode = false; selectedTabs.clear(); dismissTabActionPopup(); refreshTabRail() })
-        }
 
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
