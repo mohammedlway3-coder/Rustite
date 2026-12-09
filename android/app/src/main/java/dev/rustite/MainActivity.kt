@@ -44,6 +44,8 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.Collections
 
 /** Rustite Android browser with a dark, neon-accented gaming-browser aesthetic. */
 class MainActivity : ComponentActivity() {
@@ -104,6 +106,8 @@ class MainActivity : ComponentActivity() {
     private val textColor = Color.rgb(237, 245, 248)
     private val mutedColor = Color.rgb(160, 145, 150)
     @Volatile private var activePageHost: String = ""
+    private val blockedRequestsThisPage = AtomicInteger(0)
+    private val blockedDomainsThisPage = Collections.synchronizedSet(mutableSetOf<String>())
     private val trackerDomains = setOf("doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagmanager.com", "google-analytics.com", "analytics.google.com", "adservice.google.com", "adnxs.com", "adsrvr.org", "adform.net", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "scorecardresearch.com", "quantserve.com", "hotjar.com", "clarity.ms", "segment.io", "segment.com", "mixpanel.com", "amplitude.com", "branch.io", "appsflyer.com", "adjust.com", "facebook.net", "connect.facebook.net", "pixel.facebook.com", "analytics.twitter.com", "ads-twitter.com", "analytics.tiktok.com", "snap.licdn.com", "ads.linkedin.com", "amazon-adsystem.com", "advertising.com", "pubmatic.com", "openx.net", "rubiconproject.com", "casalemedia.com", "yieldmo.com", "smartadserver.com", "lijit.com", "sharethrough.com", "media.net", "moatads.com", "eyeota.net", "bluekai.com", "demdex.net", "everesttech.net", "rlcdn.com", "bidswitch.net", "contextweb.com", "adroll.com", "track.hubspot.com", "pixel.wp.com", "stats.wp.com", "sentry.io")
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -310,7 +314,11 @@ browser.settings.domStorageEnabled = true
         browser.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
                 val host = request?.url?.host?.lowercase() ?: return null
-                if (!request.isForMainFrame && shouldBlockTracker(host)) return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                if (!request.isForMainFrame && shouldBlockTracker(host)) {
+                    blockedRequestsThisPage.incrementAndGet()
+                    blockedDomainsThisPage.add(host)
+                    return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                }
                 return null
             }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -320,6 +328,8 @@ browser.settings.domStorageEnabled = true
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 pageLoadFailed = false
                 activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+                blockedRequestsThisPage.set(0)
+                blockedDomainsThisPage.clear()
                 resetCraneOverlay()
                 pageOverlay.visibility = View.GONE
                 loadingAnimator?.cancel()
@@ -592,12 +602,25 @@ browser.settings.domStorageEnabled = true
         val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet())?.toMutableSet() ?: mutableSetOf()
         val excepted = host in exceptions
         val enabled = prefs.getBoolean("ad_block_enabled", true)
-        val choices = arrayOf(if (enabled) "Turn off blocking" else "Turn on blocking", if (excepted) "Enable protection on this site" else "Disable protection on this site", "Privacy settings")
+        val blockedCount = blockedRequestsThisPage.get()
+        val choices = arrayOf(
+            if (enabled) "Turn off blocking" else "Turn on blocking",
+            if (excepted) "Enable protection on this site" else "Disable protection on this site",
+            "Privacy settings",
+            "Blocked this page: $blockedCount requests · View domains"
+        )
         android.app.AlertDialog.Builder(this).setTitle("Site protection · $host").setItems(choices) { _, choice ->
             when (choice) {
                 0 -> { prefs.edit().putBoolean("ad_block_enabled", !enabled).apply(); browser.reload() }
                 1 -> { if (excepted) exceptions.remove(host) else exceptions.add(host); prefs.edit().putStringSet("ad_block_site_exceptions", exceptions.toSet()).apply(); browser.reload() }
                 2 -> showSettings()
+                3 -> {
+                    val domains = synchronized(blockedDomainsThisPage) { blockedDomainsThisPage.toList().sorted() }
+                    val report = if (domains.isEmpty()) "No known ad/tracker domains have been blocked on this page during this load." else
+                        "Blocked $blockedCount requests from ${domains.size} domain(s):\n\n" + domains.joinToString("\n")
+                    android.app.AlertDialog.Builder(this).setTitle("Rustite protection report").setMessage(report)
+                        .setPositiveButton("Close", null).show()
+                }
             }
         }.show()
     }
