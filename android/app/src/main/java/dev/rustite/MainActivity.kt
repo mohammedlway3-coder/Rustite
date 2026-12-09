@@ -594,8 +594,7 @@ browser.settings.domStorageEnabled = true
         android.app.AlertDialog.Builder(this).setTitle("Browser windows").setItems(choices.toTypedArray()) { _, selected ->
             if (selected == choices.lastIndex) createBrowserWindow() else {
                 val chosen = windows.optJSONObject(selected) ?: return@setItems
-                if (chosen.optString("id") != activeId) switchBrowserWindow(chosen)
-                else manageBrowserWindow(chosen)
+                manageBrowserWindow(chosen)
             }
         }.setNegativeButton("Done", null).show()
     }
@@ -627,8 +626,11 @@ browser.settings.domStorageEnabled = true
     }
 
     private fun manageBrowserWindow(item: org.json.JSONObject) {
-        android.app.AlertDialog.Builder(this).setTitle(item.optString("name")).setItems(arrayOf("Rename", "Close")) { _, action ->
+        android.app.AlertDialog.Builder(this).setTitle(item.optString("name")).setItems(arrayOf("Switch to this window", "Rename", "Close")) { _, action ->
             if (action == 0) {
+                if (item.optString("id") != prefs.getString("active_browser_window", "")) switchBrowserWindow(item)
+                else showWindowManager()
+            } else if (action == 1) {
                 val field = EditText(this).apply { setText(item.optString("name")); setSingleLine(true) }
                 android.app.AlertDialog.Builder(this).setTitle("Rename window").setView(field).setPositiveButton("Save") { _, _ ->
                     val name = field.text.toString().trim().take(36)
