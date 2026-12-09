@@ -283,7 +283,7 @@ class VoidActivity : ComponentActivity() {
         }
         val imageScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            addView(imageStrip, HorizontalScrollView.LayoutParams(-2, -2))
+            addView(imageStrip, ViewGroup.LayoutParams(-2, -2))
         }
         val addImage = toolButton("＋ Image") {
             pendingImageNoteId = id
