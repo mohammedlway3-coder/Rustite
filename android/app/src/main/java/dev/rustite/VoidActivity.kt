@@ -197,7 +197,7 @@ class VoidActivity : ComponentActivity() {
                     val pullDistance = event.rawY - refreshStartY
                     if (!refreshTriggered && pullDistance > dp(90) && !view.canScrollVertically(-1)) {
                         refreshTriggered = true
-                        view.post { web.reload() }
+                        view.post { (view as? WebView)?.reload() }
                     }
                 }
             }
