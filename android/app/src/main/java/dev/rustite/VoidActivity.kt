@@ -11,6 +11,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -70,8 +71,6 @@ class VoidActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
         top.addView(toolButton("＋ Website") { promptWebsite() })
         top.addView(toolButton("＋ Note") { addNote() })
-        top.addView(toolButton("−") { zoomBy(.85f) })
-        top.addView(toolButton("+") { zoomBy(1.18f) })
         top.addView(toolButton("Browser") { finish() })
         root.addView(top, LinearLayout.LayoutParams(-1, dp(60)))
         viewport = FrameLayout(this).apply { setBackgroundColor(bg) }
@@ -93,13 +92,14 @@ class VoidActivity : ComponentActivity() {
         }
         val scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val focusScreenX = boardX + detector.focusX * boardScale
-                val focusScreenY = boardY + detector.focusY * boardScale
+                val focusX = detector.focusX
+                val focusY = detector.focusY
                 val old = boardScale
-                boardScale = (boardScale * detector.scaleFactor).coerceIn(.45f, 2.2f)
+                boardScale = (boardScale * detector.scaleFactor).coerceIn(.35f, 3.0f)
                 val ratio = boardScale / old
-                boardX = focusScreenX - (focusScreenX - boardX) * ratio
-                boardY = focusScreenY - (focusScreenY - boardY) * ratio
+                // Keep the point between the user's fingers anchored while zooming.
+                boardX = focusX - (focusX - boardX) * ratio
+                boardY = focusY - (focusY - boardY) * ratio
                 applyBoardTransform()
                 return true
             }
@@ -128,17 +128,6 @@ class VoidActivity : ComponentActivity() {
         board.translationY = boardY
         board.scaleX = boardScale
         board.scaleY = boardScale
-    }
-
-    private fun zoomBy(factor: Float) {
-        val old = boardScale
-        boardScale = (boardScale * factor).coerceIn(.45f, 2.2f)
-        val cx = viewport.width / 2f
-        val cy = viewport.height / 2f
-        val ratio = boardScale / old
-        boardX = cx - (cx - boardX) * ratio
-        boardY = cy - (cy - boardY) * ratio
-        applyBoardTransform()
     }
 
     private fun toolButton(label: String, action: () -> Unit) = Button(this).apply {
@@ -177,11 +166,15 @@ class VoidActivity : ComponentActivity() {
         val card = makeCard(id, "WEBSITE", x, y, w, h)
         val web = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
-            settings.javaScriptEnabled = true
+            settings.javaScriptEnabled = prefs.getBoolean("javascript", true)
             settings.domStorageEnabled = true
-            settings.loadsImagesAutomatically = true
+            settings.loadsImagesAutomatically = prefs.getBoolean("load_images", true)
+            settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            // Rustite WebViews share Android's app-wide CookieManager.
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webViewClient = WebViewClient()
             webChromeClient = WebChromeClient()
             loadUrl(url)
@@ -329,6 +322,7 @@ class VoidActivity : ComponentActivity() {
 
     override fun onPause() {
         saveBoard()
+        CookieManager.getInstance().flush()
         webViews.forEach { it.onPause() }
         super.onPause()
     }
