@@ -149,6 +149,26 @@ class MainActivity : ComponentActivity() {
                 } else false
             }
         }
+        address.setOnLongClickListener { anchor ->
+            val popup = PopupMenu(this, anchor)
+            popup.menu.add("Paste and go").setOnMenuItemClickListener {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val pasted = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+                if (pasted.isNotBlank()) navigate(pasted)
+                true
+            }
+            popup.menu.add("Copy current link").setOnMenuItemClickListener {
+                val current = browser.url.orEmpty()
+                if (current.startsWith("http")) {
+                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Page link", current))
+                    Toast.makeText(this, "Link copied.", Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
+            popup.show()
+            true
+        }
         toolbar.addView(address, LinearLayout.LayoutParams(0, dp(46), 1f).apply {
             setMargins(dp(7), 0, dp(7), 0)
         })
@@ -229,6 +249,26 @@ browser = WebView(this)
         if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(browser, !prefs.getBoolean("block_third_party_cookies", true))
         browser.settings.allowFileAccess = false
         browser.settings.allowContentAccess = false
+        browser.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            try {
+                val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    .replace(Regex("[\\\\/:*?\\"<>|]"), "_").take(120)
+                val request = DownloadManager.Request(Uri.parse(url))
+                    .setTitle(fileName)
+                    .setDescription("Downloading from Rustite")
+                    .setMimeType(mimeType)
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setAllowedOverMetered(true)
+                    .setAllowedOverRoaming(false)
+                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
+                android.webkit.CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+                (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+                Toast.makeText(this, "Download started: " + fileName, Toast.LENGTH_LONG).show()
+            } catch (error: Exception) {
+                Toast.makeText(this, "Could not start download: " + (error.localizedMessage ?: "unsupported file"), Toast.LENGTH_LONG).show()
+            }
+        }
         browser.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 progress.progress = newProgress
@@ -522,6 +562,9 @@ browser = WebView(this)
         entries.add("Secure DNS · Android Private DNS" to { openSecureDnsSettings() })
         entries.add("Bookmark this page" to { addCurrentBookmark() })
         entries.add("Saved bookmarks" to { showBookmarks() })
+        entries.add("Homepage shortcuts" to { showHomeShortcutsManager() })
+        entries.add("Downloads" to { showDownloads() })
+        entries.add("Restore recently closed tab" to { restoreLastClosedTab() })
         // Pull down at the top of a page to refresh, keeping the menu uncluttered.
         entries.add("Clear cached files" to { browser.clearCache(true); Toast.makeText(this, "Temporary web cache cleared.", Toast.LENGTH_SHORT).show() })
         entries.add("Home" to { loadHome() })
@@ -1529,13 +1572,176 @@ browser = WebView(this)
         return 0
     }
 
+    private fun homeShortcutMarkup(): String {
+        val defaults = listOf(
+            Triple("YouTube", "https://www.youtube.com", "▶"),
+            Triple("Twitch", "https://www.twitch.tv", "◉"),
+            Triple("Discord", "https://discord.com", "◈"),
+            Triple("Reddit", "https://www.reddit.com", "◎"),
+            Triple("GitHub", "https://github.com", "⌘"),
+            Triple("Wikipedia", "https://www.wikipedia.org", "✦")
+        )
+        val saved = try { org.json.JSONArray(prefs.getString("home_shortcuts", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        val shortcuts = if (saved.length() == 0) defaults else (0 until saved.length()).mapNotNull { i ->
+            val item = saved.optJSONObject(i) ?: return@mapNotNull null
+            val label = item.optString("title").take(24)
+            val url = item.optString("url")
+            if (label.isBlank() || (!url.startsWith("https://") && !url.startsWith("http://"))) null
+            else Triple(label, url, "↗")
+        }
+        return shortcuts.joinToString("") { item ->
+            """<a class="tile" href="${htmlEscape(item.second)}"><span class="icon">${htmlEscape(item.third)}</span>${htmlEscape(item.first)}</a>"""
+        }
+    }
+
+    private fun htmlEscape(value: String): String = value
+        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\\", "&#92;").replace("\"", "&quot;").replace("'", "&#39;")
+
+    private fun showHomeShortcutsManager() {
+        val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)); setBackgroundColor(backgroundColor) }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(makeButton("‹", panelColor, textColor, 44).apply { setOnClickListener { restoreBrowserScreen() } })
+        header.addView(TextView(this).apply { text = "  HOMEPAGE SHORTCUTS"; textSize = 17f; setTextColor(textColor) })
+        screen.addView(header)
+        screen.addView(TextView(this).apply {
+            text = "Add favorite websites to Rustite Home. Removing all custom shortcuts restores the defaults."
+            textSize = 12f; setTextColor(mutedColor); setPadding(0, dp(12), 0, dp(12))
+        })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun render() {
+            list.removeAllViews()
+            val saved = try { org.json.JSONArray(prefs.getString("home_shortcuts", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+            if (saved.length() == 0) list.addView(TextView(this@MainActivity).apply { text = "Using default Rustite shortcuts."; setTextColor(mutedColor); textSize = 13f })
+            for (i in 0 until saved.length()) {
+                val item = saved.optJSONObject(i) ?: continue
+                val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(4), dp(6), dp(4)); background = rounded(panelColor, 12) }
+                row.addView(TextView(this@MainActivity).apply {
+                    text = item.optString("title") + "\n" + item.optString("url")
+                    textSize = 12f; setTextColor(textColor)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(makeButton("Remove", backgroundColor, textColor, 76).apply {
+                    textSize = 11f
+                    setOnClickListener {
+                        val updated = org.json.JSONArray()
+                        for (j in 0 until saved.length()) if (j != i) updated.put(saved.get(j))
+                        prefs.edit().putString("home_shortcuts", updated.toString()).apply()
+                        render()
+                    }
+                })
+                list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+            }
+        }
+        screen.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        screen.addView(makeButton("＋ Add website shortcut", accentColor, Color.WHITE, 50).apply {
+            setOnClickListener {
+                val fields = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), 0) }
+                val title = EditText(this@MainActivity).apply { hint = "Shortcut name" }
+                val url = EditText(this@MainActivity).apply { hint = "https://example.com"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI }
+                fields.addView(title); fields.addView(url)
+                val dialog = android.app.AlertDialog.Builder(this@MainActivity).setTitle("Add homepage shortcut").setView(fields)
+                    .setNegativeButton("Cancel", null).setPositiveButton("Add", null).create()
+                dialog.setOnShowListener {
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val label = title.text.toString().trim()
+                        val parsed = Uri.parse(url.text.toString().trim())
+                        if (label.isBlank() || (parsed.scheme != "https" && parsed.scheme != "http") || parsed.host.isNullOrBlank()) {
+                            url.error = "Enter a name and valid HTTP or HTTPS address"; return@setOnClickListener
+                        }
+                        val updated = try { org.json.JSONArray(prefs.getString("home_shortcuts", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+                        if (updated.length() >= 18) { Toast.makeText(this@MainActivity, "Maximum 18 shortcuts.", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                        if ((0 until updated.length()).any { updated.optJSONObject(it)?.optString("url") == parsed.toString() }) {
+                            url.error = "Shortcut already exists"; return@setOnClickListener
+                        }
+                        updated.put(org.json.JSONObject().put("title", label.take(24)).put("url", parsed.toString()))
+                        prefs.edit().putString("home_shortcuts", updated.toString()).apply()
+                        dialog.dismiss(); render()
+                    }
+                }
+                dialog.show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(10) })
+        screen.addView(makeButton("Open Rustite Home", panelColor, textColor, 48).apply {
+            setOnClickListener { restoreBrowserScreen(); loadHome() }
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) })
+        setContentView(screen)
+        render()
+    }
+
+    private fun showDownloads() {
+        val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)); setBackgroundColor(backgroundColor) }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(makeButton("‹", panelColor, textColor, 44).apply { setOnClickListener { restoreBrowserScreen() } })
+        header.addView(TextView(this).apply { text = "  DOWNLOADS"; textSize = 19f; setTextColor(textColor) }, LinearLayout.LayoutParams(0, -2, 1f))
+        val refresh = makeButton("↻", panelColor, accentColor, 44).apply { contentDescription = "Refresh downloads" }
+        header.addView(refresh)
+        screen.addView(header)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun renderDownloads() {
+            list.removeAllViews()
+            manager.query(DownloadManager.Query())?.use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    list.addView(TextView(this@MainActivity).apply {
+                        text = "No downloads yet. Files downloaded from websites will appear here."
+                        textSize = 13f; setTextColor(mutedColor); setPadding(dp(4), dp(18), dp(4), dp(18))
+                    })
+                } else do {
+                    val id = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_ID))
+                    val title = cursor.getString(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)) ?: "Download"
+                    val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                    val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    val soFar = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                    val state = when (status) {
+                        DownloadManager.STATUS_SUCCESSFUL -> "Completed"
+                        DownloadManager.STATUS_FAILED -> "Failed"
+                        DownloadManager.STATUS_PAUSED -> "Paused"
+                        DownloadManager.STATUS_PENDING -> "Waiting"
+                        DownloadManager.STATUS_RUNNING -> if (total > 0) "Downloading · " + (soFar * 100 / total) + "%" else "Downloading"
+                        else -> "Unknown status"
+                    }
+                    val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(10), dp(12), dp(10)); background = rounded(panelColor, 12) }
+                    row.addView(TextView(this@MainActivity).apply { text = title; textSize = 13f; setTextColor(textColor); maxLines = 2 })
+                    row.addView(TextView(this@MainActivity).apply { text = state; textSize = 11f; setTextColor(if (status == DownloadManager.STATUS_FAILED) accentColor else mutedColor); setPadding(0, dp(4), 0, dp(8)) })
+                    val actions = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                    if (status == DownloadManager.STATUS_SUCCESSFUL) actions.addView(makeButton("Open", accentColor, Color.WHITE, 72).apply {
+                        textSize = 11f
+                        setOnClickListener {
+                            val uri = manager.getUriForDownloadedFile(id)
+                            if (uri != null) try {
+                                val mime = manager.getMimeTypeForDownloadedFile(id) ?: "*/*"
+                                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                            } catch (_: Exception) { Toast.makeText(this@MainActivity, "No app can open this file.", Toast.LENGTH_SHORT).show() }
+                        }
+                    }, LinearLayout.LayoutParams(dp(76), dp(40)).apply { rightMargin = dp(7) })
+                    actions.addView(makeButton("Remove", backgroundColor, textColor, 76).apply {
+                        textSize = 11f
+                        setOnClickListener {
+                            android.app.AlertDialog.Builder(this@MainActivity).setTitle("Remove download?")
+                                .setMessage("This also removes its downloaded file.")
+                                .setNegativeButton("Cancel", null).setPositiveButton("Remove") { _, _ -> manager.remove(id); renderDownloads() }.show()
+                        }
+                    }, LinearLayout.LayoutParams(dp(82), dp(40)))
+                    row.addView(actions)
+                    list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                } while (cursor.moveToNext())
+            }
+        }
+        refresh.setOnClickListener { renderDownloads() }
+        screen.addView(ScrollView(this).apply { isFillViewport = true; addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(12) })
+        setContentView(screen)
+        renderDownloads()
+    }
+
     private fun loadHome() {
         if (tabs.isNotEmpty()) {
             tabs[activeTab].url = "rustite://home"
             tabs[activeTab].title = "Rustite Home"
         }
         val action = searchEngines()[prefs.getString("search_engine", "Google") ?: "Google"] ?: searchEngines()["Google"]!!
-        browser.loadDataWithBaseURL(HOME_URL, HOME_HTML.replace("SEARCH_ACTION_URL", action), "text/html", "UTF-8", null)
+        browser.loadDataWithBaseURL(HOME_URL,
+            HOME_HTML.replace("SEARCH_ACTION_URL", action).replace("QUICK_ACCESS_HTML", homeShortcutMarkup()),
+            "text/html", "UTF-8", null)
         address.setText("rustite://home")
         pageTitle.text = "RUSTITE HOME"
     }
@@ -1665,9 +1871,37 @@ browser = WebView(this)
         saveBrowserSession()
     }
 
+    private fun recordRecentlyClosed(tab: TabState) {
+        val url = normalizedTabUrl(tab.url)
+        if (url == "rustite://home") return
+        val history = try { org.json.JSONArray(prefs.getString("recently_closed_tabs", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        val updated = org.json.JSONArray().put(org.json.JSONObject().put("url", url).put("title", tab.title))
+        for (i in 0 until minOf(history.length(), 19)) history.optJSONObject(i)?.let { updated.put(it) }
+        prefs.edit().putString("recently_closed_tabs", updated.toString()).apply()
+    }
+
+    private fun restoreLastClosedTab() {
+        val history = try { org.json.JSONArray(prefs.getString("recently_closed_tabs", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        if (history.length() == 0) {
+            Toast.makeText(this, "No recently closed tabs.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val item = history.optJSONObject(0) ?: return
+        val url = item.optString("url")
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return
+        tabs.add(TabState(url = url, title = item.optString("title", url)))
+        history.remove(0)
+        prefs.edit().putString("recently_closed_tabs", history.toString()).apply()
+        activeTab = tabs.lastIndex
+        refreshTabRail()
+        loadTabAt(activeTab)
+        Toast.makeText(this, "Tab restored.", Toast.LENGTH_SHORT).show()
+    }
+
     private fun closeTab(index: Int) {
         if (tabs.size <= 1 || index !in tabs.indices) return
         if (index == activeTab) tabs[index].url = normalizedTabUrl(browser.url)
+        recordRecentlyClosed(tabs[index])
         tabs.removeAt(index)
         selectedTabs.clear()
         selectionMode = false
@@ -1688,6 +1922,7 @@ browser = WebView(this)
         if (selectedTabs.size >= tabs.size) selectedTabs.remove(activeTab)
         val oldActive = activeTab
         val removedBeforeActive = selectedTabs.count { it < oldActive }
+        selectedTabs.sorted().forEach { if (it in tabs.indices) recordRecentlyClosed(tabs[it]) }
         selectedTabs.sortedDescending().forEach { if (it in tabs.indices) tabs.removeAt(it) }
         if (tabs.isEmpty()) tabs.add(TabState())
         activeTab = (oldActive - removedBeforeActive).coerceIn(0, tabs.lastIndex)
@@ -1701,6 +1936,7 @@ browser = WebView(this)
     private fun closeOtherTabs() {
         if (tabs.isEmpty()) return
         val keep = tabs[activeTab]
+        tabs.filterIndexed { index, _ -> index != activeTab }.forEach { recordRecentlyClosed(it) }
         tabs.clear()
         tabs.add(keep)
         activeTab = 0
@@ -1819,14 +2055,7 @@ browser = WebView(this)
                 <button type="submit">SEARCH ↗</button>
               </form>
               <h2>QUICK ACCESS</h2>
-              <section class="grid">
-                <a class="tile" href="https://www.youtube.com"><span class="icon">▶</span>YouTube</a>
-                <a class="tile" href="https://www.twitch.tv"><span class="icon">◉</span>Twitch</a>
-                <a class="tile" href="https://discord.com"><span class="icon">◈</span>Discord</a>
-                <a class="tile" href="https://www.reddit.com"><span class="icon">◎</span>Reddit</a>
-                <a class="tile" href="https://github.com"><span class="icon">⌘</span>GitHub</a>
-                <a class="tile" href="https://www.wikipedia.org"><span class="icon">✦</span>Wikipedia</a>
-              </section>
+              <section class="grid">QUICK_ACCESS_HTML</section>
               <div class="foot">BUILT FOR THE OPEN WEB · RUSTITE</div>
             </main></body></html>
         """.trimIndent()
