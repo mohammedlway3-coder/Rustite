@@ -355,6 +355,7 @@ browser.settings.domStorageEnabled = true
                     refreshTabRail()
                     saveBrowserSession()
                 }
+                if (url?.startsWith("http") == true && shouldBlockTracker(activePageHost)) applyCosmeticAdCleanup(view)
 
             }
         }
@@ -534,6 +535,34 @@ browser.settings.domStorageEnabled = true
         }
     }
 
+
+    /** Hides common ad-slot wrappers after network blocking, reclaiming the blank layout space. */
+    private fun applyCosmeticAdCleanup(view: WebView?) {
+        if (!prefs.getBoolean("javascript", true) || view == null) return
+        val script = """
+            (function(){
+              if(window.__rustiteCosmeticAds) return; window.__rustiteCosmeticAds=true;
+              const selectors=[
+                '[id^="google_ads_"]','[id^="div-gpt-ad"]','[id*="ad-slot"]','[id*="ad_slot"]',
+                '[class*="ad-slot"]','[class*="ad_slot"]','[class^="advert"]','[class*="advertisement"]',
+                '[class*="banner-ad"]','[class*="sponsored-ad"]','[data-ad-slot]','[data-ad-unit]','[aria-label="Advertisement"]'
+              ];
+              const hide=()=>{ document.querySelectorAll(selectors.join(',')).forEach(el=>{
+                let node=el; for(let i=0;i<3 && node && node!==document.body;i++){
+                  const key=((node.id||'')+' '+(typeof node.className==='string'?node.className:'')).toLowerCase();
+                  if(/(^|[ _-])(ad|ads|advert|advertisement|adslot|ad-slot)([ _-]|$)/.test(key) || node===el){
+                    node.style.setProperty('display','none','important'); node.style.setProperty('min-height','0','important');
+                    node.style.setProperty('height','0','important'); node.style.setProperty('margin','0','important');
+                    node.style.setProperty('padding','0','important'); node.style.setProperty('border','0','important');
+                  } else break;
+                  node=node.parentElement;
+                }
+              });};
+              hide(); new MutationObserver(hide).observe(document.documentElement,{childList:true,subtree:true});
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(script, null)
+    }
     private fun shouldBlockTracker(hostValue: String): Boolean {
         if (!prefs.getBoolean("ad_block_enabled", true)) return false
         val host = hostValue.trimEnd('.').lowercase()
