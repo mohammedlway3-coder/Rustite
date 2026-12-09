@@ -182,6 +182,10 @@ class MainActivity : ComponentActivity() {
             contentDescription = "Browser menu"
             setOnClickListener { showBrowserMenu(it) }
         })
+        toolbar.addView(makeButton("◈", panelColor, accentColor, 42).apply {
+            contentDescription = "Site ad and tracker protection"
+            setOnClickListener { showSiteProtectionDialog() }
+        })
         toolbar.addView(makeButton("⛶", panelColor, accentColor, 42).apply {
             contentDescription = "Fullscreen"
             setOnClickListener { setFullscreen(true) }
@@ -530,6 +534,32 @@ browser.settings.domStorageEnabled = true
         }
     }
 
+    private fun shouldBlockTracker(hostValue: String): Boolean {
+        if (!prefs.getBoolean("ad_block_enabled", true)) return false
+        val host = hostValue.trimEnd('.').lowercase()
+        val page = activePageHost
+        if (host.isBlank() || page.isBlank() || host == page || host.endsWith("." + page)) return false
+        val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet()) ?: emptySet()
+        if (page in exceptions) return false
+        return trackerDomains.any { host == it || host.endsWith("." + it) }
+    }
+
+    private fun showSiteProtectionDialog() {
+        val host = activePageHost
+        if (host.isBlank()) { Toast.makeText(this, "Open a website to manage its protection.", Toast.LENGTH_SHORT).show(); return }
+        val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet())?.toMutableSet() ?: mutableSetOf()
+        val excepted = host in exceptions
+        val enabled = prefs.getBoolean("ad_block_enabled", true)
+        val choices = arrayOf(if (enabled) "Turn off blocking" else "Turn on blocking", if (excepted) "Enable protection on this site" else "Disable protection on this site", "Privacy settings")
+        android.app.AlertDialog.Builder(this).setTitle("Site protection · $host").setItems(choices) { _, choice ->
+            when (choice) {
+                0 -> { prefs.edit().putBoolean("ad_block_enabled", !enabled).apply(); browser.reload() }
+                1 -> { if (excepted) exceptions.remove(host) else exceptions.add(host); prefs.edit().putStringSet("ad_block_site_exceptions", exceptions.toSet()).apply(); browser.reload() }
+                2 -> showSettings()
+            }
+        }.show()
+    }
+
     private fun makeButton(label: String, fill: Int, foreground: Int, size: Int): Button =
         Button(this).apply {
             text = label
@@ -783,6 +813,23 @@ browser.settings.domStorageEnabled = true
         toggle("Pull down to refresh", "pull_refresh_enabled", true)
         note("Swipe down from the top of a webpage to reload it.")
         heading("PRIVACY & PERFORMANCE")
+        toggle("Block ads & trackers", "ad_block_enabled", true) { browser.reload() }
+        note("Filters requests to known ad and tracking domains. Site exceptions are available below.")
+        val currentHost = try { Uri.parse(browser.url ?: "").host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        if (currentHost.isNotBlank()) {
+            val allowedSites = prefs.getStringSet("ad_block_site_exceptions", emptySet())?.toMutableSet() ?: mutableSetOf()
+            val exceptionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = rounded(panelColor, 14); setPadding(dp(12), dp(6), dp(8), dp(6)) }
+            exceptionRow.addView(TextView(this@MainActivity).apply { text = "Allow ads & trackers on $currentHost"; textSize = 13f; setTextColor(textColor) }, LinearLayout.LayoutParams(0, -2, 1f))
+            exceptionRow.addView(android.widget.Switch(this@MainActivity).apply {
+                isChecked = currentHost in allowedSites
+                setOnCheckedChangeListener { _, allow ->
+                    if (allow) allowedSites.add(currentHost) else allowedSites.remove(currentHost)
+                    prefs.edit().putStringSet("ad_block_site_exceptions", allowedSites.toSet()).apply()
+                    browser.reload()
+                }
+            })
+            content.addView(exceptionRow, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(8) })
+        }
         toggle("Load images", "load_images", true) { browser.settings.loadsImagesAutomatically = it; browser.reload() }
         toggle("Block third-party cookies", "block_third_party_cookies", true) {
             if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(browser, !it)
