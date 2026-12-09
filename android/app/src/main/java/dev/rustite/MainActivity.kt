@@ -685,20 +685,42 @@ browser = WebView(this)
           (function(){
             if(window.__rustiteCaptureInstalled) return;
             window.__rustiteCaptureInstalled=true;
-            document.addEventListener('submit',function(ev){
+            let lastCapture='';
+            function capture(form){
               try {
-                const form=ev.target;
-                const password=form && form.querySelector('input[type=password]');
+                const password=form?.querySelector('input[type=password]') ||
+                  document.querySelector('input[type=password]');
                 if(!password || !password.value) return;
-                const fields=Array.from(form.querySelectorAll('input'));
-                const username=fields.find(e=>e!==password &&
-                  (e.autocomplete==='username'||e.type==='email'||/user|email|login/i.test((e.name||'')+' '+(e.id||''))));
+                const fields=Array.from((form || password.form || document).querySelectorAll('input'));
+                let username=fields.find(e=>e!==password && e.value &&
+                  (e.autocomplete==='username'||e.type==='email'||/user|email|login/i.test((e.name||'')+' '+(e.id||'')+' '+(e.placeholder||''))));
+                if(!username) username=fields.find(e=>e!==password && e.value &&
+                  !['hidden','submit','button','checkbox','radio','password'].includes((e.type||'').toLowerCase()));
                 if(!username || !username.value) return;
-                RustiteLoginCapture.capture(JSON.stringify({
+                const payload=JSON.stringify({
                   host:location.hostname.toLowerCase(), username:username.value,
                   password:password.value, origin:location.href
-                }));
+                });
+                if(payload===lastCapture) return;
+                lastCapture=payload;
+                RustiteLoginCapture.capture(payload);
               } catch(e) {}
+            }
+            document.addEventListener('submit',function(ev){capture(ev.target);},true);
+            document.addEventListener('click',function(ev){
+              const button=ev.target && ev.target.closest &&
+                ev.target.closest('button,input[type=submit],[role=button]');
+              if(!button) return;
+              const form=button.form || button.closest('form') ||
+                document.querySelector('input[type=password]')?.form;
+              capture(form);
+            },true);
+            document.addEventListener('keydown',function(ev){
+              if(ev.key!=='Enter') return;
+              const target=ev.target;
+              const form=target?.form || target?.closest?.('form') ||
+                document.querySelector('input[type=password]')?.form;
+              capture(form);
             },true);
           })();
         """.trimIndent()
@@ -716,7 +738,16 @@ browser = WebView(this)
         val password = captured.optString("password")
         val origin = captured.optString("origin")
         val current = try { android.net.Uri.parse(browser.url ?: return) } catch (_: Exception) { return }
-        if (current.scheme != "https" || current.host.isNullOrBlank() || current.host!!.lowercase() != host) return
+        if (current.scheme != "https" || current.host.isNullOrBlank()) {
+            uiHandler.postDelayed({ if (pendingLoginCapture === captured) verifyPendingLoginCapture() }, 1600)
+            return
+        }
+        // MFA providers may temporarily navigate to another HTTPS host. Keep the
+        // candidate in memory and resume verification when the site returns.
+        if (current.host!!.lowercase() != host) {
+            uiHandler.postDelayed({ if (pendingLoginCapture === captured) verifyPendingLoginCapture() }, 1600)
+            return
+        }
         val hostJs = org.json.JSONObject.quote(host)
         val originJs = org.json.JSONObject.quote(origin)
         val probe = """
