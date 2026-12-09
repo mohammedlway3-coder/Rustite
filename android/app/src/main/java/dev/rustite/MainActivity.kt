@@ -93,9 +93,9 @@ class MainActivity : ComponentActivity() {
 
     private val backgroundColor = Color.rgb(10, 15, 20)
     private val panelColor = Color.rgb(23, 32, 40)
-    private val accentColor = Color.rgb(69, 214, 190)
+    private val accentColor = Color.rgb(225, 31, 52)
     private val textColor = Color.rgb(237, 245, 248)
-    private val mutedColor = Color.rgb(148, 166, 177)
+    private val mutedColor = Color.rgb(160, 145, 150)
     @Volatile private var activePageHost: String = ""
     private val trackerDomains = setOf("doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagmanager.com", "google-analytics.com", "analytics.google.com", "adservice.google.com", "adnxs.com", "adsrvr.org", "adform.net", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "scorecardresearch.com", "quantserve.com", "hotjar.com", "clarity.ms", "segment.io", "segment.com", "mixpanel.com", "amplitude.com", "branch.io", "appsflyer.com", "adjust.com", "facebook.net", "connect.facebook.net", "pixel.facebook.com", "analytics.twitter.com", "ads-twitter.com", "analytics.tiktok.com", "snap.licdn.com", "ads.linkedin.com", "amazon-adsystem.com", "advertising.com", "pubmatic.com", "openx.net", "rubiconproject.com", "casalemedia.com", "yieldmo.com", "smartadserver.com", "lijit.com", "sharethrough.com", "media.net", "moatads.com", "eyeota.net", "bluekai.com", "demdex.net", "everesttech.net", "rlcdn.com", "bidswitch.net", "contextweb.com", "adroll.com", "track.hubspot.com", "pixel.wp.com", "stats.wp.com", "sentry.io")
 
