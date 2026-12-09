@@ -93,26 +93,28 @@ class VoidActivity : ComponentActivity() {
         }
         val scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val focusScreenX = boardX + detector.focusX * boardScale
+                val focusScreenY = boardY + detector.focusY * boardScale
                 val old = boardScale
                 boardScale = (boardScale * detector.scaleFactor).coerceIn(.45f, 2.2f)
                 val ratio = boardScale / old
-                boardX = detector.focusX - (detector.focusX - boardX) * ratio
-                boardY = detector.focusY - (detector.focusY - boardY) * ratio
+                boardX = focusScreenX - (focusScreenX - boardX) * ratio
+                boardY = focusScreenY - (focusScreenY - boardY) * ratio
                 applyBoardTransform()
                 return true
             }
         })
         var lastX = 0f
         var lastY = 0f
-        viewport.setOnTouchListener { _, event ->
+        board.setOnTouchListener { _, event ->
             scaleDetector.onTouchEvent(event)
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { lastX = event.x; lastY = event.y }
+                MotionEvent.ACTION_DOWN -> { lastX = event.rawX; lastY = event.rawY }
                 MotionEvent.ACTION_MOVE -> if (!scaleDetector.isInProgress && event.pointerCount == 1) {
-                    boardX += event.x - lastX
-                    boardY += event.y - lastY
+                    boardX += event.rawX - lastX
+                    boardY += event.rawY - lastY
                     applyBoardTransform()
-                    lastX = event.x; lastY = event.y
+                    lastX = event.rawX; lastY = event.rawY
                 }
             }
             true
