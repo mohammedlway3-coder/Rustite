@@ -1,18 +1,19 @@
-name: Android build
+name: Android build and publish latest update
 
 on:
   push:
     paths:
       - "android/**"
       - ".github/workflows/android.yml"
-  pull_request:
-    paths:
-      - "android/**"
-      - ".github/workflows/android.yml"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  debug-apk:
+  signed-apk:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,40 +24,49 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
       - name: Install Android SDK platform and build tools
         run: |
           yes | sdkmanager --licenses
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      # Keep the debug certificate stable between ephemeral GitHub runners.
-      # Debug signing keys are not release secrets; this cache preserves the
-      # identity so Firebase OAuth fingerprints and installed APK updates work.
-      - name: Restore stable debug signing key
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: rustite-android-debug-signing-key-v1
-      - name: Create debug signing key if cache is empty
+      - name: Restore private release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android -keypass android \
-              -alias AndroidDebugKey -dname "CN=Android Debug,O=Android,C=US" \
-              -keyalg RSA -keysize 2048 -validity 10000
-          fi
-      - name: Show Android debug signing fingerprints
-        run: |
-          test -f "$HOME/.android/debug.keystore" || { echo "Debug keystore was not created or restored." >&2; exit 1; }
-          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey | grep -E "SHA1:|SHA256:"
-      - name: Build debug APK
+          test -n "$KEYSTORE_BASE64"
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/rustite-release.jks
+      - name: Set monotonic Android version code
+        run: echo "RUSTITE_VERSION_CODE=$(( $(git rev-list --count HEAD) + 100 ))" >> "$GITHUB_ENV"
+      - name: Build signed release APK
         working-directory: android
-        run: gradle :app:assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rustite-browser-android-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle :app:assembleRelease
+      - name: Prepare public update files
+        run: |
+          mkdir -p /tmp/rustite-update
+          cp android/app/build/outputs/apk/release/app-release.apk /tmp/rustite-update/latest.apk
+          VERSION_NAME="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts)"
+          APK_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/updates/latest.apk"
+          jq -n \
+            --arg versionName "$VERSION_NAME" \
+            --argjson versionCode "$RUSTITE_VERSION_CODE" \
+            --arg commit "$GITHUB_SHA" \
+            --arg apkUrl "$APK_URL" \
+            '{versionName:$versionName,versionCode:$versionCode,commit:$commit,apkUrl:$apkUrl}' \
+            > /tmp/rustite-update/latest.json
+      - name: Publish latest APK to updates branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --orphan updates
+          git rm -rf . || true
+          cp /tmp/rustite-update/latest.apk ./latest.apk
+          cp /tmp/rustite-update/latest.json ./latest.json
+          git add latest.apk latest.json
+          git commit -m "Publish latest Rustite build $RUSTITE_VERSION_CODE"
+          git push --force origin HEAD:updates
