@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private data class TabState(var url: String = "rustite://home", var title: String = "New tab", var icon: Bitmap? = null)
+    private data class TabState(var url: String = "rustite://home", var title: String = "New tab", var icon: Bitmap? = null, var group: String = "")
 
     private val backgroundColor = Color.rgb(10, 15, 20)
     private val panelColor = Color.rgb(23, 32, 40)
@@ -379,6 +379,7 @@ browser.settings.domStorageEnabled = true
                     saveBrowserSession()
                 }
                 if (url?.startsWith("http") == true && shouldBlockTracker(activePageHost)) applyCosmeticAdCleanup(view)
+                if (url?.startsWith("http") == true && !prefs.getBoolean("reader_mode_active", false)) checkAccountmarkForPage(url)
 
             }
         }
@@ -530,6 +531,7 @@ browser.settings.domStorageEnabled = true
             storedTabs.put(org.json.JSONObject().apply {
                 put("url", normalizedTabUrl(tab.url))
                 put("title", tab.title)
+                put("group", tab.group)
             })
         }
         prefs.edit()
@@ -548,7 +550,8 @@ browser.settings.domStorageEnabled = true
                 val item = storedTabs.optJSONObject(i) ?: continue
                 tabs.add(TabState(
                     url = normalizedTabUrl(item.optString("url", "rustite://home")),
-                    title = item.optString("title", "New tab")
+                    title = item.optString("title", "New tab"),
+                    group = item.optString("group", "")
                 ))
             }
             activeTab = prefs.getInt("session_active_tab", 0).coerceIn(0, maxOf(0, tabs.lastIndex))
@@ -672,6 +675,10 @@ browser.settings.domStorageEnabled = true
         entries.add("New tab" to { addTab() })
         entries.add((if (tabsVisible) "Hide side tabs" else "Show side tabs") to { toggleTabs() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
+        entries.add("Tab groups" to { showTabGroups() })
+        entries.add("Accountmark · saved logins" to { showAccountmarkManager() })
+        entries.add((if (prefs.getBoolean("reader_mode_active", false)) "Exit reader mode" else "Reader mode") to { toggleReaderMode() })
+
         if (selectionMode) {
             entries.add("Select all tabs" to { selectedTabs.clear(); selectedTabs.addAll(tabs.indices); refreshTabRail(); showTabActionPopup() })
             entries.add("Close selected (" + selectedTabs.size + ")" to { closeSelectedTabs() })
@@ -1370,6 +1377,114 @@ browser.settings.domStorageEnabled = true
         }
     }
 
+    private val accountmarkStore by lazy { AccountmarkStore(this) }
+    private var accountmarkPromptedUrl = ""
+
+    private fun showAccountmarkManager() {
+        val entries = accountmarkStore.entries().toMutableList()
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(4)) }
+        val site = EditText(this).apply { hint = "Website (example.com or https://example.com)"; setSingleLine(true) }
+        val user = EditText(this).apply { hint = "Username or email"; setSingleLine(true) }
+        val pass = EditText(this).apply { hint = "Password"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD; setSingleLine(true) }
+        panel.addView(site, LinearLayout.LayoutParams(-1, dp(50)))
+        panel.addView(user, LinearLayout.LayoutParams(-1, dp(50)))
+        panel.addView(pass, LinearLayout.LayoutParams(-1, dp(50)))
+        val list = entries.map { it.site + " · " + it.username }.toTypedArray()
+        android.app.AlertDialog.Builder(this).setTitle("Accountmark · encrypted local logins")
+            .setMessage("Add a login for a website. Rustite only offers it on a matching domain, and never syncs these records.")
+            .setView(panel)
+            .setPositiveButton("Save login") { _, _ ->
+                val raw = site.text.toString().trim()
+                val host = try { Uri.parse(if (raw.contains("://")) raw else "https://$raw").host?.lowercase()?.removePrefix("www.") } catch (_: Exception) { null }
+                if (host.isNullOrBlank() || user.text.isBlank() || pass.text.isBlank()) {
+                    Toast.makeText(this, "Enter a valid website, username and password.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val updated = accountmarkStore.entries().filterNot { it.site == host }.toMutableList()
+                updated.add(AccountmarkStore.Entry(host, user.text.toString(), pass.text.toString()))
+                accountmarkStore.save(updated)
+                Toast.makeText(this, "Accountmark saved securely on this device.", Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton(if (entries.isEmpty()) "Done" else "Manage saved") { _, _ -> if (entries.isNotEmpty()) showAccountmarkSavedEntries() }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showAccountmarkSavedEntries() {
+        val entries = accountmarkStore.entries()
+        if (entries.isEmpty()) { Toast.makeText(this, "No Accountmark entries saved.", Toast.LENGTH_SHORT).show(); return }
+        android.app.AlertDialog.Builder(this).setTitle("Saved Accountmarks")
+            .setItems(entries.map { it.site + " · " + it.username }.toTypedArray()) { _, index ->
+                val entry = entries[index]
+                android.app.AlertDialog.Builder(this).setTitle(entry.site)
+                    .setMessage("Username: " + entry.username + "\nPassword: stored encrypted")
+                    .setPositiveButton("Delete") { _, _ -> accountmarkStore.save(entries.filterNot { it.site == entry.site }); Toast.makeText(this, "Entry deleted.", Toast.LENGTH_SHORT).show() }
+                    .setNegativeButton("Back") { _, _ -> showAccountmarkSavedEntries() }.show()
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun checkAccountmarkForPage(url: String?) {
+        val host = try { Uri.parse(url ?: "").host?.lowercase()?.removePrefix("www.").orEmpty() } catch (_: Exception) { "" }
+        if (host.isBlank() || host == accountmarkPromptedUrl) return
+        accountmarkPromptedUrl = host
+        browser.evaluateJavascript("(function(){return !!document.querySelector('input[type=password]')})()") { result ->
+            if (result != "true") return@evaluateJavascript
+            val matches = accountmarkStore.entries().filter { host == it.site || host.endsWith("." + it.site) }
+            if (matches.isEmpty() || isFinishing) return@evaluateJavascript
+            runOnUiThread {
+                val labels = matches.map { it.username }.toTypedArray()
+                android.app.AlertDialog.Builder(this).setTitle("Accountmark found for $host")
+                    .setMessage("Choose a saved login to fill this page. Rustite will not submit the form.")
+                    .setItems(labels) { _, which ->
+                        val chosen = matches[which]
+                        val usernameJson = org.json.JSONObject.quote(chosen.username)
+                        val passwordJson = org.json.JSONObject.quote(chosen.password)
+                        val script = "(function(u,p){var a=document.querySelector('input[type=email],input[autocomplete=username],input[name*=user i],input[id*=user i]');var b=document.querySelector('input[type=password]');if(a){a.focus();a.value=u;a.dispatchEvent(new Event('input',{bubbles:true}));a.dispatchEvent(new Event('change',{bubbles:true}));}if(b){b.focus();b.value=p;b.dispatchEvent(new Event('input',{bubbles:true}));b.dispatchEvent(new Event('change',{bubbles:true}));}})($usernameJson,$passwordJson)"
+                        browser.evaluateJavascript(script, null)
+                    }.setNegativeButton("Not now", null).show()
+            }
+        }
+    }
+
+    private fun showTabGroups() {
+        val names = tabs.map { it.group.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+        val actions = arrayOf("Set group for current tab", "Open a tab from a group", "Clear group on current tab")
+        android.app.AlertDialog.Builder(this).setTitle("Tab groups")
+            .setItems(actions) { _, choice ->
+                when (choice) {
+                    0 -> {
+                        val input = EditText(this).apply { hint = "Group name, e.g. Work or Study"; setText(tabs.getOrNull(activeTab)?.group.orEmpty()) }
+                        android.app.AlertDialog.Builder(this).setTitle("Group this tab").setView(input)
+                            .setPositiveButton("Save") { _, _ -> tabs[activeTab].group = input.text.toString().trim().take(32); saveBrowserSession(); refreshTabRail(); Toast.makeText(this, "Tab group updated.", Toast.LENGTH_SHORT).show() }
+                            .setNegativeButton("Cancel", null).show()
+                    }
+                    1 -> if (names.isEmpty()) Toast.makeText(this, "Create a group by assigning one to a tab first.", Toast.LENGTH_LONG).show() else
+                        android.app.AlertDialog.Builder(this).setTitle("Open group").setItems(names.toTypedArray()) { _, ix ->
+                            val groupTabs = tabs.indices.filter { tabs[it].group == names[ix] }
+                            if (groupTabs.isNotEmpty()) loadTabAt(groupTabs.first())
+                            Toast.makeText(this, names[ix] + " · " + groupTabs.size + " tab(s)", Toast.LENGTH_SHORT).show()
+                        }.show()
+                    2 -> { tabs[activeTab].group = ""; saveBrowserSession(); refreshTabRail() }
+                }
+            }.show()
+    }
+
+    private fun toggleReaderMode() {
+        if (!::browser.isInitialized || !browser.url.orEmpty().startsWith("http")) return
+        val active = prefs.getBoolean("reader_mode_active", false)
+        if (active) {
+            prefs.edit().putBoolean("reader_mode_active", false).apply()
+            browser.reload()
+            return
+        }
+        val script = """(function(){var article=document.querySelector('article,main,[role=main]');var text=(article||document.body).innerText||'';if(text.trim().length<200)return false;document.documentElement.innerHTML='';var s=document.createElement('style');s.textContent='body{max-width:760px;margin:40px auto;padding:24px;background:#111;color:#eee;font:20px/1.8 Georgia,serif}h1{color:#e11f34}';document.head.appendChild(s);var b=document.createElement('body');var h=document.createElement('h1');h.textContent=document.title;var p=document.createElement('p');p.textContent=text;b.appendChild(h);b.appendChild(p);document.documentElement.appendChild(b);return true})()"""
+        browser.evaluateJavascript(script) { result ->
+            if (result == "true") {
+                prefs.edit().putBoolean("reader_mode_active", true).apply()
+                Toast.makeText(this, "Reader mode on. Use the menu to exit.", Toast.LENGTH_SHORT).show()
+            } else Toast.makeText(this, "Couldn't find readable article text on this page.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun showSettings() {
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1396,7 +1511,11 @@ browser.settings.domStorageEnabled = true
             setOnClickListener { openSecureDnsSettings() }
         }, LinearLayout.LayoutParams(-1, dp(52)))
         note("Android manages system-wide Secure DNS (DNS-over-HTTPS/TLS). Rustite opens its protected system setting; select a provider there to enable it.")
-        heading("CUSTOMIZATION")
+        heading("USER FEATURES")
+        content.addView(makeButton("Manage tab groups", panelColor, textColor, 50).apply { setOnClickListener { showTabGroups() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        content.addView(makeButton("Accountmark · encrypted saved logins", panelColor, textColor, 50).apply { setOnClickListener { showAccountmarkManager() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        note("Accountmark stores credentials encrypted with Android Keystore on this device. Saved logins are never included in cloud sync.")
+                heading("CUSTOMIZATION")
         content.addView(makeButton("Change launcher icon", panelColor, textColor, 50).apply {
             setOnClickListener { showIconChoices() }
         }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
@@ -1827,7 +1946,7 @@ browser.settings.domStorageEnabled = true
                 textSize = 12f
                 tab.icon?.let { setCompoundDrawablesWithIntrinsicBounds(null, BitmapDrawable(resources, it), null, null) }
                 compoundDrawablePadding = dp(1)
-                contentDescription = "Tab ${index + 1}: ${tab.title}${if (selected) ", selected" else ""}"
+                contentDescription = "Tab ${index + 1}: ${tab.title}${if (tab.group.isNotBlank()) ", group " + tab.group else ""}${if (selected) ", selected" else ""}"
                 setOnClickListener {
                     if (selectionMode) {
                         if (!selectedTabs.add(index)) selectedTabs.remove(index)
