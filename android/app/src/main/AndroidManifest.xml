@@ -8,7 +8,7 @@
         android:roundIcon="@drawable/ic_launcher"
         android:allowBackup="false"
         android:usesCleartextTraffic="false">
-        <activity android:name=".MainActivity" android:exported="true" />
+        <activity android:name=".MainActivity" android:exported="true" android:resizeableActivity="true" android:documentLaunchMode="always" />
         <activity-alias android:name=".LauncherN0I0" android:targetActivity=".MainActivity" android:label="Rustite Browser" android:icon="@drawable/ic_launcher" android:enabled="true" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
