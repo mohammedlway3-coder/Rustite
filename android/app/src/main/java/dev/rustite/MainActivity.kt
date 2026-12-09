@@ -864,11 +864,7 @@ browser.settings.domStorageEnabled = true
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             elevation = dp(18).toFloat()
         }
-        close.setOnClickListener {
-            popup.dismiss()
-            miniBrowser.stopLoading()
-            miniBrowser.destroy()
-        }
+        close.setOnClickListener { popup.dismiss() }
         var lastX = 0f
         var lastY = 0f
         var posX = dp(16)
