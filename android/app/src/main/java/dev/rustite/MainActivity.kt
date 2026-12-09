@@ -552,10 +552,9 @@ browser.settings.domStorageEnabled = true
                 put("group", tab.group)
             })
         }
-        prefs.edit()
-            .putString("session_tabs", storedTabs.toString())
-            .putInt("session_active_tab", activeTab.coerceIn(0, tabs.lastIndex))
-            .apply()
+        val activeIndex = activeTab.coerceIn(0, tabs.lastIndex)
+        prefs.edit().putString("session_tabs", storedTabs.toString()).putInt("session_active_tab", activeIndex).apply()
+        updateActiveWindowSnapshot(storedTabs, activeIndex)
         if (cloudSyncEnabled) scheduleCloudSync()
     }
 
@@ -683,6 +682,7 @@ browser.settings.domStorageEnabled = true
         entries.add("Saved bookmarks" to { showBookmarks() })
         entries.add("Homepage shortcuts" to { showHomeShortcutsManager() })
         entries.add("Tab management popup" to { showTabActionPopup() })
+        entries.add("Browser windows" to { showWindowManager() })
         entries.add("Downloads" to { showDownloads() })
         entries.add("Home" to { loadHome() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
