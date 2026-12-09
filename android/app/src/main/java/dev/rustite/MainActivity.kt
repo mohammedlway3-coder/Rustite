@@ -208,6 +208,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { setFullscreen(true) }
         })
         bottomToolbar = toolbar
+        applyToolbarVisibility()
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -369,6 +370,7 @@ browser.settings.domStorageEnabled = true
             }
             override fun onPageFinished(view: WebView?, url: String?) {
                 activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+                applySiteControls(url)
                 uiHandler.removeCallbacks(showLoadingOverlay)
                 loadingAnimator?.cancel()
                 if (!pageLoadFailed) pageOverlay.visibility = View.GONE
@@ -676,6 +678,7 @@ browser.settings.domStorageEnabled = true
         entries.add((if (tabsVisible) "Hide side tabs" else "Show side tabs") to { toggleTabs() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
         entries.add("Tab groups" to { showTabGroups() })
+        entries.add("Site controls · permissions" to { showSiteControls() })
         entries.add("Accountmark · saved logins" to { showAccountmarkManager() })
         entries.add((if (prefs.getBoolean("reader_mode_active", false)) "Exit reader mode" else "Reader mode") to { toggleReaderMode() })
 
@@ -1476,13 +1479,71 @@ browser.settings.domStorageEnabled = true
             browser.reload()
             return
         }
-        val script = """(function(){var article=document.querySelector('article,main,[role=main]');var text=(article||document.body).innerText||'';if(text.trim().length<200)return false;document.documentElement.innerHTML='';var s=document.createElement('style');s.textContent='body{max-width:760px;margin:40px auto;padding:24px;background:#111;color:#eee;font:20px/1.8 Georgia,serif}h1{color:#e11f34}';document.head.appendChild(s);var b=document.createElement('body');var h=document.createElement('h1');h.textContent=document.title;var p=document.createElement('p');p.textContent=text;b.appendChild(h);b.appendChild(p);document.documentElement.appendChild(b);return true})()"""
+        val script = """(function(){var article=document.querySelector('article,main,[role=main]');var text=(article||document.body).innerText||'';if(text.trim().length<200)return false;var title=document.title;document.body.innerHTML='';var s=document.createElement('style');s.textContent='body{max-width:760px;margin:40px auto;padding:24px;background:#111;color:#eee;font:20px/1.8 Georgia,serif}h1{color:#e11f34}';document.head.appendChild(s);var h=document.createElement('h1');h.textContent=title;var p=document.createElement('p');p.textContent=text;document.body.appendChild(h);document.body.appendChild(p);return true})()"""
         browser.evaluateJavascript(script) { result ->
             if (result == "true") {
                 prefs.edit().putBoolean("reader_mode_active", true).apply()
                 Toast.makeText(this, "Reader mode on. Use the menu to exit.", Toast.LENGTH_SHORT).show()
             } else Toast.makeText(this, "Couldn't find readable article text on this page.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun applyToolbarVisibility() {
+        if (!::bottomToolbar.isInitialized) return
+        val controls = mapOf(
+            "Back" to "toolbar_back", "Forward" to "toolbar_forward",
+            "Home" to "toolbar_home", "Browser menu" to "toolbar_menu",
+            "Site ad and tracker protection" to "toolbar_protection", "Fullscreen" to "toolbar_fullscreen"
+        )
+        for (index in 0 until bottomToolbar.childCount) {
+            val view = bottomToolbar.getChildAt(index)
+            val key = controls[view.contentDescription?.toString()] ?: continue
+            view.visibility = if (prefs.getBoolean(key, true)) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun showSiteControls() {
+        val host = activePageHost
+        if (host.isBlank()) { Toast.makeText(this, "Open a website to customize its permissions.", Toast.LENGTH_SHORT).show(); return }
+        val all = try { org.json.JSONObject(prefs.getString("site_controls", "{}")) } catch (_: Exception) { org.json.JSONObject() }
+        val current = all.optJSONObject(host) ?: org.json.JSONObject()
+        val controls = arrayOf(
+            Triple("JavaScript", "javascript", prefs.getBoolean("javascript", true)),
+            Triple("Load images", "images", prefs.getBoolean("load_images", true)),
+            Triple("Third-party cookies", "third_party_cookies", !prefs.getBoolean("block_third_party_cookies", true)),
+            Triple("Ads and trackers", "ad_block", prefs.getBoolean("ad_block_enabled", true))
+        )
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), dp(4)) }
+        val switches = mutableMapOf<String, android.widget.Switch>()
+        controls.forEach { (label, key, defaultValue) ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            row.addView(TextView(this@MainActivity).apply { text = label; setTextColor(textColor); textSize = 14f }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            row.addView(android.widget.Switch(this@MainActivity).apply {
+                isChecked = if (current.has(key)) current.optBoolean(key) else defaultValue
+                switches[key] = this
+            })
+            box.addView(row)
+        }
+        android.app.AlertDialog.Builder(this).setTitle("Controls for $host").setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val updated = org.json.JSONObject()
+                controls.forEach { (_, key, _) -> updated.put(key, switches[key]?.isChecked ?: true) }
+                all.put(host, updated)
+                prefs.edit().putString("site_controls", all.toString()).apply()
+                applySiteControls(browser.url)
+                browser.reload()
+                Toast.makeText(this, "Site permissions saved.", Toast.LENGTH_SHORT).show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun applySiteControls(url: String?) {
+        if (!::browser.isInitialized) return
+        val host = try { Uri.parse(url ?: "").host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+        val controls = try { org.json.JSONObject(prefs.getString("site_controls", "{}")).optJSONObject(host) } catch (_: Exception) { null }
+        browser.settings.javaScriptEnabled = controls?.optBoolean("javascript", prefs.getBoolean("javascript", true)) ?: prefs.getBoolean("javascript", true)
+        browser.settings.loadsImagesAutomatically = controls?.optBoolean("images", prefs.getBoolean("load_images", true)) ?: prefs.getBoolean("load_images", true)
+        if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(
+            browser, controls?.optBoolean("third_party_cookies", !prefs.getBoolean("block_third_party_cookies", true)) ?: !prefs.getBoolean("block_third_party_cookies", true))
     }
 
     private fun showSettings() {
@@ -1511,6 +1572,22 @@ browser.settings.domStorageEnabled = true
             setOnClickListener { openSecureDnsSettings() }
         }, LinearLayout.LayoutParams(-1, dp(52)))
         note("Android manages system-wide Secure DNS (DNS-over-HTTPS/TLS). Rustite opens its protected system setting; select a provider there to enable it.")
+        heading("TOOLBAR")
+        fun toolbarToggle(label: String, key: String) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = rounded(panelColor, 12); setPadding(dp(12), dp(5), dp(8), dp(5)) }
+            row.addView(TextView(this@MainActivity).apply { text = label; textSize = 14f; setTextColor(textColor) }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(android.widget.Switch(this@MainActivity).apply {
+                isChecked = prefs.getBoolean(key, true)
+                setOnCheckedChangeListener { _, _ -> prefs.edit().putBoolean(key, isChecked).apply(); applyToolbarVisibility() }
+            })
+            content.addView(row, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(6) })
+        }
+        toolbarToggle("Back button", "toolbar_back")
+        toolbarToggle("Forward button", "toolbar_forward")
+        toolbarToggle("Home button", "toolbar_home")
+        toolbarToggle("Menu button", "toolbar_menu")
+        toolbarToggle("Site protection button", "toolbar_protection")
+        toolbarToggle("Fullscreen button", "toolbar_fullscreen")
         heading("USER FEATURES")
         content.addView(makeButton("Manage tab groups", panelColor, textColor, 50).apply { setOnClickListener { showTabGroups() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
         content.addView(makeButton("Accountmark · encrypted saved logins", panelColor, textColor, 50).apply { setOnClickListener { showAccountmarkManager() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
