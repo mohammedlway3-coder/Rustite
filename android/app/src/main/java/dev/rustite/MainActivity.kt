@@ -702,6 +702,7 @@ browser.settings.domStorageEnabled = true
             setTextColor(accentColor); setPadding(dp(8), dp(5), 0, dp(10))
         })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var popup: android.widget.PopupWindow
         entries.forEachIndexed { index, item ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -724,7 +725,7 @@ browser.settings.domStorageEnabled = true
         val availableHeight = (resources.displayMetrics.heightPixels * 0.78f).toInt()
         val popupHeight = minOf(dp(entries.size * 49 + 45), availableHeight)
         panel.addView(scroll, LinearLayout.LayoutParams(-1, popupHeight - dp(45)))
-        val popup = android.widget.PopupWindow(panel, dp(300), popupHeight, true).apply {
+        popup = android.widget.PopupWindow(panel, dp(300), popupHeight, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             elevation = dp(12).toFloat()
