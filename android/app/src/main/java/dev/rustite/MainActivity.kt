@@ -732,43 +732,43 @@ browser = WebView(this)
           (function(){
             if(window.__rustiteCaptureInstalled) return;
             window.__rustiteCaptureInstalled=true;
-            let lastCapture='';
-            function capture(form){
-              try {
-                const password=form?.querySelector('input[type=password]') ||
-                  document.querySelector('input[type=password]');
-                if(!password || !password.value) return;
-                const fields=Array.from((form || password.form || document).querySelectorAll('input'));
-                let username=fields.find(e=>e!==password && e.value &&
-                  (e.autocomplete==='username'||e.type==='email'||/user|email|login/i.test((e.name||'')+' '+(e.id||'')+' '+(e.placeholder||''))));
-                if(!username) username=fields.find(e=>e!==password && e.value &&
-                  !['hidden','submit','button','checkbox','radio','password'].includes((e.type||'').toLowerCase()));
-                if(!username || !username.value) return;
-                const payload=JSON.stringify({
-                  host:location.hostname.toLowerCase(), username:username.value,
-                  password:password.value, origin:location.href
-                });
-                if(payload===lastCapture) return;
-                lastCapture=payload;
-                RustiteLoginCapture.capture(payload);
-              } catch(e) {}
+            let candidate=null, lastSent='';
+            function readCredentials(form){
+              const scope=form || document;
+              const password=scope.querySelector('input[type=password]') || document.querySelector('input[type=password]');
+              if(!password || !password.value) return null;
+              const fields=Array.from((password.form || scope).querySelectorAll('input'));
+              let username=fields.find(e=>e!==password && e.value &&
+                (e.autocomplete==='username'||e.type==='email'||
+                 /user|email|login|account/i.test((e.name||'')+' '+(e.id||'')+' '+(e.placeholder||''))));
+              if(!username) username=fields.find(e=>e!==password && e.value &&
+                !['hidden','submit','button','checkbox','radio','password'].includes((e.type||'').toLowerCase()));
+              if(!username || !username.value) return null;
+              return {host:location.hostname.toLowerCase(),username:username.value,password:password.value,origin:location.href};
             }
-            document.addEventListener('submit',function(ev){capture(ev.target);},true);
-            document.addEventListener('click',function(ev){
-              const button=ev.target && ev.target.closest &&
-                ev.target.closest('button,input[type=submit],[role=button]');
-              if(!button) return;
-              const form=button.form || button.closest('form') ||
-                document.querySelector('input[type=password]')?.form;
-              capture(form);
+            function submitCandidate(form){
+              try {
+                const data=readCredentials(form);
+                if(!data) return;
+                candidate=data;
+                const payload=JSON.stringify(data);
+                if(payload!==lastSent){lastSent=payload;RustiteLoginCapture.capture(payload);}
+              } catch(e){}
+            }
+            document.addEventListener('submit',ev=>submitCandidate(ev.target),true);
+            document.addEventListener('click',ev=>{
+              const button=ev.target && ev.target.closest && ev.target.closest('button,input[type=submit],[role=button]');
+              if(button) submitCandidate(button.form || button.closest('form') || document.querySelector('input[type=password]')?.form);
             },true);
-            document.addEventListener('keydown',function(ev){
-              if(ev.key!=='Enter') return;
-              const target=ev.target;
-              const form=target?.form || target?.closest?.('form') ||
-                document.querySelector('input[type=password]')?.form;
-              capture(form);
+            document.addEventListener('keydown',ev=>{
+              if(ev.key==='Enter') submitCandidate(ev.target?.form || ev.target?.closest?.('form') || document.querySelector('input[type=password]')?.form);
             },true);
+            const observer=new MutationObserver(()=>{
+              if(!candidate || document.querySelector('input[type=password]')) return;
+              const payload=JSON.stringify(candidate);
+              if(payload!==lastSent){lastSent=payload;RustiteLoginCapture.capture(payload);}
+            });
+            observer.observe(document.documentElement,{childList:true,subtree:true});
           })();
         """.trimIndent()
         browser.evaluateJavascript(script, null)
@@ -814,15 +814,12 @@ browser = WebView(this)
         val hostJs = org.json.JSONObject.quote(host)
         val originJs = org.json.JSONObject.quote(origin)
         val probe = """
-          (function(h,o){
-            const loginForm=!!document.querySelector('input[type=password]');
+          (function(o){
+            const passwordForm=!!document.querySelector('input[type=password]');
             const urlChanged=location.href!==o;
-            const githubLoggedIn=location.hostname==='github.com' &&
-              (!!document.querySelector('[data-testid="dashboard"], [aria-label="View profile and more"], .Header-link--profile, [data-login]') ||
-               !!document.querySelector('a[href^="/settings/profile"]'));
-            const genericLoggedIn=/\b(log ?out|sign ?out|my account|welcome|profile|dashboard)\b/i.test(document.body?document.body.innerText:'');
-            return (!loginForm && (urlChanged || githubLoggedIn || genericLoggedIn)) ? 'success' : 'pending';
-          })($hostJs,$originJs);
+            const visibleError=!!document.querySelector('[aria-invalid="true"], [role="alert"], .error, .alert-error, .invalid-feedback');
+            return (!visibleError && (urlChanged || !passwordForm)) ? 'success' : 'pending';
+          })($originJs);
         """.trimIndent()
         browser.evaluateJavascript(probe) { result ->
             if (pendingLoginCapture !== captured) return@evaluateJavascript
@@ -838,19 +835,8 @@ browser = WebView(this)
             val key = "$host|$username"
             if (!savePromptedAccounts.add(key)) return@evaluateJavascript
 
-            // Prefer the system provider so Google Password Manager (or the user's
-            // chosen autofill service) can offer its own website-aware save prompt.
-            if (requestAndroidAutofillSave()) {
-                Toast.makeText(
-                    this@MainActivity,
-                    "Sign-in completed. Android Autofill can offer to save this login.",
-                    Toast.LENGTH_LONG
-                ).show()
-                return@evaluateJavascript
-            }
-
-            // Keep Rustite's encrypted on-device vault as a fallback when Android
-            // Autofill is unavailable or disabled.
+            // AutofillManager.commit() is not a password-save request. Offer
+            // Rustite's encrypted, domain-bound vault prompt after this lifecycle check.
             android.app.AlertDialog.Builder(this@MainActivity)
                 .setTitle("Save login for $host?")
                 .setMessage("Android Autofill is unavailable. Save this login to Rustite's encrypted Password Manager on this device?")
