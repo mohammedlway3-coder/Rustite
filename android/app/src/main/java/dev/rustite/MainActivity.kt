@@ -722,7 +722,6 @@ browser = WebView(this)
                 return@evaluateJavascript
             }
             pendingLoginCapture = null
-            if (pendingLoginCapture !== captured) return@evaluateJavascript
             val key = "$host|$username"
             if (!savePromptedAccounts.add(key)) return@evaluateJavascript
             android.app.AlertDialog.Builder(this@MainActivity)
