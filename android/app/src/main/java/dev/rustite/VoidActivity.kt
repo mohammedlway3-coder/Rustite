@@ -167,7 +167,7 @@ class VoidActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540) {
-        val card = makeCard(id, "WEBSITE", x, y, w, h)
+        val card = makeCard(id, "WEB", x, y, w, h)
         val web = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = prefs.getBoolean("javascript", true)
