@@ -730,7 +730,7 @@ browser.settings.domStorageEnabled = true
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             elevation = dp(12).toFloat()
         }
-        popup.showAsDropDown(anchor, -dp(250), dp(4), Gravity.END)
+        popup.showAsDropDown(anchor, 0, dp(4), Gravity.END)
     }
 
     // Local-only diagnostic log. Sensitive credential fields are redacted before storage.
