@@ -242,6 +242,10 @@ browser = WebView(this)
             }
             false
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Expose website form fields to the user's selected Android autofill provider.
+            browser.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+        }
         browser.settings.domStorageEnabled = true
         // Let Chromium reuse its disk/memory cache rather than bypassing it.
         browser.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
@@ -770,6 +774,22 @@ browser = WebView(this)
         browser.evaluateJavascript(script, null)
     }
 
+    /**
+     * Let Android's selected autofill provider (for example, Google Password Manager)
+     * handle the save UI for WebView website forms. Returns false when unavailable.
+     */
+    private fun requestAndroidAutofillSave(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val autofillManager = getSystemService(android.view.autofill.AutofillManager::class.java) ?: return false
+        if (!autofillManager.isEnabled) return false
+        return try {
+            autofillManager.commit()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun verifyPendingLoginCapture() {
         val captured = pendingLoginCapture ?: return
         if (System.currentTimeMillis() - pendingLoginCaptureAt > 120000) {
@@ -817,9 +837,23 @@ browser = WebView(this)
             pendingLoginCapture = null
             val key = "$host|$username"
             if (!savePromptedAccounts.add(key)) return@evaluateJavascript
+
+            // Prefer the system provider so Google Password Manager (or the user's
+            // chosen autofill service) can offer its own website-aware save prompt.
+            if (requestAndroidAutofillSave()) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Sign-in completed. Android Autofill can offer to save this login.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@evaluateJavascript
+            }
+
+            // Keep Rustite's encrypted on-device vault as a fallback when Android
+            // Autofill is unavailable or disabled.
             android.app.AlertDialog.Builder(this@MainActivity)
                 .setTitle("Save login for $host?")
-                .setMessage("Rustite detected a likely successful sign-in. Save this login to your encrypted Password Manager on this device?")
+                .setMessage("Android Autofill is unavailable. Save this login to Rustite's encrypted Password Manager on this device?")
                 .setNegativeButton("Not now", null)
                 .setPositiveButton("Save") { _, _ ->
                     try {
