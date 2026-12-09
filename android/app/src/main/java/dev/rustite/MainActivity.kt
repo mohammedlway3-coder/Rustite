@@ -675,6 +675,7 @@ browser.settings.domStorageEnabled = true
         entries.add("Tab groups" to { showTabGroups() })
         entries.add("Site controls" to { showSiteControls() })
         entries.add("Protection report" to { showSiteProtectionDialog() })
+        entries.add("Settings" to { showSettings() })
         entries.add("Accountmark · saved logins" to { showAccountmarkManager() })
         entries.add((if (prefs.getBoolean("reader_mode_active", false)) "Exit reader mode" else "Reader mode") to { toggleReaderMode() })
         entries.add("Share page" to {
