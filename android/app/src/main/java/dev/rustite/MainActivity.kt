@@ -1208,8 +1208,11 @@ browser.settings.domStorageEnabled = true
     }
 
     private fun securePasswordHash(password: String, salt: String): String {
-        val bytes = java.security.MessageDigest.getInstance("SHA-256").digest((salt + password).toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+        val spec = javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt.toByteArray(Charsets.UTF_8), 120_000, 256)
+        return try {
+            val derived = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            android.util.Base64.encodeToString(derived, android.util.Base64.NO_WRAP)
+        } finally { spec.clearPassword() }
     }
 
     private fun showBrowserPasswordSetup() {
