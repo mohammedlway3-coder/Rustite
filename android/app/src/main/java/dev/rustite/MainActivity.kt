@@ -763,6 +763,138 @@ browser.settings.domStorageEnabled = true
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private fun openSplitScreenBrowser() {
+        saveBrowserSession()
+        val launch = Intent(this, MainActivity::class.java).apply {
+            action = "dev.rustite.OPEN_SECOND_BROWSER"
+            addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            putExtra("rustite_browser_unlocked", unlockedThisLaunch)
+        }
+        try {
+            startActivity(launch)
+            Toast.makeText(this, "Second browser opened. Use Android Recents to choose Split screen or a floating window.", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            recordDevError("Multi-window", "Could not open a second browser instance.", error)
+            Toast.makeText(this, "Could not open another browser window.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showFloatingBrowser() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(12, 15, 20))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), accentColor)
+            }
+            clipToOutline = true
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(9), dp(4), dp(5), dp(4))
+            setBackgroundColor(Color.rgb(25, 30, 38))
+        }
+        val label = TextView(this).apply {
+            text = "RUSTITE · MINI BROWSER"
+            textSize = 10f
+            setTextColor(accentColor)
+            maxLines = 1
+        }
+        header.addView(label, LinearLayout.LayoutParams(0, dp(38), 1f))
+        val close = makeButton("×", panelColor, textColor, 38).apply {
+            textSize = 19f
+            contentDescription = "Close floating browser"
+        }
+        header.addView(close, LinearLayout.LayoutParams(dp(38), dp(38)))
+        panel.addView(header)
+
+        val miniAddress = EditText(this).apply {
+            hint = "Search or enter URL"
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_GO
+            textSize = 12f
+            setTextColor(textColor)
+            setHintTextColor(mutedColor)
+            setPadding(dp(10), 0, dp(8), 0)
+            background = rounded(Color.rgb(18, 20, 25), 10)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        panel.addView(miniAddress, LinearLayout.LayoutParams(-1, dp(42)).apply {
+            setMargins(dp(8), dp(7), dp(8), dp(7))
+        })
+        val miniBrowser = WebView(this).apply {
+            setBackgroundColor(Color.WHITE)
+            settings.javaScriptEnabled = prefs.getBoolean("javascript", true)
+            settings.domStorageEnabled = true
+            settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val scheme = request?.url?.scheme?.lowercase()
+                    return scheme !in listOf("http", "https")
+                }
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    miniAddress.setText(url.orEmpty())
+                }
+            }
+            webChromeClient = WebChromeClient()
+            loadUrl("https://www.google.com")
+        }
+        panel.addView(miniBrowser, LinearLayout.LayoutParams(-1, 0, 1f))
+        miniAddress.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_GO ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
+                val query = miniAddress.text.toString().trim()
+                if (query.isNotEmpty()) {
+                    val target = if (query.startsWith("https://") || query.startsWith("http://")) query
+                    else if (query.contains(".") && !query.contains(" ")) "https://$query"
+                    else "https://www.google.com/search?q=" + Uri.encode(query)
+                    miniBrowser.loadUrl(target)
+                }
+                true
+            } else false
+        }
+
+        val popup = android.widget.PopupWindow(panel, dp(310), dp(430), false).apply {
+            isTouchable = true
+            isFocusable = true
+            isOutsideTouchable = false
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            elevation = dp(18).toFloat()
+        }
+        close.setOnClickListener {
+            popup.dismiss()
+            miniBrowser.stopLoading()
+            miniBrowser.destroy()
+        }
+        var lastX = 0f
+        var lastY = 0f
+        var posX = dp(16)
+        var posY = dp(110)
+        header.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    lastX = event.rawX; lastY = event.rawY; true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    posX = (posX + event.rawX - lastX).toInt().coerceAtLeast(0)
+                    posY = (posY + event.rawY - lastY).toInt().coerceAtLeast(dp(24))
+                    lastX = event.rawX; lastY = event.rawY
+                    if (popup.isShowing) popup.update(posX, posY, -1, -1)
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.setOnDismissListener {
+            miniBrowser.stopLoading()
+            miniBrowser.destroy()
+        }
+        popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.START, posX, posY)
+    }
+
     private fun showBrowserMenu(anchor: View) {
         // Keep this menu focused on actions used while browsing. App-wide and
         // maintenance controls live in Settings.
@@ -772,6 +904,8 @@ browser.settings.domStorageEnabled = true
         entries.add("Homepage shortcuts" to { showHomeShortcutsManager() })
         entries.add("Tab management popup" to { showTabActionPopup() })
         entries.add("Browser windows" to { showWindowManager() })
+        entries.add("Open split-screen browser" to { openSplitScreenBrowser() })
+        entries.add("Floating pop-up browser" to { showFloatingBrowser() })
         entries.add("Downloads" to { showDownloads() })
         entries.add("Home" to { loadHome() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
