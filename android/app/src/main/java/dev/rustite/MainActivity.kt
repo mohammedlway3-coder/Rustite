@@ -82,10 +82,15 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
             val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-            if (id != pendingUpdateDownloadId) return
+            if (id != pendingUpdateDownloadId) {
+                recordDevError("Updater", "Ignored duplicate or stale completion event.")
+                return
+            }
+            pendingUpdateDownloadId = -1L // Consume completion before launching installer.
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val uri = manager.getUriForDownloadedFile(id)
             if (uri == null) {
+                recordDevError("Updater", "Download completed but no APK content URI was returned.")
                 Toast.makeText(this@MainActivity, "Update download failed. Please try again.", Toast.LENGTH_LONG).show()
                 return
             }
@@ -93,7 +98,11 @@ class MainActivity : ComponentActivity() {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            try { startActivity(install) } catch (_: Exception) {
+            try {
+                recordDevError("Updater", "Launching installer for completed download.")
+                startActivity(install)
+            } catch (error: Exception) {
+                recordDevError("Updater", "Installer launch failed.", error)
                 Toast.makeText(this@MainActivity, "Could not open the Android installer.", Toast.LENGTH_LONG).show()
             }
         }
@@ -773,6 +782,31 @@ browser.settings.domStorageEnabled = true
             setOnClickListener { if (::browser.isInitialized) browser.loadUrl(browser.url ?: HOME_URL) }
         }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(5) })
         screen.addView(devControls, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+        screen.addView(TextView(this).apply {
+            text = "ACTION SIMULATOR · SAFE DRY RUNS"
+            textSize = 12f; setTextColor(accentColor); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, dp(14), 0, dp(6))
+        })
+        screen.addView(makeButton("Simulate duplicate installer event", panelColor, textColor, 44).apply {
+            setOnClickListener {
+                recordDevError("SIMULATION · Updater", "Duplicate completion event simulated. The consumed pending ID should reject it without opening another installer.")
+                Toast.makeText(this@MainActivity, "Simulation recorded in logs.", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(4) })
+        screen.addView(makeButton("Reset updater tracking", panelColor, textColor, 44).apply {
+            setOnClickListener {
+                val oldId = pendingUpdateDownloadId
+                pendingUpdateDownloadId = -1L
+                recordDevError("SIMULATION · Updater", "In-memory pending download tracking reset from " + oldId + " to -1. Existing system downloads/installers are not cancelled.")
+                Toast.makeText(this@MainActivity, "Updater tracking reset.", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(4) })
+        screen.addView(makeButton("Simulate WebView load error", panelColor, textColor, 44).apply {
+            setOnClickListener {
+                recordDevError("SIMULATION · WebView", "Synthetic page-load error recorded; no actual request was interrupted.")
+                Toast.makeText(this@MainActivity, "Synthetic error recorded.", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(4) })
         val debugToggle = android.widget.Switch(this).apply {
             text = "Allow WebView remote debugging"; setTextColor(textColor)
             isChecked = getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
