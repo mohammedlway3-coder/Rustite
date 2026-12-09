@@ -660,78 +660,76 @@ browser.settings.domStorageEnabled = true
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun showBrowserMenu(anchor: View) {
+        // Keep this menu focused on actions used while browsing. App-wide and
+        // maintenance controls live in Settings.
         val entries = mutableListOf<Pair<String, () -> Unit>>()
-        entries.add("Settings" to { showSettings() })
-        entries.add("Rustite account" to { showAccountScreen() })
-
-        entries.add("Check for updates" to { checkForUpdates() })
-        entries.add("Secure DNS · Android Private DNS" to { openSecureDnsSettings() })
         entries.add("Bookmark this page" to { addCurrentBookmark() })
         entries.add("Saved bookmarks" to { showBookmarks() })
         entries.add("Homepage shortcuts" to { showHomeShortcutsManager() })
         entries.add("Downloads" to { showDownloads() })
         entries.add("Restore recently closed tab" to { restoreLastClosedTab() })
-        // Pull down at the top of a page to refresh, keeping the menu uncluttered.
-        entries.add("Clear cached files" to { browser.clearCache(true); Toast.makeText(this, "Temporary web cache cleared.", Toast.LENGTH_SHORT).show() })
         entries.add("Home" to { loadHome() })
         entries.add("New tab" to { addTab() })
         entries.add((if (tabsVisible) "Hide side tabs" else "Show side tabs") to { toggleTabs() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
         entries.add("Tab groups" to { showTabGroups() })
-        entries.add("Site controls · permissions" to { showSiteControls() })
+        entries.add("Site controls" to { showSiteControls() })
+        entries.add("Protection report" to { showSiteProtectionDialog() })
         entries.add("Accountmark · saved logins" to { showAccountmarkManager() })
         entries.add((if (prefs.getBoolean("reader_mode_active", false)) "Exit reader mode" else "Reader mode") to { toggleReaderMode() })
-
+        entries.add("Share page" to {
+            val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, browser.url ?: HOME_URL) }
+            startActivity(Intent.createChooser(share, "Share page"))
+        })
         if (selectionMode) {
             entries.add("Select all tabs" to { selectedTabs.clear(); selectedTabs.addAll(tabs.indices); refreshTabRail(); showTabActionPopup() })
             entries.add("Close selected (" + selectedTabs.size + ")" to { closeSelectedTabs() })
             entries.add("Close other tabs" to { closeOtherTabs() })
             entries.add("Cancel selection" to { selectionMode = false; selectedTabs.clear(); dismissTabActionPopup(); refreshTabRail() })
         }
-        entries.add("Share page" to {
-            val share = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, browser.url ?: HOME_URL) }
-            startActivity(Intent.createChooser(share, "Share page"))
-        })
+
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(16))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             background = GradientDrawable().apply {
                 setColor(Color.rgb(12, 12, 15))
-                cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f)
+                cornerRadius = dp(20).toFloat()
                 setStroke(dp(1), Color.rgb(105, 24, 36))
             }
         }
         panel.addView(TextView(this).apply {
-            text = "RUSTITE  /  MENU"; textSize = 11f; letterSpacing = 0.14f
-            setTextColor(accentColor); setPadding(dp(4), dp(6), 0, dp(12))
+            text = "RUSTITE  /  MENU"; textSize = 11f; letterSpacing = 0.12f
+            setTextColor(accentColor); setPadding(dp(8), dp(5), 0, dp(10))
         })
-        lateinit var menuDialog: android.app.Dialog
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         entries.forEachIndexed { index, item ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = rounded(if (index % 2 == 0) Color.rgb(23, 23, 27) else Color.rgb(16, 16, 19), 12)
-                setPadding(dp(14), 0, dp(12), 0)
+                background = rounded(if (index % 2 == 0) Color.rgb(23, 23, 27) else Color.rgb(16, 16, 19), 11)
+                setPadding(dp(12), 0, dp(8), 0)
             }
-            row.addView(TextView(this).apply { text = item.first; textSize = 14f; setTextColor(textColor); gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(0, dp(48), 1f))
-            row.addView(TextView(this).apply { text = "›"; textSize = 24f; setTextColor(accentColor); gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(24), dp(48)))
-            row.setOnClickListener { menuDialog.dismiss(); item.second.invoke() }
-            list.addView(row, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(6) })
+            row.addView(TextView(this).apply {
+                text = item.first; textSize = 13.5f; setTextColor(textColor); gravity = Gravity.CENTER_VERTICAL
+            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            row.addView(TextView(this).apply {
+                text = "›"; textSize = 22f; setTextColor(accentColor); gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(dp(20), dp(44)))
+            row.setOnClickListener { popup.dismiss(); item.second.invoke() }
+            list.addView(row, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(5) })
         }
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(list) }
-        panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        menuDialog = android.app.Dialog(this)
-        menuDialog.setContentView(panel)
-        menuDialog.window?.apply {
-            setBackgroundDrawableResource(android.R.color.transparent)
-            setLayout(-1, minOf(resources.displayMetrics.heightPixels * 82 / 100, dp(650)))
-            setGravity(Gravity.BOTTOM)
-            addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            attributes = attributes.apply { dimAmount = 0.72f }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(list)
         }
-        menuDialog.show()
-        menuDialog.window?.setLayout(-1, minOf(resources.displayMetrics.heightPixels * 82 / 100, dp(650)))
-        menuDialog.window?.setGravity(Gravity.BOTTOM)
+        val availableHeight = (resources.displayMetrics.heightPixels * 0.78f).toInt()
+        val popupHeight = minOf(dp(entries.size * 49 + 45), availableHeight)
+        panel.addView(scroll, LinearLayout.LayoutParams(-1, popupHeight - dp(45)))
+        val popup = android.widget.PopupWindow(panel, dp(300), popupHeight, true).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            elevation = dp(12).toFloat()
+        }
+        popup.showAsDropDown(anchor, -dp(250), dp(4), Gravity.END)
     }
 
     // Local-only diagnostic log. Sensitive credential fields are redacted before storage.
@@ -1572,6 +1570,14 @@ browser.settings.domStorageEnabled = true
             setOnClickListener { openSecureDnsSettings() }
         }, LinearLayout.LayoutParams(-1, dp(52)))
         note("Android manages system-wide Secure DNS (DNS-over-HTTPS/TLS). Rustite opens its protected system setting; select a provider there to enable it.")
+        content.addView(makeButton("Rustite account", panelColor, textColor, 50).apply { setOnClickListener { showAccountScreen() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        content.addView(makeButton("Check for updates", panelColor, textColor, 50).apply { setOnClickListener { checkForUpdates() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        content.addView(makeButton("Clear cached website files", panelColor, textColor, 50).apply {
+            setOnClickListener { browser.clearCache(true); Toast.makeText(this@MainActivity, "Temporary web cache cleared.", Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        content.addView(makeButton("Open Android Private DNS settings ↗", panelColor, textColor, 50).apply {
+            setOnClickListener { openSecureDnsSettings() }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         heading("TOOLBAR")
         fun toolbarToggle(label: String, key: String) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = rounded(panelColor, 12); setPadding(dp(12), dp(5), dp(8), dp(5)) }
