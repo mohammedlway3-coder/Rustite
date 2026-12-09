@@ -282,6 +282,7 @@ browser = WebView(this)
                     refreshTabRail()
                     saveBrowserSession()
                 }
+                offerSavedLogin(url)
             }
         }
         val pageFrame = FrameLayout(this)
@@ -629,6 +630,42 @@ browser = WebView(this)
         }
     }
 
+
+    /** Offer a domain-matched credential only after a user-visible confirmation. */
+    private fun offerSavedLogin(pageUrl: String?) {
+        val uri = try { android.net.Uri.parse(pageUrl ?: return) } catch (_: Exception) { return }
+        if (uri.scheme != "https" || uri.host.isNullOrBlank()) return
+        val pair = try { SavedCredentialVault(this).credentialFor(uri.host!!) } catch (_: Exception) { null } ?: return
+        val host = uri.host!!
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Saved login · $host")
+            .setMessage("Rustite found a saved login for this website. Fill it into the page?")
+            .setNegativeButton("Not now", null)
+            .setNeutralButton("Fill") { _, _ -> fillSavedLogin(pair.first, pair.second, false) }
+            .setPositiveButton("Fill & sign in") { _, _ -> fillSavedLogin(pair.first, pair.second, true) }
+            .show()
+    }
+
+    private fun fillSavedLogin(username: String, password: String, submit: Boolean) {
+        if (!::browser.isInitialized) return
+        val userJs = org.json.JSONObject.quote(username)
+        val passJs = org.json.JSONObject.quote(password)
+        val submitJs = if (submit) "true" else "false"
+        val script = """
+            (function(u,p,doSubmit){
+              const pw=document.querySelector('input[type=password]');
+              if(!pw || !pw.isConnected) return 'no-password-field';
+              const form=pw.form;
+              const fields=form?Array.from(form.querySelectorAll('input')):Array.from(document.querySelectorAll('input'));
+              const user=fields.find(e=>e!==pw && (e.type==='email'||e.autocomplete==='username'||/user|email|login/i.test(e.name+' '+e.id)));
+              if(user){user.focus();user.value=u;user.dispatchEvent(new Event('input',{bubbles:true}));user.dispatchEvent(new Event('change',{bubbles:true}));}
+              pw.focus();pw.value=p;pw.dispatchEvent(new Event('input',{bubbles:true}));pw.dispatchEvent(new Event('change',{bubbles:true}));
+              if(doSubmit && form){ if(form.requestSubmit) form.requestSubmit(); else form.submit(); }
+              return 'filled';
+            })($userJs,$passJs,$submitJs);
+        """.trimIndent()
+        browser.evaluateJavascript(script, null)
+    }
 
     private fun showPasswordManager() {
         val vault = SavedCredentialVault(this)
