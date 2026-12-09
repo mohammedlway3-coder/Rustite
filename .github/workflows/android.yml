@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: rustite-latest-update
+  cancel-in-progress: true
+
 jobs:
   signed-apk:
     if: github.event_name != 'pull_request'
