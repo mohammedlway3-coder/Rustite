@@ -558,6 +558,93 @@ browser.settings.domStorageEnabled = true
         if (cloudSyncEnabled) scheduleCloudSync()
     }
 
+    private fun windowsJson() = try { org.json.JSONArray(prefs.getString("browser_windows", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+
+    private fun updateActiveWindowSnapshot(savedTabs: org.json.JSONArray, tabIndex: Int) {
+        val windows = windowsJson()
+        val id = prefs.getString("active_browser_window", null) ?: return
+        for (i in 0 until windows.length()) {
+            val item = windows.optJSONObject(i) ?: continue
+            if (item.optString("id") == id) { item.put("tabs", savedTabs); item.put("activeTab", tabIndex); prefs.edit().putString("browser_windows", windows.toString()).apply(); return }
+        }
+    }
+
+    private fun snapshotCurrentTabs(): org.json.JSONArray {
+        val result = org.json.JSONArray()
+        tabs.forEach { result.put(org.json.JSONObject().put("url", normalizedTabUrl(it.url)).put("title", it.title).put("group", it.group)) }
+        return result
+    }
+
+    private fun showWindowManager() {
+        saveBrowserSession()
+        var windows = windowsJson()
+        if (windows.length() == 0) {
+            val id = java.util.UUID.randomUUID().toString()
+            windows.put(org.json.JSONObject().put("id", id).put("name", "Window 1").put("tabs", snapshotCurrentTabs()).put("activeTab", activeTab))
+            prefs.edit().putString("browser_windows", windows.toString()).putString("active_browser_window", id).apply()
+        }
+        windows = windowsJson()
+        val activeId = prefs.getString("active_browser_window", "")
+        val choices = ArrayList<String>()
+        for (i in 0 until windows.length()) {
+            val item = windows.optJSONObject(i) ?: continue
+            choices.add((if (item.optString("id") == activeId) "● " else "○ ") + item.optString("name") + "  ·  " + (item.optJSONArray("tabs")?.length() ?: 0) + " tabs")
+        }
+        choices.add("+ Create new window")
+        android.app.AlertDialog.Builder(this).setTitle("Browser windows").setItems(choices.toTypedArray()) { _, selected ->
+            if (selected == choices.lastIndex) createBrowserWindow() else {
+                val chosen = windows.optJSONObject(selected) ?: return@setItems
+                if (chosen.optString("id") != activeId) switchBrowserWindow(chosen)
+                else manageBrowserWindow(chosen)
+            }
+        }.setNegativeButton("Done", null).show()
+    }
+
+    private fun createBrowserWindow() {
+        saveBrowserSession()
+        val windows = windowsJson()
+        val id = java.util.UUID.randomUUID().toString()
+        val newWindow = org.json.JSONObject().put("id", id).put("name", "Window " + (windows.length() + 1)).put("tabs", org.json.JSONArray().put(org.json.JSONObject().put("url", "rustite://home").put("title", "New tab"))).put("activeTab", 0)
+        windows.put(newWindow)
+        prefs.edit().putString("browser_windows", windows.toString()).putString("active_browser_window", id).putString("session_tabs", newWindow.getJSONArray("tabs").toString()).putInt("session_active_tab", 0).apply()
+        tabs.clear(); tabs.add(TabState()); activeTab = 0; selectedTabs.clear(); selectionMode = false
+        refreshTabRail(); loadHome(); saveBrowserSession()
+        Toast.makeText(this, "New window created", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun switchBrowserWindow(item: org.json.JSONObject) {
+        saveBrowserSession()
+        val saved = item.optJSONArray("tabs") ?: org.json.JSONArray()
+        tabs.clear()
+        for (i in 0 until saved.length()) {
+            val tab = saved.optJSONObject(i) ?: continue
+            tabs.add(TabState(normalizedTabUrl(tab.optString("url")), tab.optString("title", "New tab"), group = tab.optString("group", "")))
+        }
+        if (tabs.isEmpty()) tabs.add(TabState())
+        activeTab = item.optInt("activeTab", 0).coerceIn(0, tabs.lastIndex)
+        prefs.edit().putString("active_browser_window", item.optString("id")).putString("session_tabs", saved.toString()).putInt("session_active_tab", activeTab).apply()
+        selectedTabs.clear(); selectionMode = false; refreshTabRail(); loadTabAt(activeTab)
+    }
+
+    private fun manageBrowserWindow(item: org.json.JSONObject) {
+        android.app.AlertDialog.Builder(this).setTitle(item.optString("name")).setItems(arrayOf("Rename", "Close")) { _, action ->
+            if (action == 0) {
+                val field = EditText(this).apply { setText(item.optString("name")); setSingleLine(true) }
+                android.app.AlertDialog.Builder(this).setTitle("Rename window").setView(field).setPositiveButton("Save") { _, _ ->
+                    val name = field.text.toString().trim().take(36)
+                    if (name.isNotEmpty()) { item.put("name", name); prefs.edit().putString("browser_windows", windowsJson().toString()).apply() }
+                    showWindowManager()
+                }.setNegativeButton("Cancel", null).show()
+            } else {
+                val windows = windowsJson(); val id = item.optString("id")
+                for (i in windows.length() - 1 downTo 0) if (windows.optJSONObject(i)?.optString("id") == id) windows.remove(i)
+                if (windows.length() == 0) { prefs.edit().putString("browser_windows", "[]").remove("active_browser_window").apply(); createBrowserWindow() }
+                else { prefs.edit().putString("browser_windows", windows.toString()).apply(); if (id == prefs.getString("active_browser_window", "")) switchBrowserWindow(windows.optJSONObject(0)!!) else showWindowManager() }
+            }
+        }.show()
+    }
+
+
     private fun restoreBrowserSession() {
         tabs.clear()
         val raw = prefs.getString("session_tabs", null) ?: return
