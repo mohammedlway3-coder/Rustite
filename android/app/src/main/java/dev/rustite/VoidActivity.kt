@@ -7,6 +7,9 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
+import android.widget.PopupMenu
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
@@ -39,6 +42,7 @@ class VoidActivity : ComponentActivity() {
     private var centered = false
     private val cards = mutableMapOf<String, JSONObject>()
     private val webViews = mutableListOf<WebView>()
+    private val cardWebViews = mutableMapOf<String, WebView>()
     private val bg = Color.rgb(5, 6, 10)
     private val panel = Color.rgb(19, 22, 30)
     private val accent = Color.rgb(225, 31, 52)
@@ -180,6 +184,25 @@ class VoidActivity : ComponentActivity() {
             loadUrl(url)
         }
         webViews.add(web)
+        cardWebViews[id] = web
+        var refreshStartY = 0f
+        var refreshTriggered = false
+        web.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    refreshStartY = event.rawY
+                    refreshTriggered = false
+                }
+                MotionEvent.ACTION_UP -> {
+                    val pullDistance = event.rawY - refreshStartY
+                    if (!refreshTriggered && pullDistance > dp(90) && !view.canScrollVertically(-1)) {
+                        refreshTriggered = true
+                        view.post { web.reload() }
+                    }
+                }
+            }
+            false
+        }
         card.second.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         board.addView(card.first)
         cards[id] = JSONObject().put("id", id).put("type", "web").put("url", url)
@@ -216,6 +239,57 @@ class VoidActivity : ComponentActivity() {
         saveBoard()
     }
 
+    private fun showCardMenu(anchor: View, id: String, kind: String, shell: View) {
+        val menu = PopupMenu(this, anchor)
+        if (kind == "WEB") {
+            val web = cardWebViews[id]
+            menu.menu.add("Back").setOnMenuItemClickListener { if (web?.canGoBack() == true) web.goBack(); true }
+            menu.menu.add("Forward").setOnMenuItemClickListener { if (web?.canGoForward() == true) web.goForward(); true }
+            menu.menu.add("Reload").setOnMenuItemClickListener { web?.reload(); true }
+            menu.menu.add("Copy address").setOnMenuItemClickListener {
+                val url = web?.url.orEmpty()
+                if (url.isNotBlank()) {
+                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Website address", url))
+                    Toast.makeText(this, "Address copied", Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
+            menu.menu.add("Open in Browser").setOnMenuItemClickListener {
+                web?.url?.let { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(it))) }
+                true
+            }
+            menu.menu.add("Duplicate website").setOnMenuItemClickListener {
+                web?.url?.let { addWebsite(it, x = shell.x + dp(36), y = shell.y + dp(36)) }
+                true
+            }
+        } else {
+            menu.menu.add("Duplicate note").setOnMenuItemClickListener {
+                val text = cards[id]?.optString("text").orEmpty()
+                addNote(x = shell.x + dp(36), y = shell.y + dp(36), content = text)
+                true
+            }
+            menu.menu.add("Copy note text").setOnMenuItemClickListener {
+                val text = cards[id]?.optString("text").orEmpty()
+                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Note", text))
+                Toast.makeText(this, "Note copied", Toast.LENGTH_SHORT).show()
+                true
+            }
+        }
+        menu.menu.add("Delete").setOnMenuItemClickListener {
+            cards.remove(id)
+            cardWebViews.remove(id)?.let { web ->
+                web.stopLoading()
+                webViews.remove(web)
+                (web.parent as? ViewGroup)?.removeView(web)
+                web.destroy()
+            }
+            (shell.parent as? ViewGroup)?.removeView(shell)
+            saveBoard()
+            true
+        }
+        menu.show()
+    }
+
     private fun makeCard(id: String, kind: String, x: Float, y: Float, width: Int, height: Int): Pair<LinearLayout, LinearLayout> {
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -238,13 +312,7 @@ class VoidActivity : ComponentActivity() {
             setTextColor(accent)
         }
         header.addView(title, LinearLayout.LayoutParams(0, dp(42), 1f))
-        header.addView(toolButton("×") {
-            val data = cards.remove(id)
-            val child = (0 until board.childCount).map { board.getChildAt(it) }.firstOrNull { it === shell }
-            if (child != null) board.removeView(child)
-            webViews.filter { it.parent == null }.forEach { it.destroy() }
-            saveBoard()
-        })
+        header.addView(toolButton("⋮") { anchor -> showCardMenu(anchor, id, kind, shell) })
         shell.addView(header)
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(28, 29, 38)) }
         shell.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -335,6 +403,7 @@ class VoidActivity : ComponentActivity() {
     override fun onDestroy() {
         webViews.forEach { it.stopLoading(); it.destroy() }
         webViews.clear()
+        cardWebViews.clear()
         super.onDestroy()
     }
 
