@@ -200,6 +200,11 @@ class MainActivity : ComponentActivity() {
         toolbar.addView(address, LinearLayout.LayoutParams(0, dp(46), 1f).apply {
             setMargins(dp(7), 0, dp(7), 0)
         })
+        toolbar.addView(makeButton("VOID", panelColor, accentColor, 48).apply {
+            contentDescription = "Open Rustite Void workspace"
+            textSize = 10f
+            setOnClickListener { startActivity(Intent(this@MainActivity, VoidActivity::class.java)) }
+        })
         toolbar.addView(makeButton("⌂", accentColor, Color.WHITE, 42).apply {
             contentDescription = "Home"
             setOnClickListener { loadHome() }
