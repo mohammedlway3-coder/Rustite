@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.widget.PopupMenu
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
@@ -21,10 +22,13 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -44,6 +48,26 @@ class VoidActivity : ComponentActivity() {
     private val cardViews = mutableMapOf<String, View>()
     private val cards = mutableMapOf<String, JSONObject>()
     private val webViews = mutableListOf<WebView>()
+    private var pendingImageNoteId: String? = null
+    private val imagePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val id = pendingImageNoteId ?: return@registerForActivityResult
+        if (uris.isEmpty()) return@registerForActivityResult
+        val existing = cards[id]?.optJSONArray("images") ?: JSONArray()
+        uris.forEach { uri ->
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                existing.put(uri.toString())
+            } catch (_: Exception) { }
+        }
+        cards[id]?.put("images", existing)
+        cardViews[id]?.let { shell ->
+            val body = (shell as? LinearLayout)?.getChildAt(1) as? LinearLayout
+            val strip = body?.findViewWithTag<LinearLayout>("note_images_$id")
+            if (strip != null) renderNoteImages(id, strip, existing)
+        }
+        saveBoard()
+        pendingImageNoteId = null
+    }
     private val cardWebViews = mutableMapOf<String, WebView>()
     private val bg = Color.rgb(5, 6, 10)
     private val panel = Color.rgb(19, 22, 30)
@@ -249,8 +273,25 @@ class VoidActivity : ComponentActivity() {
     }
 
     private fun addNote(id: String = UUID.randomUUID().toString(), x: Float = 2760f, y: Float = 2380f,
-                        w: Int = 300, h: Int = 260, content: String = "") {
+                        w: Int = 300, h: Int = 260, content: String = "", imageUris: List<String> = emptyList()) {
         val card = makeCard(id, "NOTE", x, y, w, h)
+        val imageStrip = LinearLayout(this).apply {
+            tag = "note_images_$id"
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        val imageScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(imageStrip, HorizontalScrollView.LayoutParams(-2, -2))
+        }
+        val addImage = toolButton("＋ Image") {
+            pendingImageNoteId = id
+            imagePicker.launch(arrayOf("image/*"))
+        }
+        card.second.addView(addImage, LinearLayout.LayoutParams(-1, dp(40)))
+        card.second.addView(imageScroll, LinearLayout.LayoutParams(-1, dp(116)))
+        renderNoteImages(id, imageStrip, JSONArray().apply { imageUris.forEach { put(it) } })
         val editor = EditText(this).apply {
             hint = "Write an idea…"
             setText(content)
@@ -274,8 +315,41 @@ class VoidActivity : ComponentActivity() {
         board.addView(card.first)
         cardViews[id] = card.first
         cards[id] = JSONObject().put("id", id).put("type", "note").put("text", content)
+            .put("images", JSONArray().apply { imageUris.forEach { put(it) } })
             .put("x", x).put("y", y).put("w", w).put("h", h)
         saveBoard()
+    }
+
+    private fun renderNoteImages(noteId: String, strip: LinearLayout, uris: JSONArray) {
+        strip.removeAllViews()
+        for (i in 0 until uris.length()) {
+            val raw = uris.optString(i)
+            val uri = try { android.net.Uri.parse(raw) } catch (_: Exception) { continue }
+            val image = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(104), dp(100)).apply {
+                    marginEnd = dp(8)
+                }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackground(rounded(Color.rgb(38, 40, 50), 10))
+                clipToOutline = true
+                try { setImageURI(uri) } catch (_: Exception) { }
+                contentDescription = "Note image. Long press to remove."
+                setOnLongClickListener {
+                    android.app.AlertDialog.Builder(this@VoidActivity)
+                        .setMessage("Remove this image from the note?")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Remove") { _, _ ->
+                            val updated = JSONArray()
+                            for (index in 0 until uris.length()) if (index != i) updated.put(uris.optString(index))
+                            cards[noteId]?.put("images", updated)
+                            renderNoteImages(noteId, strip, updated)
+                            saveBoard()
+                        }.show()
+                    true
+                }
+            }
+            strip.addView(image)
+        }
     }
 
     private fun showCardMenu(anchor: View, id: String, kind: String, shell: View) {
@@ -304,7 +378,8 @@ class VoidActivity : ComponentActivity() {
         } else {
             menu.menu.add("Duplicate note").setOnMenuItemClickListener {
                 val text = cards[id]?.optString("text").orEmpty()
-                addNote(x = shell.x + dp(36), y = shell.y + dp(36), content = text)
+                val images = cards[id]?.optJSONArray("images")?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
+                addNote(x = shell.x + dp(36), y = shell.y + dp(36), content = text, imageUris = images)
                 true
             }
             menu.menu.add("Copy note text").setOnMenuItemClickListener {
@@ -417,7 +492,10 @@ class VoidActivity : ComponentActivity() {
                     val url = item.optString("url")
                     if (url.startsWith("https://") || url.startsWith("http://")) addWebsite(url, id, x, y, w, h)
                 }
-                "note" -> addNote(id, x, y, w, h, item.optString("text"))
+                "note" -> {
+                    val images = item.optJSONArray("images")?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
+                    addNote(id, x, y, w, h, item.optString("text"), images)
+                }
             }
         }
     }
