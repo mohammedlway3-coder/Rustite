@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="RustiteTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#E11F34</item>
+        <item name="android:colorControlActivated">#E11F34</item>
+        <item name="android:colorControlHighlight">#33E11F34</item>
+        <item name="android:colorBackground">#0A0F14</item>
+        <item name="android:textColorPrimary">#EDF5F8</item>
+        <item name="android:textColorSecondary">#A0959A</item>
+        <item name="android:alertDialogTheme">@style/RustiteAlertDialog</item>
+    </style>
+
+    <style name="RustiteAlertDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#E11F34</item>
+        <item name="android:colorControlActivated">#E11F34</item>
+        <item name="android:colorBackground">#111115</item>
+        <item name="android:textColorPrimary">#EDF5F8</item>
+        <item name="android:textColorSecondary">#A0959A</item>
+        <item name="android:windowBackground">@drawable/rustite_dialog_background</item>
+    </style>
+</resources>
