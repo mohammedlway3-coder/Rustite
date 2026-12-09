@@ -40,6 +40,8 @@ class VoidActivity : ComponentActivity() {
     private var boardX = 0f
     private var boardY = 0f
     private var centered = false
+    private var gestureScaleDetector: ScaleGestureDetector? = null
+    private val cardViews = mutableMapOf<String, View>()
     private val cards = mutableMapOf<String, JSONObject>()
     private val webViews = mutableListOf<WebView>()
     private val cardWebViews = mutableMapOf<String, WebView>()
@@ -75,6 +77,7 @@ class VoidActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
         top.addView(toolButton("＋ Website") { promptWebsite() })
         top.addView(toolButton("＋ Note") { addNote() })
+        top.addView(toolButton("⌖ Go to") { showTeleportPicker() })
         top.addView(toolButton("Browser") { finish() })
         root.addView(top, LinearLayout.LayoutParams(-1, dp(60)))
         viewport = FrameLayout(this).apply { setBackgroundColor(bg) }
@@ -94,7 +97,7 @@ class VoidActivity : ComponentActivity() {
                 applyBoardTransform()
             }
         }
-        val scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        gestureScaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val focusX = detector.focusX
                 val focusY = detector.focusY
@@ -111,10 +114,9 @@ class VoidActivity : ComponentActivity() {
         var lastX = 0f
         var lastY = 0f
         board.setOnTouchListener { _, event ->
-            scaleDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { lastX = event.rawX; lastY = event.rawY }
-                MotionEvent.ACTION_MOVE -> if (!scaleDetector.isInProgress && event.pointerCount == 1) {
+                MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) {
                     boardX += event.rawX - lastX
                     boardY += event.rawY - lastY
                     applyBoardTransform()
@@ -127,6 +129,38 @@ class VoidActivity : ComponentActivity() {
         setContentView(root)
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.pointerCount > 1 || event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+            gestureScaleDetector?.onTouchEvent(event)
+            return true
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun showTeleportPicker() {
+        val entries = cards.values.toList()
+        if (entries.isEmpty()) { Toast.makeText(this, "Add a website or note first", Toast.LENGTH_SHORT).show(); return }
+        val labels = entries.map { item ->
+            val web = item.optString("type") == "web"
+            val title = if (web) {
+                val url = item.optString("url")
+                android.net.Uri.parse(url).host ?: url
+            } else {
+                item.optString("text").lineSequence().firstOrNull()?.take(36)?.ifBlank { "Untitled note" } ?: "Untitled note"
+            }
+            (if (web) "🌐 " else "📝 ") + title
+        }.toTypedArray()
+        android.app.AlertDialog.Builder(this).setTitle("Teleport to…")
+            .setItems(labels) { _, which -> teleportTo(entries[which].optString("id")) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun teleportTo(id: String) {
+        val target = cardViews[id] ?: return
+        boardX = viewport.width / 2f - (target.x + target.width / 2f) * boardScale
+        boardY = viewport.height / 2f - (target.y + target.height / 2f) * boardScale
+        applyBoardTransform()
+    }
     private fun applyBoardTransform() {
         board.translationX = boardX
         board.translationY = boardY
@@ -210,6 +244,7 @@ class VoidActivity : ComponentActivity() {
         }
         card.second.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         board.addView(card.first)
+        cardViews[id] = card.first
         cards[id] = JSONObject().put("id", id).put("type", "web").put("url", url)
             .put("x", x).put("y", y).put("w", w).put("h", h)
         saveBoard()
@@ -239,6 +274,7 @@ class VoidActivity : ComponentActivity() {
         }
         card.second.addView(editor, LinearLayout.LayoutParams(-1, 0, 1f))
         board.addView(card.first)
+        cardViews[id] = card.first
         cards[id] = JSONObject().put("id", id).put("type", "note").put("text", content)
             .put("x", x).put("y", y).put("w", w).put("h", h)
         saveBoard()
@@ -289,6 +325,7 @@ class VoidActivity : ComponentActivity() {
                 web.destroy()
             }
             (shell.parent as? ViewGroup)?.removeView(shell)
+            cardViews.remove(id)
             saveBoard()
             true
         }
