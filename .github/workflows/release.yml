@@ -33,6 +33,8 @@ jobs:
         run: |
           test -n "$KEYSTORE_BASE64"
           echo "$KEYSTORE_BASE64" | base64 --decode > android/app/rustite-release.jks
+      - name: Set monotonic Android version code
+        run: echo "RUSTITE_VERSION_CODE=$(( $(git rev-list --count HEAD) + 100 ))" >> "$GITHUB_ENV"
       - name: Build signed release APK
         working-directory: android
         env:
