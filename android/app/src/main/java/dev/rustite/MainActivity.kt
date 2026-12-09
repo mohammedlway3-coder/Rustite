@@ -225,7 +225,8 @@ browser = WebView(this)
         browser.settings.domStorageEnabled = true
         // Let Chromium reuse its disk/memory cache rather than bypassing it.
         browser.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
-        browser.settings.loadsImagesAutomatically = true
+        browser.settings.loadsImagesAutomatically = prefs.getBoolean("load_images", true)
+        if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(browser, !prefs.getBoolean("block_third_party_cookies", true))
         browser.settings.allowFileAccess = false
         browser.settings.allowContentAccess = false
         browser.webChromeClient = object : WebChromeClient() {
