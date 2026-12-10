@@ -231,7 +231,7 @@ class VoidActivity : ComponentActivity() {
             val store = getSharedPreferences("rustite_dev_console", MODE_PRIVATE)
             if (!store.getBoolean("event_logging", true)) return
             val logs = JSONArray(store.getString("entries", "[]") ?: "[]")
-            val safe = message.replace(Regex("(?i)([?&](code|token|key|session|auth)=)[^&\\s]+"), "$1[REDACTED]")
+            val safe = RustiteLogSanitizer.sanitize(message)
             logs.put(JSONObject().put("time", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date()))
                 .put("level", "INFO").put("source", "Void").put("detail", safe.take(4000)))
             val trimmed = JSONArray()
