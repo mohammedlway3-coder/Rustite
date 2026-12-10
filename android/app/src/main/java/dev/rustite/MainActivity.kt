@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private var accountStatusRefresh: (() -> Unit)? = null
     private var cloudSyncEnabled = false
     private var pendingUpdateDownloadId = -1L
+    private var pendingUpdateSha256: String? = null
     private val updateDownloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
@@ -86,25 +87,54 @@ class MainActivity : ComponentActivity() {
                 recordDevError("Updater", "Ignored duplicate or stale completion event.")
                 return
             }
-            pendingUpdateDownloadId = -1L // Consume completion before launching installer.
+            pendingUpdateDownloadId = -1L
+            val expectedSha256 = pendingUpdateSha256
+            pendingUpdateSha256 = null
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val uri = manager.getUriForDownloadedFile(id)
-            if (uri == null) {
-                recordDevError("Updater", "Download completed but no APK content URI was returned.")
-                Toast.makeText(this@MainActivity, "Update download failed. Please try again.", Toast.LENGTH_LONG).show()
+            if (uri == null || expectedSha256.isNullOrBlank()) {
+                recordDevError("Updater", "Download completed without an APK URI or checksum.")
+                Toast.makeText(this@MainActivity, "Update download failed verification.", Toast.LENGTH_LONG).show()
                 return
             }
-            val install = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            try {
-                recordDevError("Updater", "Launching installer for completed download.")
-                startActivity(install)
-            } catch (error: Exception) {
-                recordDevError("Updater", "Installer launch failed.", error)
-                Toast.makeText(this@MainActivity, "Could not open the Android installer.", Toast.LENGTH_LONG).show()
-            }
+
+            // Hash the completed APK off the main thread before showing Android's installer.
+            Thread {
+                try {
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                    } ?: throw IllegalStateException("Downloaded APK could not be opened")
+                    val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                        manager.remove(id)
+                        throw SecurityException("APK SHA-256 mismatch; refusing installation")
+                    }
+                    runOnUiThread {
+                        val install = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        try {
+                            recordDevError("Updater", "SHA-256 verified. Opening Android package installer.")
+                            startActivity(install)
+                        } catch (error: Exception) {
+                            recordDevError("Updater", "Installer launch failed.", error)
+                            Toast.makeText(this@MainActivity, "Could not open the Android installer.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } catch (error: Exception) {
+                    recordDevError("Updater", "Downloaded APK failed SHA-256 verification.", error)
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, "Update rejected: APK verification failed.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
         }
     }
     private data class TabState(var url: String = "rustite://home", var title: String = "New tab", var icon: Bitmap? = null, var group: String = "")
@@ -2066,42 +2096,87 @@ browser.settings.domStorageEnabled = true
             startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
-        Toast.makeText(this, "Checking for Rustite updates…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Checking for the GeckoView build for this device…", Toast.LENGTH_SHORT).show()
         Thread {
+            var metadataConnection: java.net.HttpURLConnection? = null
             try {
-                val metadataUrl = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite/updates/latest.json?t=${System.currentTimeMillis()}"
-                val connection = java.net.URL(metadataUrl).openConnection() as java.net.HttpURLConnection
-                connection.connectTimeout = 12000
-                connection.readTimeout = 12000
-                connection.setRequestProperty("User-Agent", "Rustite-Android")
-                val metadata = org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                connection.disconnect()
+                // This experiment has its own update channel. It never reads or overwrites
+                // the production "updates" branch used by the stable browser.
+                val metadataUrl = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite/gecko-updates/latest.json?t=${System.currentTimeMillis()}"
+                metadataConnection = java.net.URL(metadataUrl).openConnection() as java.net.HttpURLConnection
+                metadataConnection.connectTimeout = 15000
+                metadataConnection.readTimeout = 15000
+                metadataConnection.setRequestProperty("User-Agent", "Rustite-Android")
+                metadataConnection.setRequestProperty("Cache-Control", "no-cache")
+                val metadata = org.json.JSONObject(metadataConnection.inputStream.bufferedReader().use { it.readText() })
 
                 val latestCode = metadata.optLong("versionCode", 0L)
                 val latestName = metadata.optString("versionName", "latest build")
-                val apkUrl = metadata.optString("apkUrl")
+                val engine = metadata.optString("engine")
+                val engineVersion = metadata.optString("geckoviewVersion")
+                val assets = metadata.optJSONObject("assets")
+                    ?: throw IllegalStateException("Update manifest has no ABI asset map")
+
+                // Android orders this list by device preference. Select the first ABI
+                // that Rustite explicitly publishes, never a guessed filename.
+                val abi = RustiteAbiSelector.preferredAbi(Build.SUPPORTED_ABIS)
+                    ?: throw IllegalStateException("This device has no supported Rustite ABI")
+                val asset = assets.optJSONObject(abi)
+                    ?: throw IllegalStateException("No GeckoView APK is published for device ABI $abi")
+                val fileName = asset.optString("file")
+                val apkUrl = asset.optString("url")
+                val expectedSha256 = asset.optString("sha256")
+                val assetAbi = asset.optString("abi", abi)
+
+                if (latestCode <= 0L || engine != "geckoview" || engineVersion.isBlank()) {
+                    throw IllegalStateException("Update manifest is missing its version or GeckoView engine details")
+                }
+                if (assetAbi != abi || fileName != "Rustite-$abi.apk") {
+                    throw SecurityException("Update manifest ABI and APK filename do not match this device")
+                }
+                if (!expectedSha256.matches(Regex("(?i)^[a-f0-9]{64}$"))) {
+                    throw SecurityException("Update manifest has no valid SHA-256 checksum")
+                }
+                val parsedApkUrl = Uri.parse(apkUrl)
+                if (parsedApkUrl.scheme != "https" || parsedApkUrl.host != "github.com") {
+                    throw SecurityException("Update APK URL is not an approved HTTPS GitHub release URL")
+                }
+
                 val packageInfo = packageManager.getPackageInfo(packageName, 0)
                 val installedCode = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()
-                if (latestCode <= 0L || apkUrl.isBlank()) throw IllegalStateException("Latest build metadata is incomplete")
                 if (latestCode <= installedCode) {
-                    runOnUiThread { Toast.makeText(this, "Rustite is up to date (build $installedCode).", Toast.LENGTH_LONG).show() }
+                    runOnUiThread {
+                        Toast.makeText(this, "Rustite is up to date (build $installedCode). Device ABI: $abi.", Toast.LENGTH_LONG).show()
+                    }
                     return@Thread
                 }
+
                 runOnUiThread {
-                    Toast.makeText(this, "Rustite $latestName (build $latestCode) found. Downloading…", Toast.LENGTH_LONG).show()
-                    val request = DownloadManager.Request(Uri.parse(apkUrl))
-                        .setTitle("Rustite build $latestCode")
-                        .setDescription("Downloading the latest Rustite build")
+                    Toast.makeText(
+                        this,
+                        "Rustite $latestName · GeckoView $engineVersion · $abi. Downloading…",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    val request = DownloadManager.Request(parsedApkUrl)
+                        .setTitle("Rustite $latestName ($abi)")
+                        .setDescription("Downloading the matching GeckoView browser engine")
                         .setMimeType("application/vnd.android.package-archive")
                         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                        .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "rustite-update.apk")
+                        .setAllowedOverMetered(true)
+                        .setAllowedOverRoaming(false)
+                        .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "rustite-$abi-update.apk")
                     val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    pendingUpdateSha256 = expectedSha256.lowercase()
                     pendingUpdateDownloadId = manager.enqueue(request)
+                    recordDevError("Updater", "Selected ABI $abi, GeckoView $engineVersion, build $latestCode.")
                 }
             } catch (error: Exception) {
                 runOnUiThread {
-                    Toast.makeText(this, "Could not check for updates: ${error.message ?: "network error"}", Toast.LENGTH_LONG).show()
+                    recordDevError("Updater", "ABI-aware update check failed.", error)
+                    Toast.makeText(this, "Could not check for GeckoView updates: ${error.message ?: "network error"}", Toast.LENGTH_LONG).show()
                 }
+            } finally {
+                metadataConnection?.disconnect()
             }
         }.start()
     }
