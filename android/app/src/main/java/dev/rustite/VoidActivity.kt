@@ -475,6 +475,18 @@ class VoidActivity : ComponentActivity() {
                 renameNet(cards[id]?.optString("netId").orEmpty())
                 true
             }
+            val rigid = cards[id]?.optBoolean("rigid", true) ?: true
+            menu.menu.add(if (rigid) "Disable net rigidity" else "Enable net rigidity")
+                .setOnMenuItemClickListener {
+                    cards[id]?.put("rigid", !rigid)
+                    saveBoard()
+                    Toast.makeText(
+                        this,
+                        if (rigid) "This card can now move independently" else "This card is rigidly attached to its net",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    true
+                }
         }
         menu.menu.add("Connect to…").setOnMenuItemClickListener {
             showConnectPicker(id)
@@ -620,13 +632,21 @@ class VoidActivity : ComponentActivity() {
 
     private fun moveNetWithCard(id: String, dx: Float, dy: Float) {
         val netId = cards[id]?.optString("netId").orEmpty()
-        val members = nets[netId]?.optJSONArray("members")
-        val ids = if (members == null) listOf(id) else (0 until members.length()).map { members.optString(it) }
+        val netMembers = nets[netId]?.optJSONArray("members")
+        // A non-rigid member is detached from group movement, but remains
+        // connected visually and can be made rigid again at any time.
+        val ids = if (netMembers == null || !(cards[id]?.optBoolean("rigid", true) ?: true)) {
+            listOf(id)
+        } else {
+            (0 until netMembers.length()).map { netMembers.optString(it) }
+                .filter { cards[it]?.optBoolean("rigid", true) ?: true }
+        }
         ids.forEach { member ->
             val view = cardViews[member] ?: return@forEach
             view.x += dx; view.y += dy
             cards[member]?.put("x", view.x)?.put("y", view.y)
         }
+        connectorLayer.invalidate()
     }
 
     private fun removeFromNet(id: String) {
