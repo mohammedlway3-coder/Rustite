@@ -281,6 +281,10 @@ browser = WebView(this)
             false
         }
 browser.settings.domStorageEnabled = true
+        browser.settings.databaseEnabled = true
+        browser.settings.javaScriptCanOpenWindowsAutomatically = true
+        browser.settings.setSupportMultipleWindows(true)
+        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
         // Let Chromium reuse its disk/memory cache rather than bypassing it.
         browser.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
         browser.settings.loadsImagesAutomatically = prefs.getBoolean("load_images", true)
@@ -339,7 +343,29 @@ browser.settings.domStorageEnabled = true
             }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
-                return uri.scheme?.lowercase() !in listOf("http", "https")
+                val scheme = uri.scheme?.lowercase()
+                if (scheme == "http" || scheme == "https") return false
+                try {
+                    if (scheme == "intent") {
+                        val external = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                        val fallback = external.getStringExtra("browser_fallback_url")
+                        external.removeExtra("browser_fallback_url")
+                        try {
+                            startActivity(external)
+                        } catch (_: Exception) {
+                            if (!fallback.isNullOrBlank() && (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
+                                view?.post { view.loadUrl(fallback) }
+                            } else {
+                                Toast.makeText(this@MainActivity, "No app can open this link", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } else {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    }
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "This link needs an app that isn't available", Toast.LENGTH_SHORT).show()
+                }
+                true
             }
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 pageLoadFailed = false
