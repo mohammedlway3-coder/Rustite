@@ -8,13 +8,22 @@ import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 
 /**
- * Opens supported identity-provider pages outside WebView, preferring an
- * ephemeral Custom Tab when the selected browser supports it.
+ * Opens ChatGPT and identity-provider pages in the user's regular browser
+ * profile. ChatGPT rejects many embedded WebView sign-in flows, and a
+ * non-ephemeral Custom Tab can reuse the browser's existing login.
  *
- * WebView cookies are not shared with Custom Tabs. Ephemeral session data is
- * discarded when the tab closes.
+ * Browser cookies are not copied into Rustite's WebView. Authenticated
+ * ChatGPT browsing therefore stays in the browser-backed tab.
  */
 object RustiteAuthorizationTabs {
+    fun isChatGPTUrl(uri: Uri): Boolean {
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        return host == "chatgpt.com" ||
+            host.endsWith(".chatgpt.com") ||
+            host == "chat.openai.com"
+    }
+
     fun isAuthorizationUrl(uri: Uri): Boolean {
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
         val host = uri.host?.lowercase() ?: return false
@@ -36,13 +45,6 @@ object RustiteAuthorizationTabs {
         } catch (_: Exception) {
             null
         }
-        val ephemeralSupported = try {
-            provider != null &&
-                CustomTabsClient.isEphemeralBrowsingSupported(context, provider)
-        } catch (_: Exception) {
-            false
-        }
-
         try {
             if (provider == null) {
                 context.startActivity(Intent(Intent.ACTION_VIEW, uri))
@@ -51,7 +53,7 @@ object RustiteAuthorizationTabs {
             val tabsIntent = CustomTabsIntent.Builder()
                 .setShowTitle(true)
                 .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
-                .setEphemeralBrowsingEnabled(ephemeralSupported)
+                .setEphemeralBrowsingEnabled(false)
                 .build()
             tabsIntent.intent.setPackage(provider)
             tabsIntent.launchUrl(context, uri)
