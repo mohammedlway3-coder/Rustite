@@ -36,10 +36,6 @@ android {
             dimension = "abi"
             ndk { abiFilters += "x86_64" }
         }
-        create("x86") {
-            dimension = "abi"
-            ndk { abiFilters += "x86" }
-        }
     }
 
     signingConfigs {
