@@ -2371,8 +2371,20 @@ browser.settings.domStorageEnabled = true
         if (index !in tabs.indices) return
         activeTab = index
         val target = tabs[index].url
-        if (target == "rustite://home" || target.isBlank() || target == "about:blank") loadHome()
-        else browser.loadUrl(target)
+        if (target == "rustite://home" || target.isBlank() || target == "about:blank") {
+            loadHome()
+        } else {
+            val targetUri = try { Uri.parse(target) } catch (_: Exception) { null }
+            if (targetUri != null &&
+                (RustiteAuthorizationTabs.isChatGPTUrl(targetUri) ||
+                    RustiteAuthorizationTabs.isAuthorizationUrl(targetUri))) {
+                address.setText(target)
+                pageTitle.text = "OPENED IN BROWSER SESSION"
+                RustiteAuthorizationTabs.launch(this, targetUri)
+            } else {
+                browser.loadUrl(target)
+            }
+        }
         refreshTabRail()
         saveBrowserSession()
     }
@@ -2464,7 +2476,17 @@ browser.settings.domStorageEnabled = true
         tabs[activeTab].title = candidate
         tabs[activeTab].icon = null
         refreshTabRail()
-        browser.loadUrl(candidate)
+        val candidateUri = try { Uri.parse(candidate) } catch (_: Exception) { null }
+        if (candidateUri != null &&
+            (RustiteAuthorizationTabs.isChatGPTUrl(candidateUri) ||
+                RustiteAuthorizationTabs.isAuthorizationUrl(candidateUri))) {
+            RustiteAuthorizationTabs.launch(this, candidateUri)
+            address.setText(candidate)
+            pageTitle.text = "OPENED IN BROWSER SESSION"
+            Toast.makeText(this, "Sign-in and ChatGPT are handled in your browser. Close that tab to return to Rustite.", Toast.LENGTH_LONG).show()
+        } else {
+            browser.loadUrl(candidate)
+        }
         saveBrowserSession()
         address.clearFocus()
     }
