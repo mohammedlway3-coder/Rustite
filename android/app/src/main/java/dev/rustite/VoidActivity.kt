@@ -82,6 +82,30 @@ class VoidActivity : ComponentActivity() {
         pendingImageNoteId = null
     }
     private val cardWebViews = mutableMapOf<String, WebView>()
+    private var pendingWebPermission: android.webkit.PermissionRequest? = null
+    private val webPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        val request = pendingWebPermission
+        pendingWebPermission = null
+        if (request != null) {
+            val granted = request.resources.filter { resource ->
+                when (resource) {
+                    android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                        results[android.Manifest.permission.CAMERA] == true ||
+                            checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                        results[android.Manifest.permission.RECORD_AUDIO] == true ||
+                            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    else -> false
+                }
+            }.toTypedArray()
+            if (granted.isNotEmpty()) request.grant(granted) else request.deny()
+        }
+    }
+    private var fileChooserCallback: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
+    private val webFilePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        fileChooserCallback?.onReceiveValue(if (uri == null) null else arrayOf(uri))
+        fileChooserCallback = null
+    }
     private val bg = Color.rgb(5, 6, 10)
     private val panel = Color.rgb(19, 22, 30)
     private val accent = Color.rgb(225, 31, 52)
@@ -269,6 +293,9 @@ class VoidActivity : ComponentActivity() {
             setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = prefs.getBoolean("javascript", true)
             settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(true)
             settings.loadsImagesAutomatically = prefs.getBoolean("load_images", true)
             settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
             // Match the normal Rustite browser's standard/desktop identity preference.
@@ -329,7 +356,88 @@ class VoidActivity : ComponentActivity() {
                     }
                 }
             }
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    view: WebView?,
+                    callback: android.webkit.ValueCallback<Array<android.net.Uri>>?,
+                    params: FileChooserParams?
+                ): Boolean {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = callback
+                    return try {
+                        webFilePicker.launch("*/*")
+                        true
+                    } catch (_: Exception) {
+                        fileChooserCallback = null
+                        callback?.onReceiveValue(null)
+                        false
+                    }
+                }
+
+                override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+                    runOnUiThread {
+                        val needed = request.resources.mapNotNull { resource ->
+                            when (resource) {
+                                android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE -> android.Manifest.permission.CAMERA
+                                android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> android.Manifest.permission.RECORD_AUDIO
+                                else -> null
+                            }
+                        }.distinct()
+                        if (needed.isEmpty()) {
+                            request.deny()
+                        } else {
+                            val missing = needed.filter {
+                                checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                            }
+                            if (missing.isEmpty()) {
+                                request.grant(request.resources.filter {
+                                    it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                                        it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                                }.toTypedArray())
+                            } else {
+                                pendingWebPermission?.deny()
+                                pendingWebPermission = request
+                                webPermissionLauncher.launch(missing.toTypedArray())
+                            }
+                        }
+                    }
+                }
+
+                override fun onPermissionRequestCanceled(request: android.webkit.PermissionRequest) {
+                    if (pendingWebPermission === request) pendingWebPermission = null
+                }
+
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message?
+                ): Boolean {
+                    val parentWeb = view ?: return false
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    // Route popup-window links into this card's existing page instead
+                    // of silently dropping window.open()/target=_blank navigation.
+                    val popup = WebView(this@VoidActivity)
+                    popup.settings.javaScriptEnabled = parentWeb.settings.javaScriptEnabled
+                    popup.settings.domStorageEnabled = true
+                    popup.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                            val target = request?.url?.toString() ?: return false
+                            parentWeb.post { parentWeb.loadUrl(target) }
+                            return true
+                        }
+                        @Suppress("DEPRECATION")
+                        override fun shouldOverrideUrlLoading(v: WebView?, target: String?): Boolean {
+                            if (target.isNullOrBlank()) return false
+                            parentWeb.post { parentWeb.loadUrl(target) }
+                            return true
+                        }
+                    }
+                    transport.webView = popup
+                    resultMsg.sendToTarget()
+                    return true
+                }
+            }
             loadUrl(url)
         }
         web.isFocusable = true
