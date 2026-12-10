@@ -1,0 +1,122 @@
+name: Publish ABI-specific GeckoView updates
+
+on:
+  push:
+    branches: [experiment/geckoview-engine]
+    paths:
+      - "android/**"
+      - ".github/workflows/geckoview-updates.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rustite-geckoview-updates
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK platform and build tools
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
+      - name: Restore private release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/rustite-release.jks
+      - name: Set monotonic Android version code
+        run: echo "RUSTITE_VERSION_CODE=$(( $(git rev-list --count HEAD) + 100 ))" >> "$GITHUB_ENV"
+      - name: Build signed standalone APK for each ABI
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle \
+            :app:assembleArm64V8aRelease \
+            :app:assembleArmV7aRelease \
+            :app:assembleX86_64Release \
+            :app:assembleX86Release
+      - name: Verify engine payload and prepare checksums
+        env:
+          GECKOVIEW_VERSION: ${{ vars.GECKOVIEW_VERSION }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          declare -A variants=(
+            ["arm64-v8a"]="arm64V8a"
+            ["armeabi-v7a"]="armV7a"
+            ["x86_64"]="x86_64"
+            ["x86"]="x86"
+          )
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            variant="${variants[$abi]}"
+            apk="android/app/build/outputs/apk/${variant}/release/app-${variant}-release.apk"
+            test -s "$apk"
+            # A real GeckoView package must contain native Gecko binaries for this ABI.
+            unzip -Z1 "$apk" | grep -Eq "^lib/$abi/libxul\\.so$"
+            cp "$apk" "dist/Rustite-$abi.apk"
+          done
+          : "${GECKOVIEW_VERSION:=162.0.20261204170453}"
+          echo "GECKOVIEW_VERSION=$GECKOVIEW_VERSION" >> "$GITHUB_ENV"
+          echo "RUSTITE_VERSION_NAME=$(sed -n 's/.*versionName = "\\([^"]*\\)".*/\\1/p' android/app/build.gradle.kts)" >> "$GITHUB_ENV"
+          for apk in dist/*.apk; do sha256sum "$apk"; done
+      - name: Create rolling GeckoView release with ABI APKs
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: geckoview-latest
+          name: Rustite GeckoView latest
+          body: "Rolling ABI-specific Rustite builds. Each APK includes the matching GeckoView native engine. Android verifies the app signing identity during installation."
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          files: dist/*.apk
+      - name: Create ABI-aware update manifest
+        run: |
+          set -euo pipefail
+          assets='{}'
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            file="Rustite-$abi.apk"
+            sha="$(sha256sum "dist/$file" | awk '{print $1}')"
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/geckoview-latest/$file"
+            assets="$(jq -c --arg abi "$abi" --arg file "$file" --arg url "$url" --arg sha "$sha" '. + {($abi): {abi:$abi,file:$file,url:$url,sha256:$sha}}' <<< "$assets")"
+          done
+          jq -n \
+            --arg versionName "$RUSTITE_VERSION_NAME" \
+            --argjson versionCode "$RUSTITE_VERSION_CODE" \
+            --arg commit "$GITHUB_SHA" \
+            --arg engine "geckoview" \
+            --arg geckoviewVersion "$GECKOVIEW_VERSION" \
+            --argjson assets "$assets" \
+            '{versionName:$versionName,versionCode:$versionCode,commit:$commit,engine:$engine,geckoviewVersion:$geckoviewVersion,assets:$assets}' \
+            > /tmp/rustite-gecko-latest.json
+      - name: Publish manifest to isolated gecko-updates branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --orphan gecko-updates
+          git rm -rf . >/dev/null 2>&1 || true
+          cp /tmp/rustite-gecko-latest.json latest.json
+          git add latest.json
+          git commit -m "Publish ABI-aware GeckoView update manifest $RUSTITE_VERSION_CODE"
+          git push --force origin HEAD:gecko-updates
