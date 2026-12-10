@@ -647,6 +647,7 @@ class VoidActivity : ComponentActivity() {
 
     private fun restoreBoard() {
         val saved = try { JSONArray(prefs.getString("void_board", "[]")) } catch (_: Exception) { JSONArray() }
+        val savedNets = try { JSONArray(prefs.getString("void_nets", "[]")) } catch (_: Exception) { JSONArray() }
         for (i in 0 until saved.length()) {
             val item = saved.optJSONObject(i) ?: continue
             val id = item.optString("id", UUID.randomUUID().toString())
@@ -666,7 +667,6 @@ class VoidActivity : ComponentActivity() {
                 "image" -> addImageCard(item.optString("uri"), id, x, y, w, h)
             }
         }
-        val savedNets = try { JSONArray(prefs.getString("void_nets", "[]")) } catch (_: Exception) { JSONArray() }
         for (i in 0 until savedNets.length()) {
             val net = savedNets.optJSONObject(i) ?: continue
             val members = net.optJSONArray("members") ?: JSONArray()
