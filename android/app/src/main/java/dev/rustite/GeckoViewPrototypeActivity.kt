@@ -59,7 +59,7 @@ class GeckoViewPrototypeActivity : Activity() {
 
         addressBar = EditText(this).apply {
             hint = "Search or enter address"
-            singleLine = true
+            setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_GO
             textSize = 14f
             setSelectAllOnFocus(true)
