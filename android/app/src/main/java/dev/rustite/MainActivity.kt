@@ -343,6 +343,10 @@ browser.settings.domStorageEnabled = true
             }
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
+                if (request.isForMainFrame && RustiteAuthorizationTabs.isAuthorizationUrl(uri)) {
+                    RustiteAuthorizationTabs.launch(this@MainActivity, uri)
+                    return true
+                }
                 val scheme = uri.scheme?.lowercase()
                 if (scheme == "http" || scheme == "https") return false
                 try {
