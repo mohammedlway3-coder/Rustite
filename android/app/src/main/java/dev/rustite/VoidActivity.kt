@@ -310,9 +310,13 @@ class VoidActivity : ComponentActivity() {
                 this, !prefs.getBoolean("block_third_party_cookies", true)
             )
             webViewClient = object : WebViewClient() {
-                private fun handleExternalUri(raw: String?): Boolean {
+                private fun handleExternalUri(raw: String?, allowAuthorizationTab: Boolean = true): Boolean {
                     if (raw.isNullOrBlank()) return false
                     val uri = try { android.net.Uri.parse(raw) } catch (_: Exception) { return true }
+                    if (allowAuthorizationTab && RustiteAuthorizationTabs.isAuthorizationUrl(uri)) {
+                        RustiteAuthorizationTabs.launch(this@VoidActivity, uri)
+                        return true
+                    }
                     val scheme = uri.scheme?.lowercase() ?: return true
                     if (scheme == "http" || scheme == "https") return false
                     try {
@@ -344,7 +348,7 @@ class VoidActivity : ComponentActivity() {
                     handleExternalUri(url)
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean =
-                    handleExternalUri(request?.url?.toString())
+                    handleExternalUri(request?.url?.toString(), request?.isForMainFrame == true)
 
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
