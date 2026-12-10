@@ -282,11 +282,45 @@ class VoidActivity : ComponentActivity() {
                 this, !prefs.getBoolean("block_third_party_cookies", true)
             )
             webViewClient = object : WebViewClient() {
+                private fun handleExternalUri(raw: String?): Boolean {
+                    if (raw.isNullOrBlank()) return false
+                    val uri = try { android.net.Uri.parse(raw) } catch (_: Exception) { return true }
+                    val scheme = uri.scheme?.lowercase() ?: return true
+                    if (scheme == "http" || scheme == "https") return false
+                    try {
+                        if (scheme == "intent") {
+                            val external = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME)
+                            val fallback = external.getStringExtra("browser_fallback_url")
+                            external.removeExtra("browser_fallback_url")
+                            try {
+                                startActivity(external)
+                            } catch (_: Exception) {
+                                if (!fallback.isNullOrBlank() &&
+                                    (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
+                                    loadUrl(fallback)
+                                } else {
+                                    Toast.makeText(this@VoidActivity, "No app can open this link", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        } else {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        }
+                    } catch (_: Exception) {
+                        Toast.makeText(this@VoidActivity, "This link needs an app that isn't available", Toast.LENGTH_SHORT).show()
+                    }
+                    return true
+                }
+
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean =
+                    handleExternalUri(url)
+
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean =
+                    handleExternalUri(request?.url?.toString())
+
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
-                    // Navigation can leave the WebView without Android view focus.
-                    // Restore it after the new document is committed so taps on
-                    // inputs and the soft keyboard work on subsequent pages too.
+                    // Restore focus after navigation so forms remain usable on later pages.
                     view.post {
                         view.isFocusable = true
                         view.isFocusableInTouchMode = true
