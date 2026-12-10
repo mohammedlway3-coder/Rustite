@@ -1,5 +1,6 @@
 package dev.rustite
 
+import android.util.Log
 import android.webkit.WebView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
@@ -21,8 +22,12 @@ object RustiteWebAuth {
                 webView.settings,
                 WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
             )
-            true
-        } catch (_: Exception) {
+            val enabled = WebSettingsCompat.getWebAuthenticationSupport(webView.settings) ==
+                WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
+            Log.i("RustiteWebAuth", "WebAuthn enabled for app-owned associated domains: $enabled")
+            enabled
+        } catch (error: Exception) {
+            Log.w("RustiteWebAuth", "WebAuthn setup unavailable: ${error.message}")
             false
         }
     }
