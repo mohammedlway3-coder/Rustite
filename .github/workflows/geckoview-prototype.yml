@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# Reuse the release workflow's group to cancel any legacy all-branches
+# publish run that may have started before the main-only guard was added.
+concurrency:
+  group: rustite-latest-update
+  cancel-in-progress: true
+
 jobs:
   debug-build:
     runs-on: ubuntu-latest
