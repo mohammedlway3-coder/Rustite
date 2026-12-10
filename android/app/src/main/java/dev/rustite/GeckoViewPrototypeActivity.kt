@@ -139,7 +139,11 @@ class GeckoViewPrototypeActivity : Activity() {
         session.open(runtime())
         geckoView.setSession(session)
         session.setActive(true)
-        session.loadUri("https://example.com")
+        val incomingWebUrl = intent?.dataString?.takeIf { rawUrl ->
+            val scheme = Uri.parse(rawUrl).scheme?.lowercase()
+            scheme == "http" || scheme == "https"
+        }
+        session.loadUri(incomingWebUrl ?: "https://example.com")
     }
 
     override fun onResume() {
