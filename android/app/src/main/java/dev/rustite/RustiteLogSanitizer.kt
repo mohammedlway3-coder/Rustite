@@ -6,7 +6,7 @@ package dev.rustite
  */
 internal object RustiteLogSanitizer {
     private val authorizationHeaders = Regex(
-        """(?i)(authorization\\s*[:=]\\s*)[^\\r\\n]+"""
+        """(?i)(authorization\s*[:=]\s*)[^\r\n]+"""
     )
     private val sensitiveAssignments = Regex(
         """(?i)(["']?(?:password|passwd|access_token|id_token|refresh_token|authorization|api[_-]?key|client_secret|client[_-]?token|session[_-]?token)["']?\s*[:=]\s*["']?)[^"'\s,;}&]+"""
