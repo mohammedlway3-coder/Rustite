@@ -1027,18 +1027,16 @@ browser.settings.domStorageEnabled = true
         try {
             val store = getSharedPreferences("rustite_dev_console", MODE_PRIVATE)
             val logs = org.json.JSONArray(store.getString("entries", "[]") ?: "[]")
-            val detail = message + if (error == null) "" else "\\n" + android.util.Log.getStackTraceString(error)
-            val redacted = detail
-                .replace(Regex("(?i)(password|passwd|access_token|id_token|refresh_token|authorization|api_key|client_secret)\\s*[:=]\\s*[^\\s,;]+"), "$1=[REDACTED]")
-                .replace(Regex("(?i)([?&](code|token|key|session|auth)=)[^&\\s]+"), "$1[REDACTED]")
-                .take(12000)
+            val detail = message + if (error == null) "" else "\n" + android.util.Log.getStackTraceString(error)
+            val redacted = RustiteLogSanitizer.sanitize(detail).take(12000)
             val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
             logs.put(org.json.JSONObject().put("time", stamp).put("level", level).put("source", source.take(100)).put("detail", redacted))
             val trimmed = org.json.JSONArray()
             for (i in maxOf(0, logs.length() - 250) until logs.length()) trimmed.put(logs.getJSONObject(i))
             store.edit().putString("entries", trimmed.toString()).apply()
+            // Never send the unsanitized message or exception to Logcat.
             android.util.Log.println(if (level == "ERROR") android.util.Log.ERROR else android.util.Log.INFO,
-                "RustiteDevConsole", "$source: $message")
+                "RustiteDevConsole", "${RustiteLogSanitizer.sanitize(source)}: $redacted")
         } catch (_: Exception) { }
     }
 
