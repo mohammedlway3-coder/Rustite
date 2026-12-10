@@ -314,6 +314,7 @@ browser.settings.domStorageEnabled = true
         }
         browser.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (newProgress == 100) recordDevEvent("WebView", "Page progress reached 100%")
                 progress.progress = newProgress
                 progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
             }
@@ -374,6 +375,7 @@ browser.settings.domStorageEnabled = true
                 return true
             }
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                recordDevEvent("Browser", "Navigation started: " + (url ?: "(unknown URL)"))
                 pageLoadFailed = false
                 activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
                 blockedRequestsThisPage.set(0)
@@ -388,6 +390,7 @@ browser.settings.domStorageEnabled = true
                 saveBrowserSession()
             }
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                recordDevLog("ERROR", "WebView", "Resource load error: " + request?.url + " · code=" + error?.errorCode + " · " + error?.description, null)
                 if (request?.isForMainFrame == true) {
                     pageLoadFailed = true
                     uiHandler.removeCallbacks(showLoadingOverlay)
@@ -416,6 +419,7 @@ browser.settings.domStorageEnabled = true
                 }
             }
             override fun onPageFinished(view: WebView?, url: String?) {
+                recordDevEvent("Browser", "Navigation finished: " + (url ?: "(unknown URL)"))
                 activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
                 applySiteControls(url)
                 uiHandler.removeCallbacks(showLoadingOverlay)
@@ -942,6 +946,7 @@ browser.settings.domStorageEnabled = true
         entries.add("Open split-screen browser" to { openSplitScreenBrowser() })
         entries.add("Floating pop-up browser" to { showFloatingBrowser() })
         entries.add("Downloads" to { showDownloads() })
+        entries.add("Developer console" to { showDeveloperConsole() })
         entries.add("Home" to { loadHome() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
         entries.add("Site controls" to { showSiteControls() })
@@ -999,21 +1004,33 @@ browser.settings.domStorageEnabled = true
         popup.showAsDropDown(anchor, 0, dp(4), Gravity.END)
     }
 
-    // Local-only diagnostic log. Sensitive credential fields are redacted before storage.
+    // Local-only diagnostic log. Event logging is opt-in; credentials and URL query strings are redacted.
     private fun recordDevError(source: String, message: String, error: Throwable? = null) {
+        recordDevLog("ERROR", source, message, error)
+    }
+
+    private fun recordDevEvent(source: String, message: String) {
+        val enabled = getSharedPreferences("rustite_dev_console", MODE_PRIVATE)
+            .getBoolean("event_logging", true)
+        if (enabled) recordDevLog("INFO", source, message, null)
+    }
+
+    private fun recordDevLog(level: String, source: String, message: String, error: Throwable?) {
         try {
             val store = getSharedPreferences("rustite_dev_console", MODE_PRIVATE)
             val logs = org.json.JSONArray(store.getString("entries", "[]") ?: "[]")
-            val detail = message + if (error == null) "" else "\n" + android.util.Log.getStackTraceString(error)
+            val detail = message + if (error == null) "" else "\\n" + android.util.Log.getStackTraceString(error)
             val redacted = detail
-                .replace(Regex("(?i)(password|passwd|access_token|id_token|refresh_token|authorization)\\s*[:=]\\s*[^\\s,;]+"), "$1=[REDACTED]")
-                .replace(Regex("(?i)(api_key|client_secret)\\s*[:=]\\s*[^\\s,;]+"), "$1=[REDACTED]")
+                .replace(Regex("(?i)(password|passwd|access_token|id_token|refresh_token|authorization|api_key|client_secret)\\\\s*[:=]\\\\s*[^\\\\s,;]+"), "$1=[REDACTED]")
+                .replace(Regex("(?i)([?&](code|token|key|session|auth)=)[^&\\\\s]+"), "$1[REDACTED]")
                 .take(12000)
-            logs.put(org.json.JSONObject().put("time", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())).put("source", source.take(100)).put("detail", redacted))
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+            logs.put(org.json.JSONObject().put("time", stamp).put("level", level).put("source", source.take(100)).put("detail", redacted))
             val trimmed = org.json.JSONArray()
-            for (i in maxOf(0, logs.length() - 80) until logs.length()) trimmed.put(logs.getJSONObject(i))
+            for (i in maxOf(0, logs.length() - 250) until logs.length()) trimmed.put(logs.getJSONObject(i))
             store.edit().putString("entries", trimmed.toString()).apply()
-            android.util.Log.e("RustiteDevConsole", source + ": " + message, error)
+            android.util.Log.println(if (level == "ERROR") android.util.Log.ERROR else android.util.Log.INFO,
+                "RustiteDevConsole", "$source: $message")
         } catch (_: Exception) { }
     }
 
@@ -1063,6 +1080,15 @@ browser.settings.domStorageEnabled = true
                 Toast.makeText(this@MainActivity, "Synthetic error recorded.", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(4) })
+        val eventToggle = android.widget.Switch(this).apply {
+            text = "Log app and browser events (INFO)"; setTextColor(textColor)
+            isChecked = getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("event_logging", true)
+            setOnCheckedChangeListener { _, enabled ->
+                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).edit().putBoolean("event_logging", enabled).apply()
+                recordDevLog("INFO", "Developer console", "Event logging " + if (enabled) "enabled" else "disabled", null)
+            }
+        }
+        screen.addView(eventToggle)
         val debugToggle = android.widget.Switch(this).apply {
             text = "Allow WebView remote debugging"; setTextColor(textColor)
             isChecked = getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
@@ -1078,12 +1104,15 @@ browser.settings.domStorageEnabled = true
             if (logs.length() == 0) return "No diagnostic entries yet. Captured errors will appear here."
             return (0 until logs.length()).joinToString("\n\n") { i ->
                 val item = logs.optJSONObject(i) ?: org.json.JSONObject()
-                "[" + item.optString("time") + "] " + item.optString("source") + "\n" + item.optString("detail")
+                "[" + item.optString("time") + "] [" + item.optString("level", "ERROR") + "] " + item.optString("source") + "\n" + item.optString("detail")
             }
         }
         body.text = readLogs()
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = true; addView(body) }
-        screen.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(10) })
+        screen.addView(makeButton("Refresh log view", panelColor, textColor, 38).apply {
+            setOnClickListener { body.text = readLogs(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+        }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(6) })
+        screen.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
         copy.setOnClickListener {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Rustite diagnostic logs", readLogs()))
