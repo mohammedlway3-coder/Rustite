@@ -365,7 +365,7 @@ browser.settings.domStorageEnabled = true
                 } catch (_: Exception) {
                     Toast.makeText(this@MainActivity, "This link needs an app that isn't available", Toast.LENGTH_SHORT).show()
                 }
-                true
+                return true
             }
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 pageLoadFailed = false
