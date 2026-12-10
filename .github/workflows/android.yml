@@ -2,6 +2,7 @@ name: Android build and publish latest update
 
 on:
   push:
+    branches: [main]
     paths:
       - "android/**"
       - ".github/workflows/android.yml"

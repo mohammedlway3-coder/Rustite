@@ -8,7 +8,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
+import android.app.Activity
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
@@ -17,7 +17,7 @@ import org.mozilla.geckoview.GeckoView
  * Isolated first GeckoView spike. It deliberately does not replace MainActivity
  * or the existing WebView browser until the engine has been tested on-device.
  */
-class GeckoViewPrototypeActivity : AppCompatActivity() {
+class GeckoViewPrototypeActivity : Activity() {
     private lateinit var session: GeckoSession
     private lateinit var geckoView: GeckoView
     private lateinit var addressBar: EditText
