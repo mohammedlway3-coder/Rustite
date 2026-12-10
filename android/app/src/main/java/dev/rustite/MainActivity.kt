@@ -1034,7 +1034,7 @@ browser.settings.domStorageEnabled = true
             val detail = message + if (error == null) "" else "\n" + android.util.Log.getStackTraceString(error)
             val redacted = RustiteLogSanitizer.sanitize(detail).take(12000)
             val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
-            logs.put(org.json.JSONObject().put("time", stamp).put("level", level).put("source", source.take(100)).put("detail", redacted))
+            logs.put(org.json.JSONObject().put("time", stamp).put("level", level).put("source", RustiteLogSanitizer.sanitize(source).take(100)).put("detail", redacted))
             val trimmed = org.json.JSONArray()
             for (i in maxOf(0, logs.length() - 250) until logs.length()) trimmed.put(logs.getJSONObject(i))
             store.edit().putString("entries", trimmed.toString()).apply()
