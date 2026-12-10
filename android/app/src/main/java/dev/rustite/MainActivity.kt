@@ -2432,7 +2432,7 @@ browser.settings.domStorageEnabled = true
         if (selectedTabs.isEmpty()) return
         // Save the live page before rebuilding the tab list, so an unselected
         // active tab keeps its latest URL when tabs before it are closed.
-        if (activeTab in tabs.indices) {
+        if (activeTab in tabs.indices && !isExternalBrowserSessionUrl(tabs[activeTab].url)) {
             tabs[activeTab].url = normalizedTabUrl(browser.url)
         }
         if (selectedTabs.size >= tabs.size) selectedTabs.remove(activeTab)
