@@ -1,6 +1,7 @@
 package dev.rustite
 
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
@@ -9,6 +10,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.app.Activity
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
@@ -16,6 +18,9 @@ import org.mozilla.geckoview.GeckoView
 /**
  * Isolated first GeckoView spike. It deliberately does not replace MainActivity
  * or the existing WebView browser until the engine has been tested on-device.
+ *
+ * Web authentication navigation stays inside this GeckoSession. In particular,
+ * this activity must not call RustiteAuthorizationTabs or launch Custom Tabs.
  */
 class GeckoViewPrototypeActivity : Activity() {
     private lateinit var session: GeckoSession
@@ -87,6 +92,27 @@ class GeckoViewPrototypeActivity : Activity() {
 
         session = GeckoSession()
         session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
+            /**
+             * Keep normal web navigation, including OAuth redirects, in Gecko.
+             * Pop-up web windows are opened in this prototype's current tab so
+             * the auth flow remains testable without a second-session UI.
+             */
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<org.mozilla.geckoview.AllowOrDeny>? {
+                val scheme = Uri.parse(request.uri).scheme?.lowercase()
+                if (scheme == "http" || scheme == "https") {
+                    if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
+                        session.loadUri(request.uri)
+                        return GeckoResult.deny()
+                    }
+                    return GeckoResult.allow()
+                }
+                // Let GeckoView handle supported non-web schemes normally.
+                return null
+            }
+
             override fun onLocationChange(
                 session: GeckoSession,
                 url: String?,
@@ -140,7 +166,7 @@ class GeckoViewPrototypeActivity : Activity() {
         val target = when {
             input.startsWith("https://", true) || input.startsWith("http://", true) -> input
             input.contains(' ') || !input.contains('.') ->
-                "https://www.google.com/search?q=" + android.net.Uri.encode(input)
+                "https://www.google.com/search?q=" + Uri.encode(input)
             else -> "https://$input"
         }
         addressBar.clearFocus()
