@@ -346,7 +346,7 @@ browser.settings.domStorageEnabled = true
                 if (request.isForMainFrame &&
                     (RustiteAuthorizationTabs.isChatGPTUrl(uri) ||
                         RustiteAuthorizationTabs.isAuthorizationUrl(uri))) {
-                    RustiteAuthorizationTabs.launch(this@MainActivity, uri)
+                    openInBrowserSession(uri)
                     return true
                 }
                 val scheme = uri.scheme?.lowercase()
@@ -580,7 +580,7 @@ browser.settings.domStorageEnabled = true
     private fun saveBrowserSession() {
         if (tabs.isEmpty()) return
         if (::browser.isInitialized && activeTab in tabs.indices) {
-            tabs[activeTab].url = normalizedTabUrl(browser.url)
+            if (!isExternalBrowserSessionUrl(tabs[activeTab].url)) tabs[activeTab].url = normalizedTabUrl(browser.url)
         }
         val storedTabs = org.json.JSONArray()
         tabs.forEach { tab ->
@@ -2378,9 +2378,7 @@ browser.settings.domStorageEnabled = true
             if (targetUri != null &&
                 (RustiteAuthorizationTabs.isChatGPTUrl(targetUri) ||
                     RustiteAuthorizationTabs.isAuthorizationUrl(targetUri))) {
-                address.setText(target)
-                pageTitle.text = "OPENED IN BROWSER SESSION"
-                RustiteAuthorizationTabs.launch(this, targetUri)
+                openInBrowserSession(targetUri)
             } else {
                 browser.loadUrl(target)
             }
@@ -2418,7 +2416,7 @@ browser.settings.domStorageEnabled = true
 
     private fun closeTab(index: Int) {
         if (tabs.size <= 1 || index !in tabs.indices) return
-        if (index == activeTab) tabs[index].url = normalizedTabUrl(browser.url)
+        if (index == activeTab && !isExternalBrowserSessionUrl(tabs[index].url)) tabs[index].url = normalizedTabUrl(browser.url)
         recordRecentlyClosed(tabs[index])
         tabs.removeAt(index)
         selectedTabs.clear()
@@ -2465,6 +2463,25 @@ browser.settings.domStorageEnabled = true
         saveBrowserSession()
     }
 
+    private fun isExternalBrowserSessionUrl(raw: String?): Boolean {
+        val uri = try { Uri.parse(raw.orEmpty()) } catch (_: Exception) { return false }
+        return RustiteAuthorizationTabs.isChatGPTUrl(uri) ||
+            RustiteAuthorizationTabs.isAuthorizationUrl(uri)
+    }
+
+    private fun openInBrowserSession(uri: Uri) {
+        if (tabs.isNotEmpty()) {
+            tabs[activeTab].url = uri.toString()
+            tabs[activeTab].title = if (RustiteAuthorizationTabs.isChatGPTUrl(uri)) "ChatGPT (browser session)" else "Sign-in (browser session)"
+        }
+        address.setText(uri.toString())
+        pageTitle.text = "OPENED IN BROWSER SESSION"
+        refreshTabRail()
+        saveBrowserSession()
+        RustiteAuthorizationTabs.launch(this, uri)
+        Toast.makeText(this, "This page uses your browser's sign-in session. Close the browser tab to return to Rustite.", Toast.LENGTH_LONG).show()
+    }
+
     private fun navigate(input: String) {
         val text = input.trim()
         if (text.isEmpty()) return
@@ -2480,10 +2497,7 @@ browser.settings.domStorageEnabled = true
         if (candidateUri != null &&
             (RustiteAuthorizationTabs.isChatGPTUrl(candidateUri) ||
                 RustiteAuthorizationTabs.isAuthorizationUrl(candidateUri))) {
-            RustiteAuthorizationTabs.launch(this, candidateUri)
-            address.setText(candidate)
-            pageTitle.text = "OPENED IN BROWSER SESSION"
-            Toast.makeText(this, "Sign-in and ChatGPT are handled in your browser. Close that tab to return to Rustite.", Toast.LENGTH_LONG).show()
+            openInBrowserSession(candidateUri)
         } else {
             browser.loadUrl(candidate)
         }
