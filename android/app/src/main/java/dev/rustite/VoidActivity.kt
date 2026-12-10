@@ -303,6 +303,7 @@ class VoidActivity : ComponentActivity() {
             settings.userAgentString = if (prefs.getBoolean("desktop", false)) defaultAgent.replace(" Mobile", "") else defaultAgent
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            RustiteWebAuth.enable(this)
             // Rustite WebViews share Android's app-wide CookieManager.
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(
@@ -418,6 +419,7 @@ class VoidActivity : ComponentActivity() {
                     // Route popup-window links into this card's existing page instead
                     // of silently dropping window.open()/target=_blank navigation.
                     val popup = WebView(this@VoidActivity)
+                    RustiteWebAuth.enable(popup)
                     popup.settings.javaScriptEnabled = parentWeb.settings.javaScriptEnabled
                     popup.settings.domStorageEnabled = true
                     popup.webViewClient = object : WebViewClient() {
