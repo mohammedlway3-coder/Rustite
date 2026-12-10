@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "dev.rustite"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.rustite.browser"
