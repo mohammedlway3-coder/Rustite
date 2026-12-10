@@ -6,18 +6,18 @@ package dev.rustite
  */
 internal object RustiteLogSanitizer {
     private val sensitiveAssignments = Regex(
-        """(?i)(["']?(?:password|passwd|access_token|id_token|refresh_token|authorization|api[_-]?key|client_secret|client[_-]?token|session[_-]?token)["']?\\s*[:=]\\s*["']?)[^"'\\s,;}&]+"""
+        """(?i)(["']?(?:password|passwd|access_token|id_token|refresh_token|authorization|api[_-]?key|client_secret|client[_-]?token|session[_-]?token)["']?\s*[:=]\s*["']?)[^"'\s,;}&]+"""
     )
     private val querySecrets = Regex(
-        """(?i)([?&#](?:code|token|key|session|auth|state|signature|sig)=)[^&#\\s]+"""
+        """(?i)([?&#](?:code|token|key|session|auth|state|signature|sig)=)[^&#\s]+"""
     )
     private val bearerCredentials = Regex(
-        """(?i)\\b(Bearer\\s+)[A-Za-z0-9._~+/-]+=*"""
+        """(?i)\b(Bearer\s+)[A-Za-z0-9._~+/-]+=*"""
     )
     private val cookieHeaders = Regex(
-        """(?i)\\b(cookie|set-cookie)\\s*:\\s*[^\\r\\n]+"""
+        """(?i)\b(cookie|set-cookie)\s*:\s*[^\r\n]+"""
     )
-    private val apiKeyPrefixes = Regex("""\\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,})\\b""")
+    private val apiKeyPrefixes = Regex("""\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,})\b""")
 
     fun sanitize(value: String): String = value
         .replace(sensitiveAssignments, "$1[REDACTED]")
