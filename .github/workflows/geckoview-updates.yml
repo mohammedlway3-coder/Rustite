@@ -91,7 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           assets='{}'
-          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+          for abi in arm64-v8a armeabi-v7a x86_64; do
             file="Rustite-$abi.apk"
             sha="$(sha256sum "dist/$file" | awk '{print $1}')"
             url="https://github.com/$GITHUB_REPOSITORY/releases/download/geckoview-latest/$file"
