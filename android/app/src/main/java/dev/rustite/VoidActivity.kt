@@ -281,13 +281,13 @@ class VoidActivity : ComponentActivity() {
                 if (raw.isNotBlank()) {
                     val url = if (raw.contains(" ") || !raw.contains(".")) "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
                     else if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                    addWebsite(url)
+                    addWebsite(url, openExternalChatGPT = true)
                 }
             }.setNegativeButton("Cancel", null).show()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540) {
+    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540, openExternalChatGPT: Boolean = false) {
         val card = makeCard(id, "WEB", x, y, w, h)
         val web = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
@@ -446,7 +446,22 @@ class VoidActivity : ComponentActivity() {
                     return true
                 }
             }
-            loadUrl(url)
+            val initialUri = try { android.net.Uri.parse(url) } catch (_: Exception) { null }
+            if (initialUri != null && RustiteAuthorizationTabs.isChatGPTUrl(initialUri)) {
+                loadDataWithBaseURL(
+                    "https://rustite.local/",
+                    """<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+                    <body style="font-family:sans-serif;background:#171923;color:#f2f2f2;padding:24px">
+                    <h2>ChatGPT uses your browser session</h2>
+                    <p>For secure sign-in, Rustite opens ChatGPT in your regular browser. Your browser login stays there and is not copied into this website card.</p>
+                    <p><a style="color:#ff5268" href="https://chatgpt.com/">Open ChatGPT in browser</a></p>
+                    </body></html>""",
+                    "text/html", "UTF-8", null
+                )
+                if (openExternalChatGPT) RustiteAuthorizationTabs.launch(this@VoidActivity, initialUri)
+            } else {
+                loadUrl(url)
+            }
         }
         web.isFocusable = true
         web.isFocusableInTouchMode = true
