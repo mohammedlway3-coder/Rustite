@@ -11,10 +11,9 @@ on:
 permissions:
   contents: read
 
-# Reuse the release workflow's group to cancel any legacy all-branches
-# publish run that may have started before the main-only guard was added.
+# Keep experimental builds isolated from production release workflows.
 concurrency:
-  group: rustite-latest-update
+  group: rustite-geckoview-prototype
   cancel-in-progress: true
 
 jobs:
