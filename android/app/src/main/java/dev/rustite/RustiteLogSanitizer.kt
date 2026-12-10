@@ -5,6 +5,9 @@ package dev.rustite
  * Logs are useful for debugging, but must never become a second place where credentials live.
  */
 internal object RustiteLogSanitizer {
+    private val authorizationHeaders = Regex(
+        """(?i)(authorization\\s*[:=]\\s*)[^\\r\\n]+"""
+    )
     private val sensitiveAssignments = Regex(
         """(?i)(["']?(?:password|passwd|access_token|id_token|refresh_token|authorization|api[_-]?key|client_secret|client[_-]?token|session[_-]?token)["']?\s*[:=]\s*["']?)[^"'\s,;}&]+"""
     )
@@ -20,6 +23,7 @@ internal object RustiteLogSanitizer {
     private val apiKeyPrefixes = Regex("""\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,})\b""")
 
     fun sanitize(value: String): String = value
+        .replace(authorizationHeaders, "$1[REDACTED]")
         .replace(sensitiveAssignments, "$1[REDACTED]")
         .replace(querySecrets, "$1[REDACTED]")
         .replace(bearerCredentials, "$1[REDACTED]")
