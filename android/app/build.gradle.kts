@@ -8,7 +8,7 @@ val geckoviewVersion = providers.gradleProperty("geckoviewVersion").get()
 
 android {
     namespace = "dev.rustite"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "dev.rustite.browser"
