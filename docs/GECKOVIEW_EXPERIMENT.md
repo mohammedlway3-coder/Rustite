@@ -13,56 +13,24 @@ MainActivity remains the production entry point while the new engine is tested.
   `Build.SUPPORTED_ABIS` order that Rustite publishes.
 - The prototype activity is not exported and is not the launcher activity.
 
-## ABI-aware update design
+## ABI-aware updater
 
-The app detects the ABI locally. GitHub Releases is an asset host, not a
-device-detection service. The updater should:
+The experiment branch now builds and publishes four standalone, signed APKs:
+`arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`. Each variant applies
+an Android NDK ABI filter, so the APK contains the app plus GeckoView's native
+engine for that ABI. The release workflow checks that `lib/<abi>/libxul.so`
+is actually present before publishing.
 
-1. Read `Build.SUPPORTED_ABIS` and select the first ABI for which Rustite
-   publishes a compatible APK.
-2. Fetch a release manifest containing a version code and an ABI-to-asset map.
-3. Download only the matching APK asset, then verify its published SHA-256
-   before handing it to Android's package installer.
-4. Let Android's package installer enforce the existing application signing
-   identity and version rules. Never install an update with a different
-   signing certificate.
-5. Fail closed when the manifest, ABI asset, checksum, or signature check is
-   missing or inconsistent.
+The updater reads `Build.SUPPORTED_ABIS` in Android's preferred order and
+selects the first ABI present in the manifest on the isolated `gecko-updates`
+branch. It downloads that ABI's APK from the rolling `geckoview-latest`
+GitHub Release, verifies its SHA-256, then opens Android's package installer.
+Android enforces the existing app signing identity and version rules; the
+updater does not bypass the system installer or silently install packages.
 
-A future release manifest can look like:
-
-```json
-{
-  "versionName": "1.3.0-gecko1",
-  "versionCode": 23,
-  "engine": "geckoview",
-  "geckoviewVersion": "164.0.20261209033607",
-  "assets": {
-    "arm64-v8a": {
-      "file": "Rustite-arm64-v8a.apk",
-      "sha256": "..."
-    },
-    "armeabi-v7a": {
-      "file": "Rustite-armeabi-v7a.apk",
-      "sha256": "..."
-    },
-    "x86_64": {
-      "file": "Rustite-x86_64.apk",
-      "sha256": "..."
-    },
-    "x86": {
-      "file": "Rustite-x86.apk",
-      "sha256": "..."
-    }
-  }
-}
-```
-
-Do not enable ABI APK splitting in the current publishing workflow yet. It
-currently expects one `app-release.apk` output and publishes `latest.apk`.
-The release workflow must first be changed to build, name, checksum, and publish
-one artifact per ABI, plus a manifest. Until then, the app must keep using the
-current universal APK delivery.
+The manifest includes the Rustite version code, GeckoView version, ABI, asset
+filename, HTTPS download URL, and SHA-256 for every published APK. The
+experiment updater never reads or overwrites the production `updates` branch.
 
 ## Safe size reduction
 
