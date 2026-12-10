@@ -129,6 +129,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         cloudSyncEnabled = prefs.getBoolean("cloud_sync_enabled", false)
+        // WebView debugging is process-global; restore the explicit developer preference on launch.
+        WebView.setWebContentsDebuggingEnabled(
+            getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
+        )
         window.statusBarColor = backgroundColor
         val updateFilter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(updateDownloadReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED)
@@ -1046,7 +1050,7 @@ browser.settings.domStorageEnabled = true
         header.addView(makeButton("‹", panelColor, textColor, 44).apply { contentDescription = "Back to browser"; setOnClickListener { setContentView(browserRoot) } })
         header.addView(TextView(this).apply { text = "  DEVELOPER CONSOLE"; textSize = 18f; setTextColor(textColor); typeface = android.graphics.Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(0, -2, 1f))
         screen.addView(header)
-        screen.addView(TextView(this).apply { text = "On-device diagnostic history · newest entries last · maximum 80 entries"; textSize = 12f; setTextColor(mutedColor); setPadding(0, dp(10), 0, dp(12)) })
+        screen.addView(TextView(this).apply { text = "On-device diagnostic history · newest entries last · maximum 250 entries"; textSize = 12f; setTextColor(mutedColor); setPadding(0, dp(10), 0, dp(12)) })
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val copy = makeButton("Copy logs", accentColor, Color.WHITE, 44)
         val clear = makeButton("Clear logs", panelColor, textColor, 44)
