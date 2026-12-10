@@ -49,9 +49,22 @@ class VoidActivity : ComponentActivity() {
     private val cards = mutableMapOf<String, JSONObject>()
     private val webViews = mutableListOf<WebView>()
     private var pendingImageNoteId: String? = null
+    private var pendingImageCard = false
+    private val nets = mutableMapOf<String, JSONObject>()
+    private lateinit var connectorLayer: View
     private val imagePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) { pendingImageNoteId = null; pendingImageCard = false; return@registerForActivityResult }
+        if (pendingImageCard) {
+            uris.forEach { uri ->
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addImageCard(uri.toString())
+                } catch (_: Exception) { }
+            }
+            pendingImageCard = false
+            return@registerForActivityResult
+        }
         val id = pendingImageNoteId ?: return@registerForActivityResult
-        if (uris.isEmpty()) return@registerForActivityResult
         val existing = cards[id]?.optJSONArray("images") ?: JSONArray()
         uris.forEach { uri ->
             try {
@@ -101,6 +114,11 @@ class VoidActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
         top.addView(toolButton("＋ Website") { promptWebsite() })
         top.addView(toolButton("＋ Note") { addNote() })
+        top.addView(toolButton("▧ Image") {
+            pendingImageNoteId = null
+            pendingImageCard = true
+            imagePicker.launch(arrayOf("image/*"))
+        })
         top.addView(toolButton("⌖ Go to") { showTeleportPicker() })
         top.addView(toolButton("Browser") { finish() })
         root.addView(top, LinearLayout.LayoutParams(-1, dp(60)))
@@ -113,6 +131,28 @@ class VoidActivity : ComponentActivity() {
             }
         }
         viewport.addView(board, FrameLayout.LayoutParams(dp(5000), dp(5000)))
+        connectorLayer = object : View(this) {
+            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(225, 31, 52)
+                strokeWidth = dp(3).toFloat()
+                style = android.graphics.Paint.Style.STROKE
+                alpha = 210
+            }
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                nets.values.forEach { net ->
+                    val members = net.optJSONArray("members") ?: return@forEach
+                    val first = cardViews[members.optString(0)] ?: return@forEach
+                    val sx = first.x + first.width / 2f
+                    val sy = first.y + first.height / 2f
+                    for (i in 1 until members.length()) {
+                        val other = cardViews[members.optString(i)] ?: continue
+                        canvas.drawLine(sx, sy, other.x + other.width / 2f, other.y + other.height / 2f, paint)
+                    }
+                }
+            }
+        }
+        board.addView(connectorLayer, FrameLayout.LayoutParams(-1, -1))
         viewport.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (!centered) {
                 boardX = viewport.width / 2f - dp(2500)
@@ -150,6 +190,7 @@ class VoidActivity : ComponentActivity() {
             true
         }
         root.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setContentView(root)
     }
 
@@ -244,6 +285,8 @@ class VoidActivity : ComponentActivity() {
             webChromeClient = WebChromeClient()
             loadUrl(url)
         }
+        web.isFocusable = true
+        web.isFocusableInTouchMode = true
         webViews.add(web)
         cardWebViews[id] = web
         var refreshStartY = 0f
@@ -251,6 +294,7 @@ class VoidActivity : ComponentActivity() {
         web.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    web.requestFocus()
                     refreshStartY = event.rawY
                     refreshTriggered = false
                 }
@@ -320,6 +364,25 @@ class VoidActivity : ComponentActivity() {
         saveBoard()
     }
 
+    private fun addImageCard(uri: String, id: String = UUID.randomUUID().toString(),
+                             x: Float = 2660f, y: Float = 2260f, w: Int = 360, h: Int = 320) {
+        val card = makeCard(id, "IMAGE", x, y, w, h)
+        val image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setBackgroundColor(Color.rgb(28, 29, 38))
+            try { setImageURI(android.net.Uri.parse(uri)) } catch (_: Exception) { }
+            contentDescription = "Pinned image"
+        }
+        card.second.addView(image, LinearLayout.LayoutParams(-1, -1))
+        board.addView(card.first)
+        cardViews[id] = card.first
+        cards[id] = JSONObject().put("id", id).put("type", "image").put("uri", uri)
+            .put("x", x).put("y", y).put("w", w).put("h", h)
+        connectorLayer.invalidate()
+        saveBoard()
+    }
+
     private fun renderNoteImages(noteId: String, strip: LinearLayout, uris: JSONArray) {
         strip.removeAllViews()
         for (i in 0 until uris.length()) {
@@ -375,7 +438,7 @@ class VoidActivity : ComponentActivity() {
                 web?.url?.let { addWebsite(it, x = shell.x + dp(36), y = shell.y + dp(36)) }
                 true
             }
-        } else {
+        } else if (kind == "NOTE") {
             menu.menu.add("Duplicate note").setOnMenuItemClickListener {
                 val text = cards[id]?.optString("text").orEmpty()
                 val images = cards[id]?.optJSONArray("images")?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
@@ -388,8 +451,24 @@ class VoidActivity : ComponentActivity() {
                 Toast.makeText(this, "Note copied", Toast.LENGTH_SHORT).show()
                 true
             }
+        } else if (kind == "IMAGE") {
+            menu.menu.add("Open image").setOnMenuItemClickListener {
+                cards[id]?.optString("uri")?.let { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(android.net.Uri.parse(it), "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                true
+            }
+        }
+        if (cards[id]?.optString("netId").orEmpty().isNotBlank()) {
+            menu.menu.add("Rename Void net").setOnMenuItemClickListener {
+                renameNet(cards[id]?.optString("netId").orEmpty())
+                true
+            }
+        }
+        menu.menu.add("Connect to…").setOnMenuItemClickListener {
+            showConnectPicker(id)
+            true
         }
         menu.menu.add("Delete").setOnMenuItemClickListener {
+            removeFromNet(id)
             cards.remove(id)
             cardWebViews.remove(id)?.let { web ->
                 web.stopLoading()
@@ -399,6 +478,7 @@ class VoidActivity : ComponentActivity() {
             }
             (shell.parent as? ViewGroup)?.removeView(shell)
             cardViews.remove(id)
+            connectorLayer.invalidate()
             saveBoard()
             true
         }
@@ -420,7 +500,7 @@ class VoidActivity : ComponentActivity() {
             setBackgroundColor(Color.rgb(34, 25, 33))
         }
         val title = TextView(this).apply {
-            text = if (kind == "WEB") "◉  LIVE WEBSITE" else "✎  NOTE"
+            text = when (kind) { "WEB" -> "◉  LIVE WEBSITE"; "IMAGE" -> "▧  IMAGE"; else -> "✎  NOTE" }
             textSize = 10f
             letterSpacing = .08f
             typeface = Typeface.DEFAULT_BOLD
@@ -444,10 +524,11 @@ class VoidActivity : ComponentActivity() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; true }
                 MotionEvent.ACTION_MOVE -> {
-                    shell.x += (e.rawX - startX) / boardScale
-                    shell.y += (e.rawY - startY) / boardScale
+                    val dx = (e.rawX - startX) / boardScale
+                    val dy = (e.rawY - startY) / boardScale
+                    moveNetWithCard(id, dx, dy)
                     startX = e.rawX; startY = e.rawY
-                    cards[id]?.put("x", shell.x)?.put("y", shell.y)
+                    connectorLayer.invalidate()
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { saveBoard(); true }
@@ -478,6 +559,92 @@ class VoidActivity : ComponentActivity() {
         return Pair(shell, body)
     }
 
+    private fun showConnectPicker(sourceId: String) {
+        val candidates = cards.values.filter { it.optString("id") != sourceId }
+        if (candidates.isEmpty()) { Toast.makeText(this, "Add another item before connecting", Toast.LENGTH_SHORT).show(); return }
+        val labels = candidates.map { item ->
+            val kind = item.optString("type")
+            val label = when (kind) {
+                "web" -> android.net.Uri.parse(item.optString("url")).host ?: item.optString("url")
+                "image" -> "Image"
+                else -> item.optString("text").lineSequence().firstOrNull()?.take(32)?.ifBlank { "Note" } ?: "Note"
+            }
+            (when (kind) { "web" -> "🌐 "; "image" -> "▧ "; else -> "✎ " }) + label
+        }.toTypedArray()
+        android.app.AlertDialog.Builder(this).setTitle("Connect to…")
+            .setItems(labels) { _, which -> connectItems(sourceId, candidates[which].optString("id")) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun connectItems(firstId: String, secondId: String) {
+        val first = cards[firstId] ?: return
+        val second = cards[secondId] ?: return
+        var netId = first.optString("netId").takeIf { it.isNotBlank() }
+        val otherNetId = second.optString("netId").takeIf { it.isNotBlank() }
+        if (netId != null && netId == otherNetId) return
+        if (netId == null && otherNetId == null) {
+            netId = UUID.randomUUID().toString()
+            nets[netId] = JSONObject().put("id", netId).put("name", "Void net").put("members", JSONArray())
+        } else if (netId == null) netId = otherNetId
+        val targetId = netId ?: return
+        val net = nets[targetId] ?: JSONObject().put("id", targetId).put("name", "Void net").put("members", JSONArray()).also { nets[targetId] = it }
+        val members = net.optJSONArray("members") ?: JSONArray().also { net.put("members", it) }
+        val all = linkedSetOf<String>()
+        for (i in 0 until members.length()) all.add(members.optString(i))
+        all.add(firstId); all.add(secondId)
+        if (otherNetId != null && otherNetId != targetId) {
+            val other = nets.remove(otherNetId)
+            val otherMembers = other?.optJSONArray("members")
+            if (otherMembers != null) for (i in 0 until otherMembers.length()) all.add(otherMembers.optString(i))
+        }
+        val merged = JSONArray()
+        all.forEach { member -> merged.put(member); cards[member]?.put("netId", targetId) }
+        net.put("members", merged)
+        connectorLayer.invalidate()
+        saveBoard()
+        Toast.makeText(this, "Connected into ${net.optString("name")}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun moveNetWithCard(id: String, dx: Float, dy: Float) {
+        val netId = cards[id]?.optString("netId").orEmpty()
+        val members = nets[netId]?.optJSONArray("members")
+        val ids = if (members == null) listOf(id) else (0 until members.length()).map { members.optString(it) }
+        ids.forEach { member ->
+            val view = cardViews[member] ?: return@forEach
+            view.x += dx; view.y += dy
+            cards[member]?.put("x", view.x)?.put("y", view.y)
+        }
+    }
+
+    private fun removeFromNet(id: String) {
+        val netId = cards[id]?.optString("netId").orEmpty()
+        if (netId.isBlank()) return
+        val net = nets[netId] ?: return
+        val old = net.optJSONArray("members") ?: JSONArray()
+        val remaining = JSONArray()
+        for (i in 0 until old.length()) if (old.optString(i) != id) remaining.put(old.optString(i))
+        cards[id]?.remove("netId")
+        if (remaining.length() < 2) {
+            nets.remove(netId)
+            for (i in 0 until remaining.length()) cards[remaining.optString(i)]?.remove("netId")
+        } else net.put("members", remaining)
+        connectorLayer.invalidate()
+    }
+
+    private fun renameNet(netId: String) {
+        val net = nets[netId] ?: return
+        val field = EditText(this).apply {
+            setText(net.optString("name", "Void net"))
+            setTextColor(fg)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        android.app.AlertDialog.Builder(this).setTitle("Rename Void net").setView(field)
+            .setPositiveButton("Save") { _, _ ->
+                val name = field.text.toString().trim()
+                if (name.isNotEmpty()) { net.put("name", name); saveBoard() }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
     private fun restoreBoard() {
         val saved = try { JSONArray(prefs.getString("void_board", "[]")) } catch (_: Exception) { JSONArray() }
         for (i in 0 until saved.length()) {
@@ -496,14 +663,31 @@ class VoidActivity : ComponentActivity() {
                     val images = item.optJSONArray("images")?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
                     addNote(id, x, y, w, h, item.optString("text"), images)
                 }
+                "image" -> addImageCard(item.optString("uri"), id, x, y, w, h)
             }
         }
+        val savedNets = try { JSONArray(prefs.getString("void_nets", "[]")) } catch (_: Exception) { JSONArray() }
+        for (i in 0 until savedNets.length()) {
+            val net = savedNets.optJSONObject(i) ?: continue
+            val members = net.optJSONArray("members") ?: JSONArray()
+            val valid = JSONArray()
+            for (j in 0 until members.length()) if (cards.containsKey(members.optString(j))) valid.put(members.optString(j))
+            if (valid.length() > 1) {
+                net.put("members", valid)
+                nets[net.optString("id")] = net
+                for (j in 0 until valid.length()) cards[valid.optString(j)]?.put("netId", net.optString("id"))
+            }
+        }
+        connectorLayer.invalidate()
+        saveBoard()
     }
 
     private fun saveBoard() {
         val array = JSONArray()
         cards.values.forEach { item -> array.put(item) }
-        prefs.edit().putString("void_board", array.toString()).apply()
+        val netArray = JSONArray()
+        nets.values.forEach { netArray.put(it) }
+        prefs.edit().putString("void_board", array.toString()).putString("void_nets", netArray.toString()).apply()
     }
 
     override fun onPause() {
