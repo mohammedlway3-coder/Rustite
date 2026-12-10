@@ -321,6 +321,14 @@ browser.settings.domStorageEnabled = true
             override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
                 if (icon != null && tabs.isNotEmpty()) { tabs[activeTab].icon = icon; refreshTabRail() }
             }
+            override fun onConsoleMessage(message: android.webkit.ConsoleMessage?): Boolean {
+                val line = message ?: return false
+                val level = if (line.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) "ERROR" else "INFO"
+                if (level == "ERROR" || getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("event_logging", true)) {
+                    recordDevLog(level, "JavaScript console", line.message() + " · " + line.sourceId() + ":" + line.lineNumber(), null)
+                }
+                return true
+            }
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 val safeTitle = title?.ifBlank { "New tab" } ?: "New tab"
                 pageTitle.text = safeTitle.uppercase()
@@ -1021,8 +1029,8 @@ browser.settings.domStorageEnabled = true
             val logs = org.json.JSONArray(store.getString("entries", "[]") ?: "[]")
             val detail = message + if (error == null) "" else "\\n" + android.util.Log.getStackTraceString(error)
             val redacted = detail
-                .replace(Regex("(?i)(password|passwd|access_token|id_token|refresh_token|authorization|api_key|client_secret)\\\\s*[:=]\\\\s*[^\\\\s,;]+"), "$1=[REDACTED]")
-                .replace(Regex("(?i)([?&](code|token|key|session|auth)=)[^&\\\\s]+"), "$1[REDACTED]")
+                .replace(Regex("(?i)(password|passwd|access_token|id_token|refresh_token|authorization|api_key|client_secret)\\s*[:=]\\s*[^\\s,;]+"), "$1=[REDACTED]")
+                .replace(Regex("(?i)([?&](code|token|key|session|auth)=)[^&\\s]+"), "$1[REDACTED]")
                 .take(12000)
             val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
             logs.put(org.json.JSONObject().put("time", stamp).put("level", level).put("source", source.take(100)).put("detail", redacted))
