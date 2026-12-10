@@ -34,7 +34,7 @@ jobs:
       - name: Install Android 17 preview SDK and build tools
         run: |
           yes | sdkmanager --licenses
-          sdkmanager --channel=3 "platforms;android-37" "build-tools;37.0.0"
+          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
       - name: Compile debug APK
         working-directory: android
         run: gradle :app:assembleDebug
