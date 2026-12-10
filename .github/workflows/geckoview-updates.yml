@@ -54,8 +54,7 @@ jobs:
           gradle \
             :app:assembleArm64V8aRelease \
             :app:assembleArmV7aRelease \
-            :app:assembleX86_64Release \
-            :app:assembleX86Release
+            :app:assembleX86_64Release
       - name: Verify engine payload and prepare checksums
         run: |
           set -euo pipefail
@@ -64,9 +63,8 @@ jobs:
             ["arm64-v8a"]="arm64V8a"
             ["armeabi-v7a"]="armV7a"
             ["x86_64"]="x86_64"
-            ["x86"]="x86"
           )
-          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+          for abi in arm64-v8a armeabi-v7a x86_64; do
             variant="${variants[$abi]}"
             apk="android/app/build/outputs/apk/${variant}/release/app-${variant}-release.apk"
             test -s "$apk"
