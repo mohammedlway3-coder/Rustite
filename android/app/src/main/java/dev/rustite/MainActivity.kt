@@ -287,6 +287,7 @@ browser.settings.domStorageEnabled = true
         if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(browser, !prefs.getBoolean("block_third_party_cookies", true))
         browser.settings.allowFileAccess = false
         browser.settings.allowContentAccess = false
+        RustiteWebAuth.enable(browser)
         browser.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             try {
                 val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
@@ -835,6 +836,7 @@ browser.settings.domStorageEnabled = true
             settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            RustiteWebAuth.enable(this)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val scheme = request?.url?.scheme?.lowercase()
