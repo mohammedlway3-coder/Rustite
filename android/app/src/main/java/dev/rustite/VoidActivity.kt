@@ -145,6 +145,7 @@ class VoidActivity : ComponentActivity() {
         })
         top.addView(toolButton("⌖ Go to") { showTeleportPicker() })
         top.addView(toolButton("Browser") { finish() })
+        top.addView(toolButton("⋮") { showVoidMenu(it) })
         root.addView(top, LinearLayout.LayoutParams(-1, dp(60)))
         viewport = FrameLayout(this).apply { setBackgroundColor(bg) }
         board = FrameLayout(this).apply {
@@ -222,6 +223,46 @@ class VoidActivity : ComponentActivity() {
         gestureScaleDetector?.onTouchEvent(event)
         if (event.pointerCount > 1 || event.actionMasked == MotionEvent.ACTION_POINTER_UP) return true
         return super.dispatchTouchEvent(event)
+    }
+
+    private fun showVoidMenu(anchor: View) {
+        val menu = PopupMenu(this, anchor)
+        menu.menu.add("Pin website").setOnMenuItemClickListener { promptWebsite(); true }
+        menu.menu.add("New note").setOnMenuItemClickListener { addNote(); true }
+        menu.menu.add("Add image").setOnMenuItemClickListener {
+            pendingImageNoteId = null
+            pendingImageCard = true
+            imagePicker.launch(arrayOf("image/*"))
+            true
+        }
+        menu.menu.add("Go to card").setOnMenuItemClickListener { showTeleportPicker(); true }
+        menu.menu.add("Zoom in").setOnMenuItemClickListener { zoomBoard(1.2f); true }
+        menu.menu.add("Zoom out").setOnMenuItemClickListener { zoomBoard(1f / 1.2f); true }
+        menu.menu.add("Reset view").setOnMenuItemClickListener {
+            boardScale = 1f
+            boardX = viewport.width / 2f - dp(2500)
+            boardY = viewport.height / 2f - dp(2500)
+            applyBoardTransform()
+            true
+        }
+        menu.menu.add("Save workspace").setOnMenuItemClickListener {
+            saveBoard()
+            Toast.makeText(this, "Void workspace saved", Toast.LENGTH_SHORT).show()
+            true
+        }
+        menu.menu.add("Open browser").setOnMenuItemClickListener { finish(); true }
+        menu.show()
+    }
+
+    private fun zoomBoard(factor: Float) {
+        val cx = viewport.width / 2f
+        val cy = viewport.height / 2f
+        val old = boardScale
+        boardScale = (boardScale * factor).coerceIn(.35f, 3f)
+        val ratio = boardScale / old
+        boardX = cx - (cx - boardX) * ratio
+        boardY = cy - (cy - boardY) * ratio
+        applyBoardTransform()
     }
 
     private fun showTeleportPicker() {
