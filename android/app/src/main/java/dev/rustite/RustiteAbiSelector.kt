@@ -10,8 +10,7 @@ object RustiteAbiSelector {
     private val supportedReleaseAbis = setOf(
         "arm64-v8a",
         "armeabi-v7a",
-        "x86_64",
-        "x86"
+        "x86_64"
     )
 
     fun preferredAbi(supportedAbis: Array<String> = Build.SUPPORTED_ABIS): String? =
