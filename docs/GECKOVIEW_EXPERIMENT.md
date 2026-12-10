@@ -15,8 +15,8 @@ MainActivity remains the production entry point while the new engine is tested.
 
 ## ABI-aware updater
 
-The experiment branch now builds and publishes four standalone, signed APKs:
-`arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`. Each variant applies
+The experiment branch now builds and publishes three standalone, signed APKs:
+`arm64-v8a`, `armeabi-v7a`, and `x86_64`. Each variant applies
 an Android NDK ABI filter, so the APK contains the app plus GeckoView's native
 engine for that ABI. The release workflow checks that `lib/<abi>/libxul.so`
 is actually present before publishing.
