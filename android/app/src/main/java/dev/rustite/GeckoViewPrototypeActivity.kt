@@ -1,0 +1,166 @@
+package dev.rustite
+
+import android.graphics.Typeface
+import android.os.Bundle
+import android.view.Gravity
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoView
+
+/**
+ * Isolated first GeckoView spike. It deliberately does not replace MainActivity
+ * or the existing WebView browser until the engine has been tested on-device.
+ */
+class GeckoViewPrototypeActivity : AppCompatActivity() {
+    private lateinit var session: GeckoSession
+    private lateinit var geckoView: GeckoView
+    private lateinit var addressBar: EditText
+    private lateinit var backButton: Button
+    private lateinit var forwardButton: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(8))
+        }
+
+        val heading = TextView(this).apply {
+            text = "Rustite • GeckoView experiment"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        root.addView(heading)
+
+        val abiLabel = TextView(this).apply {
+            text = "Device ABI: ${RustiteAbiSelector.preferredAbi() ?: "unsupported"}"
+            textSize = 12f
+        }
+        root.addView(abiLabel)
+
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        backButton = button("‹") { if (::session.isInitialized) session.goBack() }
+        forwardButton = button("›") { if (::session.isInitialized) session.goForward() }
+        val reloadButton = button("↻") { if (::session.isInitialized) session.reload() }
+        controls.addView(backButton)
+        controls.addView(forwardButton)
+        controls.addView(reloadButton)
+
+        addressBar = EditText(this).apply {
+            hint = "Search or enter address"
+            singleLine = true
+            imeOptions = EditorInfo.IME_ACTION_GO
+            textSize = 14f
+            setSelectAllOnFocus(true)
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO) {
+                    loadAddress(text.toString())
+                    true
+                } else false
+            }
+        }
+        controls.addView(addressBar, LinearLayout.LayoutParams(0, dp(48), 1f))
+        controls.addView(button("Go") { loadAddress(addressBar.text.toString()) })
+        root.addView(controls)
+
+        geckoView = GeckoView(this)
+        root.addView(
+            geckoView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+        setContentView(root)
+
+        session = GeckoSession()
+        session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
+            ) {
+                runOnUiThread {
+                    if (!url.isNullOrBlank() && !addressBar.hasFocus()) {
+                        addressBar.setText(url)
+                        addressBar.setSelection(addressBar.text.length)
+                    }
+                }
+            }
+
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                runOnUiThread { backButton.isEnabled = canGoBack }
+            }
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                runOnUiThread { forwardButton.isEnabled = canGoForward }
+            }
+        })
+
+        session.open(runtime())
+        geckoView.setSession(session)
+        session.setActive(true)
+        session.loadUri("https://example.com")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::session.isInitialized) session.setActive(true)
+    }
+
+    override fun onPause() {
+        if (::session.isInitialized) session.setActive(false)
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (::session.isInitialized) {
+            geckoView.releaseSession()
+            session.close()
+        }
+        super.onDestroy()
+    }
+
+    private fun loadAddress(rawInput: String) {
+        val input = rawInput.trim()
+        if (input.isEmpty()) return
+        val target = when {
+            input.startsWith("https://", true) || input.startsWith("http://", true) -> input
+            input.contains(' ') || !input.contains('.') ->
+                "https://www.google.com/search?q=" + android.net.Uri.encode(input)
+            else -> "https://$input"
+        }
+        addressBar.clearFocus()
+        session.loadUri(target)
+    }
+
+    private fun button(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setOnClickListener { action() }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun runtime(): GeckoRuntime = geckoRuntime ?: GeckoRuntime.create(this).also {
+        geckoRuntime = it
+    }
+
+    companion object {
+        @Volatile
+        private var geckoRuntime: GeckoRuntime? = null
+    }
+}
