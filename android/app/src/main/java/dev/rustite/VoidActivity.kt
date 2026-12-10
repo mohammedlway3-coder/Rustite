@@ -117,6 +117,7 @@ class VoidActivity : ComponentActivity() {
         window.navigationBarColor = bg
         buildUi()
         restoreBoard()
+        recordVoidEvent("Void workspace opened")
     }
 
     private fun buildUi() {
@@ -225,11 +226,26 @@ class VoidActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
+    private fun recordVoidEvent(message: String) {
+        try {
+            val store = getSharedPreferences("rustite_dev_console", MODE_PRIVATE)
+            if (!store.getBoolean("event_logging", true)) return
+            val logs = JSONArray(store.getString("entries", "[]") ?: "[]")
+            val safe = message.replace(Regex("(?i)([?&](code|token|key|session|auth)=)[^&\\s]+"), "$1[REDACTED]")
+            logs.put(JSONObject().put("time", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date()))
+                .put("level", "INFO").put("source", "Void").put("detail", safe.take(4000)))
+            val trimmed = JSONArray()
+            for (i in maxOf(0, logs.length() - 250) until logs.length()) trimmed.put(logs.getJSONObject(i))
+            store.edit().putString("entries", trimmed.toString()).apply()
+        } catch (_: Exception) { }
+    }
+
     private fun showVoidMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
-        menu.menu.add("Pin website").setOnMenuItemClickListener { promptWebsite(); true }
-        menu.menu.add("New note").setOnMenuItemClickListener { addNote(); true }
+        menu.menu.add("Pin website").setOnMenuItemClickListener { recordVoidEvent("Menu: pin website"); promptWebsite(); true }
+        menu.menu.add("New note").setOnMenuItemClickListener { recordVoidEvent("Menu: new note"); addNote(); true }
         menu.menu.add("Add image").setOnMenuItemClickListener {
+            recordVoidEvent("Menu: add image")
             pendingImageNoteId = null
             pendingImageCard = true
             imagePicker.launch(arrayOf("image/*"))
@@ -329,6 +345,7 @@ class VoidActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540, openExternalChatGPT: Boolean = false) {
+        recordVoidEvent("Website card created: " + android.net.Uri.parse(url).host.orEmpty())
         val card = makeCard(id, "WEB", x, y, w, h)
         val web = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
@@ -537,6 +554,7 @@ class VoidActivity : ComponentActivity() {
 
     private fun addNote(id: String = UUID.randomUUID().toString(), x: Float = 2760f, y: Float = 2380f,
                         w: Int = 300, h: Int = 260, content: String = "", imageUris: List<String> = emptyList()) {
+        recordVoidEvent("Note card created")
         val card = makeCard(id, "NOTE", x, y, w, h)
         val imageStrip = LinearLayout(this).apply {
             tag = "note_images_$id"
@@ -585,6 +603,7 @@ class VoidActivity : ComponentActivity() {
 
     private fun addImageCard(uri: String, id: String = UUID.randomUUID().toString(),
                              x: Float = 2660f, y: Float = 2260f, w: Int = 360, h: Int = 320) {
+        recordVoidEvent("Image card created")
         val card = makeCard(id, "IMAGE", x, y, w, h)
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
