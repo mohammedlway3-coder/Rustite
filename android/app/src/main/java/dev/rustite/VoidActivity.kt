@@ -281,7 +281,20 @@ class VoidActivity : ComponentActivity() {
             CookieManager.getInstance().setAcceptThirdPartyCookies(
                 this, !prefs.getBoolean("block_third_party_cookies", true)
             )
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, pageUrl: String?) {
+                    super.onPageFinished(view, pageUrl)
+                    // Navigation can leave the WebView without Android view focus.
+                    // Restore it after the new document is committed so taps on
+                    // inputs and the soft keyboard work on subsequent pages too.
+                    view.post {
+                        view.isFocusable = true
+                        view.isFocusableInTouchMode = true
+                        view.requestFocus(View.FOCUS_DOWN)
+                        view.requestFocusFromTouch()
+                    }
+                }
+            }
             webChromeClient = WebChromeClient()
             loadUrl(url)
         }
