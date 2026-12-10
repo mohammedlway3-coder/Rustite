@@ -313,7 +313,9 @@ class VoidActivity : ComponentActivity() {
                 private fun handleExternalUri(raw: String?, allowAuthorizationTab: Boolean = true): Boolean {
                     if (raw.isNullOrBlank()) return false
                     val uri = try { android.net.Uri.parse(raw) } catch (_: Exception) { return true }
-                    if (allowAuthorizationTab && RustiteAuthorizationTabs.isAuthorizationUrl(uri)) {
+                    if (allowAuthorizationTab &&
+                        (RustiteAuthorizationTabs.isChatGPTUrl(uri) ||
+                            RustiteAuthorizationTabs.isAuthorizationUrl(uri))) {
                         RustiteAuthorizationTabs.launch(this@VoidActivity, uri)
                         return true
                     }
