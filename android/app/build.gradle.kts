@@ -20,6 +20,28 @@ android {
         versionName = "1.2.2"
     }
 
+    // Each published APK is a complete, independently installable Rustite build
+    // containing GeckoView's native engine for exactly one Android ABI.
+    flavorDimensions += "abi"
+    productFlavors {
+        create("arm64V8a") {
+            dimension = "abi"
+            ndk { abiFilters += "arm64-v8a" }
+        }
+        create("armV7a") {
+            dimension = "abi"
+            ndk { abiFilters += "armeabi-v7a" }
+        }
+        create("x86_64") {
+            dimension = "abi"
+            ndk { abiFilters += "x86_64" }
+        }
+        create("x86") {
+            dimension = "abi"
+            ndk { abiFilters += "x86" }
+        }
+    }
+
     signingConfigs {
         create("release") {
             storeFile = file("rustite-release.jks")
