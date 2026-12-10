@@ -57,8 +57,6 @@ jobs:
             :app:assembleX86_64Release \
             :app:assembleX86Release
       - name: Verify engine payload and prepare checksums
-        env:
-          GECKOVIEW_VERSION: ${{ vars.GECKOVIEW_VERSION }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -76,7 +74,8 @@ jobs:
             unzip -Z1 "$apk" | grep -Eq "^lib/$abi/libxul\\.so$"
             cp "$apk" "dist/Rustite-$abi.apk"
           done
-          : "${GECKOVIEW_VERSION:=162.0.20261204170453}"
+          GECKOVIEW_VERSION="$(sed -n 's/^geckoviewVersion=//p' android/gradle.properties)"
+          test -n "$GECKOVIEW_VERSION"
           echo "GECKOVIEW_VERSION=$GECKOVIEW_VERSION" >> "$GITHUB_ENV"
           echo "RUSTITE_VERSION_NAME=$(sed -n 's/.*versionName = "\\([^"]*\\)".*/\\1/p' android/app/build.gradle.kts)" >> "$GITHUB_ENV"
           for apk in dist/*.apk; do sha256sum "$apk"; done
