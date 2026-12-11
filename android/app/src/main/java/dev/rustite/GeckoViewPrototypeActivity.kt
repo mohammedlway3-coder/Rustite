@@ -109,8 +109,15 @@ class GeckoViewPrototypeActivity : Activity() {
                     }
                     return GeckoResult.allow()
                 }
-                // Let GeckoView handle supported non-web schemes normally.
-                return null
+                // Experimental browser-only mode: do not hand off intent:, custom
+                // app links, or other external protocols to Android. This prevents
+                // an authentication page from silently opening another browser.
+                // It can also block legitimate app-deep-link OAuth callbacks; those
+                // need an explicit, trusted callback policy before being enabled.
+                if (scheme == "about" && request.uri == "about:blank") {
+                    return GeckoResult.allow()
+                }
+                return GeckoResult.deny()
             }
 
             override fun onLocationChange(
