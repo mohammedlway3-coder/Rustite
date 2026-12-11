@@ -8,6 +8,7 @@ import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 
 /**
@@ -39,11 +40,20 @@ interface RustiteBrowserEngine {
 /** GeckoView implementation of the Rustite browser-engine boundary. */
 class GeckoBrowserEngine(
     context: Context,
-    private val callbacks: Callbacks = Callbacks()
+    private val callbacks: Callbacks = Callbacks(),
+    settings: Settings = Settings()
 ) : RustiteBrowserEngine {
+
+    data class Settings(
+        val javaScriptEnabled: Boolean = true,
+        val trackingProtectionEnabled: Boolean = true,
+        val privateMode: Boolean = false
+    )
 
     data class Callbacks(
         val onNavigationStarted: (String) -> Unit = {},
+        val onPageFinished: (Boolean) -> Unit = {},
+        val onProgressChanged: (Int) -> Unit = {},
         val onLocationChanged: (String) -> Unit = {},
         val onTitleChanged: (String) -> Unit = {},
         val onHistoryChanged: (Boolean, Boolean) -> Unit = { _, _ -> },
@@ -54,7 +64,11 @@ class GeckoBrowserEngine(
 
     private val appContext = context.applicationContext
     private val geckoView = GeckoView(context)
-    private val session = GeckoSession()
+    private val session = GeckoSession(GeckoSessionSettings().apply {
+        setAllowJavascript(settings.javaScriptEnabled)
+        setUseTrackingProtection(settings.trackingProtectionEnabled)
+        setUsePrivateMode(settings.privateMode)
+    })
     private var opened = false
     private var closed = false
     private var lastUrl: String? = null
@@ -124,6 +138,19 @@ class GeckoBrowserEngine(
         })
 
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                lastUrl = url
+                callbacks.onNavigationStarted(url)
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                callbacks.onPageFinished(success)
+            }
+
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                callbacks.onProgressChanged(progress)
+            }
+
             override fun onSessionStateChange(
                 session: GeckoSession,
                 sessionState: GeckoSession.SessionState
