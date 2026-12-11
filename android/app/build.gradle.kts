@@ -4,6 +4,8 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+val geckoviewVersion = providers.gradleProperty("geckoviewVersion").get()
+
 android {
     namespace = "dev.rustite"
     compileSdk = 36
@@ -43,6 +45,8 @@ android {
 }
 
 dependencies {
+    implementation("org.mozilla.geckoview:geckoview:$geckoviewVersion")
+
     implementation(platform("com.google.firebase:firebase-bom:33.9.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-functions")
