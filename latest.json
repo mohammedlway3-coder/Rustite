@@ -1,0 +1,27 @@
+{
+  "versionName": "",
+  "versionCode": 397,
+  "commit": "f57b8119256d3de8f66dd59880ed48ded9367637",
+  "engine": "geckoview",
+  "geckoviewVersion": "162.0.20261204170453",
+  "assets": {
+    "arm64-v8a": {
+      "abi": "arm64-v8a",
+      "file": "Rustite-arm64-v8a.apk",
+      "url": "https://github.com/mohammedlway3-coder/Rustite/releases/download/geckoview-latest/Rustite-arm64-v8a.apk",
+      "sha256": "d0e585faae9fef2d4d8440d1e66800ebb6e9a7bb41c7d2d83206aa3c24cf57e0"
+    },
+    "armeabi-v7a": {
+      "abi": "armeabi-v7a",
+      "file": "Rustite-armeabi-v7a.apk",
+      "url": "https://github.com/mohammedlway3-coder/Rustite/releases/download/geckoview-latest/Rustite-armeabi-v7a.apk",
+      "sha256": "28c176f6d7e86e9c610bd466634f7e5d259c8f7a72543b8c132e6547940424f1"
+    },
+    "x86_64": {
+      "abi": "x86_64",
+      "file": "Rustite-x86_64.apk",
+      "url": "https://github.com/mohammedlway3-coder/Rustite/releases/download/geckoview-latest/Rustite-x86_64.apk",
+      "sha256": "c352b73b32efa03224b886570d150d885797550a1cf4faaf100ae4d6b082c41a"
+    }
+  }
+}
