@@ -2592,8 +2592,10 @@ browser.settings.domStorageEnabled = true
         pageTitle.text = "OPENED IN BROWSER SESSION"
         refreshTabRail()
         saveBrowserSession()
-        RustiteAuthorizationTabs.launch(this, uri)
-        Toast.makeText(this, "This page uses your browser's sign-in session. Close the browser tab to return to Rustite.", Toast.LENGTH_LONG).show()
+        // Experimental embedded-auth mode: keep HTTPS sign-in pages in this
+        // WebView instead of launching Chrome Custom Tabs. Some identity providers
+        // may reject embedded user agents; that is provider policy, not a redirect.
+        browser.loadUrl(uri.toString())
     }
 
     private fun navigate(input: String) {
