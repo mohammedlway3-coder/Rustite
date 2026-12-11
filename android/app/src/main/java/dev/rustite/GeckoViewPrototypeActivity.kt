@@ -99,8 +99,8 @@ class GeckoViewPrototypeActivity : Activity() {
         session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
             /**
              * Keep normal web navigation, including OAuth redirects, in Gecko.
-             * Pop-up web windows are opened in this prototype's current tab so
-             * the auth flow remains testable without a second-session UI.
+             * Popup requests are denied until a real tab/session switcher exists,
+             * avoiding accidental replacement of the page the user is reading.
              */
             override fun onLoadRequest(
                 session: GeckoSession,
@@ -183,6 +183,15 @@ class GeckoViewPrototypeActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         lastSessionState?.let { outState.putParcelable(STATE_SESSION_STATE, it) }
         super.onSaveInstanceState(outState)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (::session.isInitialized && backButton.isEnabled) {
+            session.goBack()
+        } else {
+            super.onBackPressed()
+        }
     }
 
     override fun onResume() {
