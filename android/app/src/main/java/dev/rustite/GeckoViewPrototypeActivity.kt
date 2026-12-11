@@ -28,6 +28,8 @@ class GeckoViewPrototypeActivity : Activity() {
     private lateinit var addressBar: EditText
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
+    private var lastSessionState: GeckoSession.SessionState? = null
+    private var lastKnownUrl: String = "https://example.com"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,6 +92,9 @@ class GeckoViewPrototypeActivity : Activity() {
         )
         setContentView(root)
 
+        @Suppress("DEPRECATION")
+        lastSessionState = savedInstanceState?.getParcelable(STATE_SESSION_STATE)
+
         session = GeckoSession()
         session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
             /**
@@ -104,7 +109,8 @@ class GeckoViewPrototypeActivity : Activity() {
                 val scheme = Uri.parse(request.uri).scheme?.lowercase()
                 if (scheme == "http" || scheme == "https") {
                     if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                        session.loadUri(request.uri)
+                        // Do not replace the current page when a site requests a popup.
+                        // A real tab model will handle new sessions in a later milestone.
                         return GeckoResult.deny()
                     }
                     return GeckoResult.allow()
@@ -127,6 +133,9 @@ class GeckoViewPrototypeActivity : Activity() {
                 hasUserGesture: Boolean
             ) {
                 runOnUiThread {
+                    if (!url.isNullOrBlank()) {
+                        lastKnownUrl = url
+                    }
                     if (!url.isNullOrBlank() && !addressBar.hasFocus()) {
                         addressBar.setText(url)
                         addressBar.setSelection(addressBar.text.length)
@@ -142,6 +151,19 @@ class GeckoViewPrototypeActivity : Activity() {
                 runOnUiThread { forwardButton.isEnabled = canGoForward }
             }
         })
+        session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
+            override fun onSessionStateChange(
+                session: GeckoSession,
+                sessionState: GeckoSession.SessionState
+            ) {
+                lastSessionState = sessionState
+            }
+        })
+        session.setContentDelegate(object : GeckoSession.ContentDelegate {
+            override fun onCrash(session: GeckoSession) {
+                recoverFromContentCrash()
+            }
+        })
 
         session.open(runtime())
         geckoView.setSession(session)
@@ -150,7 +172,17 @@ class GeckoViewPrototypeActivity : Activity() {
             val scheme = Uri.parse(rawUrl).scheme?.lowercase()
             scheme == "http" || scheme == "https"
         }
-        session.loadUri(incomingWebUrl ?: "https://example.com")
+        if (lastSessionState != null) {
+            session.restoreState(lastSessionState!!)
+        } else {
+            lastKnownUrl = incomingWebUrl ?: "https://example.com"
+            session.loadUri(lastKnownUrl)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        lastSessionState?.let { outState.putParcelable(STATE_SESSION_STATE, it) }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -169,6 +201,21 @@ class GeckoViewPrototypeActivity : Activity() {
             session.close()
         }
         super.onDestroy()
+    }
+
+    private fun recoverFromContentCrash() {
+        if (!::session.isInitialized || isFinishing || isDestroyed) return
+        val stateToRestore = lastSessionState
+        val fallbackUrl = lastKnownUrl
+        geckoView.releaseSession()
+        session.open(runtime())
+        geckoView.setSession(session)
+        session.setActive(true)
+        if (stateToRestore != null) {
+            session.restoreState(stateToRestore)
+        } else {
+            session.loadUri(fallbackUrl)
+        }
     }
 
     private fun loadAddress(rawInput: String) {
@@ -197,6 +244,8 @@ class GeckoViewPrototypeActivity : Activity() {
     }
 
     companion object {
+        private const val STATE_SESSION_STATE = "rustite.gecko.session_state"
+
         @Volatile
         private var geckoRuntime: GeckoRuntime? = null
     }
