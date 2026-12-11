@@ -57,8 +57,12 @@ class GeckoViewPrototypeActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        backButton = button("‹") { if (::session.isInitialized) session.goBack() }
-        forwardButton = button("›") { if (::session.isInitialized) session.goForward() }
+        backButton = button("‹") { if (::session.isInitialized) session.goBack() }.apply {
+            isEnabled = false
+        }
+        forwardButton = button("›") { if (::session.isInitialized) session.goForward() }.apply {
+            isEnabled = false
+        }
         val reloadButton = button("↻") { if (::session.isInitialized) session.reload() }
         controls.addView(backButton)
         controls.addView(forwardButton)
