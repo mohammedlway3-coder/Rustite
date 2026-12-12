@@ -72,6 +72,7 @@ class GeckoBrowserEngine(
         val onContentCrash: () -> Unit = {},
         /** Called for a user-initiated target=_blank/window.open request. The shell owns tab creation. */
         val onPopupRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
+        val onPopupSessionCreated: (parent: GeckoSession, child: GeckoSession, url: String) -> Unit = { _, _, _ -> },
         /** Called for non-web schemes. The shell must apply an explicit protocol allowlist. */
         val onExternalProtocolRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
         val onBlockedExternalProtocol: (String) -> Unit = {},
@@ -83,13 +84,14 @@ class GeckoBrowserEngine(
 
     private val appContext = context.applicationContext
     private val geckoView = GeckoView(context)
-    private val session = GeckoSession(
+    private var session = GeckoSession(
         GeckoSessionSettings.Builder()
             .allowJavascript(settings.javaScriptEnabled)
             .useTrackingProtection(settings.trackingProtectionEnabled)
             .usePrivateMode(settings.privateMode)
             .build()
     )
+    private val managedSessions = ConcurrentHashMap.newKeySet<GeckoSession>()
     private var opened = false
     private var closed = false
     private var lastUrl: String? = null
@@ -115,6 +117,9 @@ class GeckoBrowserEngine(
     override val currentUrl: String?
         get() = virtualUrl ?: lastUrl
 
+    val currentSession: GeckoSession
+        get() = session
+
     private var backAvailable = false
     private var forwardAvailable = false
 
@@ -125,6 +130,7 @@ class GeckoBrowserEngine(
         get() = forwardAvailable
 
     init {
+        managedSessions.add(session)
         session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
             override fun onLoadRequest(
                 session: GeckoSession,
@@ -138,14 +144,6 @@ class GeckoBrowserEngine(
                 }
                 if (scheme == "http" || scheme == "https" ||
                     (scheme == "about" && request.uri == "about:blank")) {
-                    if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                        // Keep user-opened website popups inside Rustite as new tabs,
-                        // including sign-in windows opened by identity providers.
-                        if (request.hasUserGesture) {
-                            callbacks.onPopupRequested(request.uri, true)
-                        }
-                        return GeckoResult.deny()
-                    }
                     // Ordinary pages and provider sign-in pages both stay in GeckoView.
                     return GeckoResult.allow()
                 }
@@ -159,6 +157,21 @@ class GeckoBrowserEngine(
                     callbacks.onBlockedExternalProtocol(request.uri)
                 }
                 return GeckoResult.deny()
+            }
+
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession>? {
+                val child = createSessionForTab(session)
+                managedSessions.add(child)
+                this@GeckoBrowserEngine.session.setActive(false)
+                this@GeckoBrowserEngine.session = child
+                geckoView.setSession(child)
+                child.setActive(true)
+                callbacks.onPopupSessionCreated(session, child, uri)
+                Log.i(TAG, "Created Gecko child session for new window request")
+                return GeckoResult.fromValue(child)
             }
 
             override fun onLocationChange(
@@ -328,6 +341,47 @@ class GeckoBrowserEngine(
                     Log.e(TAG, "Unable to install Rustite Gecko bridge; navigation remains available", error)
                 }
             )
+    }
+
+    fun attachSession(target: GeckoSession) {
+        if (closed || target === session) return
+        try { session.setActive(false) } catch (_: Exception) { }
+        session = target
+        geckoView.setSession(target)
+        target.setActive(true)
+        virtualUrl = null
+    }
+
+    fun createTabSession(): GeckoSession {
+        val created = createSessionForTab(session)
+        managedSessions.add(created)
+        created.open(runtime())
+        attachSession(created)
+        return created
+    }
+
+    fun closeTabSession(target: GeckoSession) {
+        if (target === session) return
+        if (managedSessions.remove(target)) {
+            try { target.setActive(false) } catch (_: Exception) { }
+            try { target.close() } catch (error: Exception) {
+                Log.w(TAG, "Could not close inactive tab session", error)
+            }
+        }
+    }
+
+    private fun createSessionForTab(source: GeckoSession): GeckoSession {
+        val created = GeckoSession(
+            GeckoSessionSettings.Builder()
+                .allowJavascript(settings.javaScriptEnabled)
+                .useTrackingProtection(settings.trackingProtectionEnabled)
+                .usePrivateMode(settings.privateMode)
+                .build()
+        )
+        created.setNavigationDelegate(source.navigationDelegate)
+        created.setProgressDelegate(source.progressDelegate)
+        created.setContentDelegate(source.contentDelegate)
+        return created
     }
 
     override fun loadUrl(url: String) {
@@ -537,9 +591,16 @@ class GeckoBrowserEngine(
         activityDelegate = null
         closed = true
         if (opened) {
-            session.setActive(false)
+            managedSessions.forEach { managed ->
+                try { managed.setActive(false) } catch (_: Exception) { }
+            }
             geckoView.releaseSession()
-            session.close()
+            managedSessions.toList().forEach { managed ->
+                try { managed.close() } catch (error: Exception) {
+                    Log.w(TAG, "Could not close Gecko tab session", error)
+                }
+            }
+            managedSessions.clear()
         }
         opened = false
         bridgePort = null
