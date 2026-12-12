@@ -68,7 +68,8 @@ class GeckoBrowserEngine(
         val onPopupRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
         /** Called for non-web schemes. The shell must apply an explicit protocol allowlist. */
         val onExternalProtocolRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
-        val onBlockedExternalProtocol: (String) -> Unit = {}
+        val onBlockedExternalProtocol: (String) -> Unit = {},
+        val onLoadError: (String, String) -> Unit = {}
     )
 
     private val appContext = context.applicationContext
@@ -146,6 +147,15 @@ class GeckoBrowserEngine(
                     lastUrl = url
                     if (changed) callbacks.onLocationChanged(url)
                 }
+            }
+
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String?,
+                error: org.mozilla.geckoview.WebRequestError
+            ): GeckoResult<String>? {
+                callbacks.onLoadError(uri.orEmpty(), error.toString())
+                return null
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -284,6 +294,65 @@ class GeckoBrowserEngine(
 
     override fun reload() {
         if (opened) session.reload()
+    }
+
+    fun loadData(data: String, mimeType: String = "text/html") {
+        ensureOpen()
+        session.load(GeckoSession.Loader().data(data, mimeType))
+    }
+
+    fun setJavaScriptEnabled(enabled: Boolean) {
+        if (opened) session.settings.setAllowJavascript(enabled)
+    }
+
+    fun setDesktopMode(enabled: Boolean) {
+        if (!opened) return
+        session.settings.setUserAgentMode(
+            if (enabled) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        )
+        session.settings.setViewportMode(
+            if (enabled) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        )
+    }
+
+    fun setUserAgentOverride(value: String?) {
+        if (opened) session.settings.setUserAgentOverride(value)
+    }
+
+    fun findInPage(query: String?, backwards: Boolean = false) {
+        if (!opened) return
+        val flags = if (backwards) GeckoSession.FINDER_FIND_BACKWARDS else 0
+        session.finder.find(query, flags)
+    }
+
+    fun clearFindInPage() {
+        if (opened) session.finder.clear()
+    }
+
+    fun clearCache(callback: ((Boolean) -> Unit)? = null) {
+        runtime().storageController.clearData(
+            org.mozilla.geckoview.StorageController.ClearFlags.ALL_CACHES
+        ).accept(
+            { callback?.invoke(true) },
+            { error ->
+                Log.w(TAG, "Gecko cache clear failed", error)
+                callback?.invoke(false)
+            }
+        )
+    }
+
+    fun clearCookies(callback: ((Boolean) -> Unit)? = null) {
+        runtime().storageController.clearData(
+            org.mozilla.geckoview.StorageController.ClearFlags.COOKIES
+        ).accept(
+            { callback?.invoke(true) },
+            { error ->
+                Log.w(TAG, "Gecko cookie clear failed", error)
+                callback?.invoke(false)
+            }
+        )
     }
 
     override fun stop() {
