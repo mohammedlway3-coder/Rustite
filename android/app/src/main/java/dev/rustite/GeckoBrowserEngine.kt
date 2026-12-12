@@ -343,12 +343,17 @@ class GeckoBrowserEngine(
         val geckoRuntime = runtime()
         val delegate = object : GeckoRuntime.ActivityDelegate {
             override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent>? {
-                Log.i(TAG, "GeckoRuntime requested an Android activity result for WebAuthn")
+                Log.i(
+                    TAG,
+                    "GeckoRuntime requested Android WebAuthn activity; creatorPackage=${intent.creatorPackage}, " +
+                        "creatorUid=${intent.creatorUid}"
+                )
                 return callbacks.onStartActivityForResult(intent)
             }
         }
         activityDelegate = delegate
         geckoRuntime.setActivityDelegate(delegate)
+        Log.i(TAG, "Installed GeckoRuntime ActivityDelegate for Android WebAuthn handoff")
         session.open(geckoRuntime)
         managedSessions.add(session)
         sessionJavaScriptStates[session] = defaultJavaScriptEnabled
