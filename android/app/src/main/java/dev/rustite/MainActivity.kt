@@ -67,12 +67,24 @@ class MainActivity : ComponentActivity() {
             val pending = activeWebAuthnResult
             activeWebAuthnResult = null
             if (pending != null) {
-                recordDevEvent("WebAuthn", "Android passkey activity returned resultCode=" + activityResult.resultCode)
-                if (activityResult.resultCode == RESULT_OK) {
-                    pending.complete(activityResult.data ?: Intent())
+                val resultData = activityResult.data
+                recordDevEvent(
+                    "WebAuthn",
+                    "Android passkey activity returned resultCode=${activityResult.resultCode}, dataPresent=${resultData != null}"
+                )
+                if (activityResult.resultCode == RESULT_OK && resultData != null) {
+                    pending.complete(resultData)
                 } else {
-                    pending.completeExceptionally(CancellationException("Android passkey activity was cancelled"))
+                    val failure = if (activityResult.resultCode == RESULT_OK) {
+                        IllegalStateException("Android passkey activity returned no result data")
+                    } else {
+                        CancellationException("Android passkey activity returned resultCode=${activityResult.resultCode}")
+                    }
+                    recordDevLog("ERROR", "WebAuthn", failure.message ?: "Passkey activity did not return a result", failure)
+                    pending.completeExceptionally(failure)
                 }
+            } else {
+                recordDevLog("ERROR", "WebAuthn", "Android passkey activity returned without a pending Gecko request.", null)
             }
             launchNextWebAuthnActivity()
         }
@@ -394,6 +406,7 @@ browser = RustiteGeckoBrowserView(
                     runOnUiThread {
                         val parentIndex = tabs.indexOfFirst { it.engineSession === parent }
                         if (parentIndex >= 0) tabs[parentIndex].engineSession = parent
+                        else if (activeTab in tabs.indices) tabs[activeTab].engineSession = parent
                         val safeWindow = url.startsWith("https://") || url.startsWith("http://") || url == "about:blank"
                         if (safeWindow) {
                             val initialUrl = if (url == "about:blank") "about:blank" else url
