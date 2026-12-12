@@ -384,7 +384,7 @@ class GeckoBrowserEngine(
         }
         allowRustiteDataLoad = true
         val baseTag = displayUrl?.let { base ->
-            "<base href=\"" + base.replace("&", "&amp;").replace("\"", "&quot;") + "\">
+            "<base href=\"" + base.replace("&", "&amp;").replace("\"", "&quot;") + "\">"
         }.orEmpty()
         val html = if (mimeType.startsWith("text/html", ignoreCase = true) && baseTag.isNotEmpty()) {
             val headPattern = Regex("(?i)<head\\b[^>]*>")

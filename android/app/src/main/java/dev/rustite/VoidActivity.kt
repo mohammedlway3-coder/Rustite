@@ -338,13 +338,13 @@ class VoidActivity : ComponentActivity() {
                 if (raw.isNotBlank()) {
                     val url = if (raw.contains(" ") || !raw.contains(".")) "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
                     else if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                    addWebsite(url, openExternalChatGPT = true)
+                    addWebsite(url)
                 }
             }.setNegativeButton("Cancel", null).show()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540, openExternalChatGPT: Boolean = false) {
+    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540) {
         recordVoidEvent("Website card created: " + android.net.Uri.parse(url).host.orEmpty())
         val card = makeCard(id, "WEB", x, y, w, h)
         val web = WebView(this).apply {
@@ -506,13 +506,9 @@ class VoidActivity : ComponentActivity() {
             }
             val initialUri = try { android.net.Uri.parse(url) } catch (_: Exception) { null }
             if (initialUri != null && RustiteAuthorizationTabs.isAuthorizationUrl(initialUri)) {
-                // Saved/pinned authentication endpoints follow the provider-supported
-                // browser flow. Normal ChatGPT pages remain in this website card.
-                if (openExternalChatGPT) {
-                    RustiteAuthorizationTabs.launch(this@VoidActivity, initialUri)
-                } else {
-                    loadUrl(url)
-                }
+                // Provider-restricted sign-in endpoints always use the supported
+                // browser flow; ordinary ChatGPT pages are loaded in this card.
+                RustiteAuthorizationTabs.launch(this@VoidActivity, initialUri)
             } else {
                 loadUrl(url)
             }
