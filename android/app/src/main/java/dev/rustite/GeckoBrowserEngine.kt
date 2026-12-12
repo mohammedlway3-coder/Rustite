@@ -87,6 +87,10 @@ class GeckoBrowserEngine(
     private var closed = false
     private var lastUrl: String? = null
     private var virtualUrl: String? = null
+    private var hasLoadedRustiteHome = false
+    private var lastDataContent: String? = null
+    private var lastDataMimeType: String = "text/html"
+    private var lastDataDisplayUrl: String? = null
     private var sessionState: GeckoSession.SessionState? = null
     private var bridgePort: WebExtension.Port? = null
     private var bridgeReady = false
@@ -95,6 +99,7 @@ class GeckoBrowserEngine(
     private var pendingRestoreState: GeckoSession.SessionState? = null
     private var recoveringFromCrash = false
     private val pendingJavaScript = ConcurrentHashMap<String, (String?) -> Unit>()
+    private val pendingBridgeMessages = ConcurrentHashMap<String, JSONObject>()
 
     override val view: View
         get() = geckoView
@@ -159,6 +164,8 @@ class GeckoBrowserEngine(
                 hasUserGesture: Boolean
             ) {
                 if (!url.isNullOrBlank()) {
+                    if (url.startsWith("data:") && hasLoadedRustiteHome) virtualUrl = lastDataDisplayUrl
+                    else if (!url.startsWith("data:")) virtualUrl = null
                     if (virtualUrl == null || !url.startsWith("data:")) lastUrl = url
                     val reportedUrl = virtualUrl ?: url
                     val changed = lastUrl != reportedUrl
@@ -188,6 +195,8 @@ class GeckoBrowserEngine(
 
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                if (url.startsWith("data:") && hasLoadedRustiteHome) virtualUrl = lastDataDisplayUrl
+                else if (!url.startsWith("data:")) virtualUrl = null
                 if (virtualUrl == null || !url.startsWith("data:")) lastUrl = url
                 callbacks.onNavigationStarted(virtualUrl ?: url)
             }
@@ -259,6 +268,12 @@ class GeckoBrowserEngine(
                         object : WebExtension.MessageDelegate {
                             override fun onConnect(port: WebExtension.Port) {
                                 bridgePort = port
+                                pendingBridgeMessages.values.forEach { message ->
+                                    try { port.postMessage(message) } catch (error: Exception) {
+                                        Log.w(TAG, "Could not flush queued page-tool message", error)
+                                    }
+                                }
+                                pendingBridgeMessages.clear()
                                 port.setDelegate(object : WebExtension.PortDelegate {
                                     override fun onPortMessage(
                                         message: Any,
@@ -300,22 +315,26 @@ class GeckoBrowserEngine(
      * WebView's evaluateJavascript API, which GeckoView does not provide.
      */
     fun evaluateJavascript(script: String, callback: ((String?) -> Unit)? = null) {
-        val port = bridgePort
-        if (!opened || closed || port == null) {
+        if (!opened || closed) {
             callback?.invoke(null)
             return
         }
         val id = UUID.randomUUID().toString()
         if (callback != null) pendingJavaScript[id] = callback
+        val message = JSONObject()
+            .put("type", "evaluate")
+            .put("id", id)
+            .put("code", script)
+        val port = bridgePort
+        if (port == null) {
+            pendingBridgeMessages[id] = message
+            return
+        }
         try {
-            port.postMessage(
-                JSONObject()
-                    .put("type", "evaluate")
-                    .put("id", id)
-                    .put("code", script)
-            )
+            port.postMessage(message)
         } catch (error: Exception) {
             pendingJavaScript.remove(id)
+            pendingBridgeMessages.remove(id)
             Log.w(TAG, "Could not dispatch page script through Gecko bridge", error)
             callback?.invoke(null)
         }
@@ -336,6 +355,10 @@ class GeckoBrowserEngine(
     fun loadData(data: String, mimeType: String = "text/html", displayUrl: String? = null) {
         ensureOpen()
         virtualUrl = displayUrl
+        hasLoadedRustiteHome = !displayUrl.isNullOrBlank()
+        lastDataContent = data
+        lastDataMimeType = mimeType
+        lastDataDisplayUrl = displayUrl
         if (!displayUrl.isNullOrBlank()) {
             lastUrl = displayUrl
             callbacks.onNavigationStarted(displayUrl)
@@ -439,6 +462,7 @@ class GeckoBrowserEngine(
         bridgeReady = false
         pendingNavigation = null
         pendingRestoreState = null
+        pendingBridgeMessages.clear()
         pendingJavaScript.values.forEach { it(null) }
         pendingJavaScript.clear()
     }
@@ -455,11 +479,16 @@ class GeckoBrowserEngine(
             bridgeReady = false
             bridgePort = null
             opened = false
+            pendingNavigation = {
+                if (fallback == lastDataDisplayUrl && !lastDataContent.isNullOrBlank()) {
+                    allowRustiteDataLoad = true
+                    session.load(GeckoSession.Loader().data(lastDataContent!!, lastDataMimeType))
+                } else if (!fallback.isNullOrBlank()) {
+                    session.loadUri(fallback)
+                }
+            }
             geckoView.releaseSession()
             open()
-            if (!fallback.isNullOrBlank()) {
-                pendingNavigation = { session.loadUri(fallback) }
-            }
         } catch (error: Exception) {
             Log.e(TAG, "Could not recover Gecko content session", error)
         } finally {
