@@ -262,9 +262,21 @@ class GeckoBrowserEngine(
         setImagesEnabled(settings.imagesEnabled)
         setThirdPartyCookiesBlocked(settings.blockThirdPartyCookies)
 
-        // GeckoView intentionally exposes page interaction through WebExtensions,
-        // not an unrestricted evaluateJavascript API. Install Rustite's bundled
-        // privileged bridge and scope its native port to this GeckoSession.
+        // Browser navigation must never depend on the optional page-tools bridge.
+        // Restore queued native session work as soon as GeckoSession is open.
+        val restore = pendingRestoreState
+        if (restore != null) {
+            pendingRestoreState = null
+            pendingNavigation = null
+            session.restoreState(restore)
+        } else {
+            val navigation = pendingNavigation
+            pendingNavigation = null
+            navigation?.invoke()
+        }
+
+        // Install the page-tools bridge independently. If it fails, websites and
+        // Rustite Home still load; only bridge-dependent tools remain unavailable.
         geckoRuntime.webExtensionController
             .ensureBuiltIn(BRIDGE_EXTENSION_URI, BRIDGE_EXTENSION_ID)
             .accept(
@@ -285,17 +297,13 @@ class GeckoBrowserEngine(
                                 }
                                 pendingBridgeMessages.clear()
                                 port.setDelegate(object : WebExtension.PortDelegate {
-                                    override fun onPortMessage(
-                                        message: Any,
-                                        port: WebExtension.Port
-                                    ) {
+                                    override fun onPortMessage(message: Any, port: WebExtension.Port) {
                                         val payload = message as? JSONObject ?: return
                                         val id = payload.optString("id")
                                         if (id.isBlank()) return
                                         val callback = pendingJavaScript.remove(id) ?: return
                                         callback(payload.optString("result").takeIf { payload.has("result") })
                                     }
-
                                     override fun onDisconnect(port: WebExtension.Port) {
                                         if (bridgePort === port) bridgePort = null
                                     }
@@ -305,19 +313,9 @@ class GeckoBrowserEngine(
                         BRIDGE_NATIVE_APP
                     )
                     bridgeReady = true
-                    val restore = pendingRestoreState
-                    if (restore != null) {
-                        pendingRestoreState = null
-                        pendingNavigation = null
-                        session.restoreState(restore)
-                    } else {
-                        val navigation = pendingNavigation
-                        pendingNavigation = null
-                        navigation?.invoke()
-                    }
                 },
                 { error ->
-                    Log.e(TAG, "Unable to install Rustite Gecko bridge", error)
+                    Log.e(TAG, "Unable to install Rustite Gecko bridge; navigation remains available", error)
                 }
             )
     }
@@ -326,8 +324,8 @@ class GeckoBrowserEngine(
         ensureOpen()
         virtualUrl = null
         callbacks.onNavigationStarted(url)
-        val load = { session.loadUri(url) }
-        if (bridgeReady) load() else pendingNavigation = load
+        // Browser navigation is independent of bridge readiness.
+        session.loadUri(url)
     }
 
     /**
@@ -384,11 +382,25 @@ class GeckoBrowserEngine(
             lastUrl = displayUrl
             callbacks.onNavigationStarted(displayUrl)
         }
-        val load = {
-            allowRustiteDataLoad = true
-            session.load(GeckoSession.Loader().data(data, mimeType))
-        }
-        if (bridgeReady) load() else pendingNavigation = load
+        allowRustiteDataLoad = true
+        val baseTag = displayUrl?.let { base ->
+            "<base href=\"" + base.replace("&", "&amp;").replace("\"", "&quot;") + "\">
+        }.orEmpty()
+        val html = if (mimeType.startsWith("text/html", ignoreCase = true) && baseTag.isNotEmpty()) {
+            val headPattern = Regex("(?i)<head\\b[^>]*>")
+            if (headPattern.containsMatchIn(data)) {
+                headPattern.replaceFirst(data) { match -> match.value + baseTag }
+            } else {
+                "<head>" + baseTag + "</head>" + data
+            }
+        } else data
+        // Loader.data creates a top-level data: URI. Explicitly allow this app-owned
+        // document and preserve WebView loadDataWithBaseURL semantics with a base tag.
+        session.load(
+            GeckoSession.Loader()
+                .data(html, mimeType)
+                .flags(GeckoSession.LOAD_FLAGS_FORCE_ALLOW_DATA_URI)
+        )
     }
 
     fun setJavaScriptEnabled(enabled: Boolean) {
@@ -499,7 +511,8 @@ class GeckoBrowserEngine(
         } ?: return false
         ensureOpen()
         sessionState = restored
-        if (bridgeReady) session.restoreState(restored) else pendingRestoreState = restored
+        // Session restoration does not depend on the optional JavaScript bridge.
+        session.restoreState(restored)
         return true
     }
 

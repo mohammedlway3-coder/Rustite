@@ -371,9 +371,9 @@ class VoidActivity : ComponentActivity() {
                 private fun handleExternalUri(raw: String?, allowAuthorizationTab: Boolean = true): Boolean {
                     if (raw.isNullOrBlank()) return false
                     val uri = try { android.net.Uri.parse(raw) } catch (_: Exception) { return true }
-                    if (allowAuthorizationTab &&
-                        (RustiteAuthorizationTabs.isChatGPTUrl(uri) ||
-                            RustiteAuthorizationTabs.isAuthorizationUrl(uri))) {
+                    // Only provider-designated authentication endpoints leave Rustite.
+                    // Ordinary ChatGPT pages and websites remain inside this card.
+                    if (allowAuthorizationTab && RustiteAuthorizationTabs.isAuthorizationUrl(uri)) {
                         RustiteAuthorizationTabs.launch(this@VoidActivity, uri)
                         return true
                     }
@@ -505,18 +505,14 @@ class VoidActivity : ComponentActivity() {
                 }
             }
             val initialUri = try { android.net.Uri.parse(url) } catch (_: Exception) { null }
-            if (initialUri != null && RustiteAuthorizationTabs.isChatGPTUrl(initialUri)) {
-                loadDataWithBaseURL(
-                    "https://rustite.local/",
-                    """<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-                    <body style="font-family:sans-serif;background:#171923;color:#f2f2f2;padding:24px">
-                    <h2>ChatGPT uses your browser session</h2>
-                    <p>For secure sign-in, Rustite opens ChatGPT in your regular browser. Your browser login stays there and is not copied into this website card.</p>
-                    <p><a style="color:#ff5268" href="https://chatgpt.com/">Open ChatGPT in browser</a></p>
-                    </body></html>""",
-                    "text/html", "UTF-8", null
-                )
-                if (openExternalChatGPT) RustiteAuthorizationTabs.launch(this@VoidActivity, initialUri)
+            if (initialUri != null && RustiteAuthorizationTabs.isAuthorizationUrl(initialUri)) {
+                // Saved/pinned authentication endpoints follow the provider-supported
+                // browser flow. Normal ChatGPT pages remain in this website card.
+                if (openExternalChatGPT) {
+                    RustiteAuthorizationTabs.launch(this@VoidActivity, initialUri)
+                } else {
+                    loadUrl(url)
+                }
             } else {
                 loadUrl(url)
             }
@@ -668,7 +664,7 @@ class VoidActivity : ComponentActivity() {
                 }
                 true
             }
-            menu.menu.add("Open in Browser").setOnMenuItemClickListener {
+            menu.menu.add("Open in External Browser").setOnMenuItemClickListener {
                 web?.url?.let { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(it))) }
                 true
             }
