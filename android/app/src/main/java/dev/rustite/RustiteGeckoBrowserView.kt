@@ -26,7 +26,6 @@ class RustiteGeckoBrowserView(
     val url: String? get() = engine.currentUrl
     val canGoBack: Boolean get() = engine.canGoBack
     val canGoForward: Boolean get() = engine.canGoForward
-    val scrollY: Int get() = engine.view.scrollY
 
     init {
         engine.view.setBackgroundColor(android.graphics.Color.WHITE)
