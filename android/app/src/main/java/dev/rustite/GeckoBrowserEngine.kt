@@ -92,6 +92,7 @@ class GeckoBrowserEngine(
             .build()
     )
     private val managedSessions = ConcurrentHashMap.newKeySet<GeckoSession>()
+    private val sessionUrls = ConcurrentHashMap<GeckoSession, String>()
     private var opened = false
     private var closed = false
     private var lastUrl: String? = null
@@ -115,7 +116,7 @@ class GeckoBrowserEngine(
         get() = geckoView
 
     override val currentUrl: String?
-        get() = virtualUrl ?: lastUrl
+        get() = virtualUrl ?: sessionUrls[session] ?: lastUrl
 
     val currentSession: GeckoSession
         get() = session
@@ -181,12 +182,13 @@ class GeckoBrowserEngine(
                 hasUserGesture: Boolean
             ) {
                 if (!url.isNullOrBlank()) {
-                    if (url.startsWith("data:") && hasLoadedRustiteHome) virtualUrl = lastDataDisplayUrl
-                    else if (!url.startsWith("data:")) virtualUrl = null
-                    if (virtualUrl == null || !url.startsWith("data:")) lastUrl = url
-                    val reportedUrl = virtualUrl ?: url
-                    val changed = lastUrl != reportedUrl
-                    if (changed) callbacks.onLocationChanged(reportedUrl)
+                    val reportedUrl = if (url.startsWith("data:") && hasLoadedRustiteHome) lastDataDisplayUrl ?: url else url
+                    sessionUrls[session] = reportedUrl
+                    if (session === this@GeckoBrowserEngine.session) {
+                        virtualUrl = reportedUrl.takeIf { url.startsWith("data:") }
+                        lastUrl = reportedUrl
+                        callbacks.onLocationChanged(reportedUrl)
+                    }
                 }
             }
 
@@ -215,10 +217,13 @@ class GeckoBrowserEngine(
 
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
-                if (url.startsWith("data:") && hasLoadedRustiteHome) virtualUrl = lastDataDisplayUrl
-                else if (!url.startsWith("data:")) virtualUrl = null
-                if (virtualUrl == null || !url.startsWith("data:")) lastUrl = url
-                callbacks.onNavigationStarted(virtualUrl ?: url)
+                val reportedUrl = if (url.startsWith("data:") && hasLoadedRustiteHome) lastDataDisplayUrl ?: url else url
+                sessionUrls[session] = reportedUrl
+                if (session === this@GeckoBrowserEngine.session) {
+                    virtualUrl = reportedUrl.takeIf { url.startsWith("data:") }
+                    lastUrl = reportedUrl
+                    callbacks.onNavigationStarted(reportedUrl)
+                }
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
@@ -273,6 +278,7 @@ class GeckoBrowserEngine(
         val geckoRuntime = runtime()
         val delegate = object : GeckoRuntime.ActivityDelegate {
             override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent>? {
+                Log.i(TAG, "GeckoRuntime requested an Android activity result for WebAuthn")
                 return callbacks.onStartActivityForResult(intent)
             }
         }
@@ -350,6 +356,7 @@ class GeckoBrowserEngine(
         geckoView.setSession(target)
         target.setActive(true)
         virtualUrl = null
+        lastUrl = sessionUrls[target] ?: lastUrl
     }
 
     fun createTabSession(): GeckoSession {
@@ -387,6 +394,8 @@ class GeckoBrowserEngine(
     override fun loadUrl(url: String) {
         ensureOpen()
         virtualUrl = null
+        lastUrl = url
+        sessionUrls[session] = url
         callbacks.onNavigationStarted(url)
         // Browser navigation is independent of bridge readiness.
         session.loadUri(url)
@@ -438,6 +447,7 @@ class GeckoBrowserEngine(
     fun loadData(data: String, mimeType: String = "text/html", displayUrl: String? = null) {
         ensureOpen()
         virtualUrl = displayUrl
+        if (!displayUrl.isNullOrBlank()) sessionUrls[session] = displayUrl
         hasLoadedRustiteHome = !displayUrl.isNullOrBlank()
         lastDataContent = data
         lastDataMimeType = mimeType
