@@ -177,4 +177,6 @@ jobs:
           prerelease: true
           make_latest: false
           overwrite_files: true
-          files: /tmp/rustite-update/*.apk /tmp/rustite-update/*.rdp
+          files: |
+            /tmp/rustite-update/*.apk
+            /tmp/rustite-update/*.rdp
