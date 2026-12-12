@@ -115,10 +115,15 @@ class RustiteGeckoBrowserView(
 
         var loadsImagesAutomatically: Boolean
             get() = true
-            set(value) {
-                // Image loading policy is handled by Gecko's content settings and
-                // will be connected to Rustite's site-controls extension policy.
-            }
+            set(value) = engine.setImagesEnabled(value)
+
+        var trackingProtectionEnabled: Boolean
+            get() = true
+            set(value) = engine.setTrackingProtectionEnabled(value)
+
+        var thirdPartyCookiesBlocked: Boolean
+            get() = true
+            set(value) = engine.setThirdPartyCookiesBlocked(value)
 
         var userAgentString: String?
             get() = null
