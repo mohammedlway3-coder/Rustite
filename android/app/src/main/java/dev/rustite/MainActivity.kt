@@ -46,6 +46,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
@@ -147,7 +148,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private data class TabState(var url: String = "rustite://home", var title: String = "New tab", var icon: Bitmap? = null, var group: String = "")
+    private data class TabState(var url: String = "rustite://home", var title: String = "New tab", var icon: Bitmap? = null, var group: String = "", var engineSession: GeckoSession? = null)
 
     private val backgroundColor = Color.rgb(10, 15, 20)
     private val panelColor = Color.rgb(23, 32, 40)
@@ -388,14 +389,17 @@ browser = RustiteGeckoBrowserView(
                         loadingLabel.text = "GECKOVIEW CONTENT PROCESS STOPPED"
                     }
                 },
-                onPopupRequested = { url, _ ->
+                onPopupSessionCreated = { parent, child, url ->
                     runOnUiThread {
+                        if (activeTab in tabs.indices) tabs[activeTab].engineSession = parent
                         if (url.startsWith("https://") || url.startsWith("http://")) {
-                            tabs.add(TabState(url = url, title = url))
+                            tabs.add(TabState(url = url, title = url, engineSession = child))
                             activeTab = tabs.lastIndex
                             refreshTabRail()
-                            browser.loadUrl(url)
                             saveBrowserSession()
+                            recordDevEvent("GeckoView", "Opened popup in a separate tab session")
+                        } else {
+                            browser.closeTabSession(child)
                         }
                     }
                 },
@@ -530,6 +534,7 @@ browser = RustiteGeckoBrowserView(
         restoreBrowserSession()
         if (tabs.isEmpty()) tabs.add(TabState())
         activeTab = activeTab.coerceIn(0, tabs.lastIndex)
+        tabs[activeTab].engineSession = browser.currentSession
         refreshTabRail()
         if (savedInstanceState != null) {
             if (browser.restoreState(savedInstanceState) == null) {
@@ -2619,7 +2624,9 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun addTab() {
-        tabs.add(TabState())
+        if (activeTab in tabs.indices) tabs[activeTab].engineSession = browser.currentSession
+        val newSession = browser.createTabSession()
+        tabs.add(TabState(engineSession = newSession))
         activeTab = tabs.lastIndex
         selectionMode = false
         selectedTabs.clear()
@@ -2635,18 +2642,27 @@ browser = RustiteGeckoBrowserView(
         if (index !in tabs.indices || index == activeTab) return
         val current = normalizedTabUrl(browser.url)
         if (current != "rustite://home" || tabs[activeTab].url == "rustite://home") tabs[activeTab].url = current
+        tabs[activeTab].engineSession = browser.currentSession
         loadTabAt(index)
     }
 
     private fun loadTabAt(index: Int) {
         if (index !in tabs.indices) return
+        val targetTab = tabs[index]
+        val target = targetTab.url
+        val needsLoad = targetTab.engineSession == null
+        if (needsLoad) {
+            targetTab.engineSession = browser.createTabSession()
+        } else {
+            browser.attachSession(targetTab.engineSession!!)
+        }
         activeTab = index
-        val target = tabs[index].url
         if (target == "rustite://home" || target.isBlank() || target == "about:blank") {
             loadHome()
         } else {
             showWebsiteSurface()
-            browser.loadUrl(target)
+            if (needsLoad) browser.loadUrl(target)
+            else if (!address.hasFocus()) address.setText(target)
         }
         refreshTabRail()
         saveBrowserSession()
@@ -2681,15 +2697,19 @@ browser = RustiteGeckoBrowserView(
 
     private fun closeTab(index: Int) {
         if (tabs.size <= 1 || index !in tabs.indices) return
-        if (index == activeTab) tabs[index].url = normalizedTabUrl(browser.url)
+        if (index == activeTab) {
+            tabs[index].url = normalizedTabUrl(browser.url)
+            tabs[index].engineSession = browser.currentSession
+        }
         recordRecentlyClosed(tabs[index])
-        tabs.removeAt(index)
+        val removed = tabs.removeAt(index)
         selectedTabs.clear()
         selectionMode = false
         dismissTabActionPopup()
         if (index < activeTab) activeTab--
         else if (index == activeTab) activeTab = minOf(index, tabs.lastIndex)
         loadTabAt(activeTab)
+        removed.engineSession?.let { browser.closeTabSession(it) }
         saveBrowserSession()
     }
 
@@ -2717,7 +2737,8 @@ browser = RustiteGeckoBrowserView(
     private fun closeOtherTabs() {
         if (tabs.isEmpty()) return
         val keep = tabs[activeTab]
-        tabs.filterIndexed { index, _ -> index != activeTab }.forEach { recordRecentlyClosed(it) }
+        val discarded = tabs.filterIndexed { index, _ -> index != activeTab }
+        discarded.forEach { recordRecentlyClosed(it) }
         tabs.clear()
         tabs.add(keep)
         activeTab = 0
@@ -2725,6 +2746,7 @@ browser = RustiteGeckoBrowserView(
         selectionMode = false
         dismissTabActionPopup()
         loadTabAt(0)
+        discarded.mapNotNull { it.engineSession }.forEach { browser.closeTabSession(it) }
         saveBrowserSession()
     }
 
