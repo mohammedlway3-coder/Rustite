@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private var accountStatusRefresh: (() -> Unit)? = null
     private var cloudSyncEnabled = false
     private var pendingUpdateDownloadId = -1L
+    private var pendingUpdateSha256: String? = null
     private val updateDownloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
@@ -94,16 +95,28 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this@MainActivity, "Update download failed. Please try again.", Toast.LENGTH_LONG).show()
                 return
             }
-            val install = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            try {
-                recordDevError("Updater", "Launching installer for completed download.")
-                startActivity(install)
-            } catch (error: Exception) {
-                recordDevError("Updater", "Installer launch failed.", error)
-                Toast.makeText(this@MainActivity, "Could not open the Android installer.", Toast.LENGTH_LONG).show()
+            val expectedSha256 = pendingUpdateSha256
+            pendingUpdateSha256 = null
+            if (!expectedSha256.isNullOrBlank()) {
+                Thread {
+                    val verified = try {
+                        sha256Of(uri).equals(expectedSha256, ignoreCase = true)
+                    } catch (error: Exception) {
+                        recordDevError("Updater", "Could not verify downloaded APK checksum.", error)
+                        false
+                    }
+                    if (verified) {
+                        runOnUiThread { launchUpdateInstaller(uri) }
+                    } else {
+                        manager.remove(id)
+                        runOnUiThread {
+                            recordDevError("Updater", "Downloaded APK failed SHA-256 verification.")
+                            Toast.makeText(this@MainActivity, "Update verification failed. The download was discarded.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
+            } else {
+                launchUpdateInstaller(uri)
             }
         }
     }
@@ -2021,6 +2034,35 @@ browser = RustiteGeckoBrowserView(
         "Ecosia" to "https://www.ecosia.org/search"
     )
 
+    private fun launchUpdateInstaller(uri: Uri) {
+        val install = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            recordDevError("Updater", "Launching installer for verified update download.")
+            startActivity(install)
+        } catch (error: Exception) {
+            recordDevError("Updater", "Installer launch failed.", error)
+            Toast.makeText(this, "Could not open the Android installer.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun sha256Of(uri: Uri): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val input = contentResolver.openInputStream(uri)
+            ?: throw java.io.IOException("Downloaded APK cannot be opened")
+        input.use { stream ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
     private fun checkForUpdates() {
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
             Toast.makeText(this, "Allow Rustite to install updates, then tap Check for updates again.", Toast.LENGTH_LONG).show()
@@ -2040,7 +2082,20 @@ browser = RustiteGeckoBrowserView(
 
                 val latestCode = metadata.optLong("versionCode", 0L)
                 val latestName = metadata.optString("versionName", "latest build")
-                val apkUrl = metadata.optString("apkUrl")
+                var apkUrl = metadata.optString("apkUrl")
+                var expectedSha256 = metadata.optString("sha256")
+                var selectedAbi = "universal"
+                val abiArtifacts = metadata.optJSONObject("apks")
+                if (abiArtifacts != null) {
+                    val selected = Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
+                        abiArtifacts.optJSONObject(abi)?.let { abi to it }
+                    } ?: throw IllegalStateException("No Rustite APK is published for this device's supported ABIs")
+                    selectedAbi = selected.first
+                    apkUrl = selected.second.optString("apkUrl")
+                    expectedSha256 = selected.second.optString("sha256")
+                    if (expectedSha256.isBlank()) throw IllegalStateException("The selected APK has no checksum")
+                }
+
                 val packageInfo = packageManager.getPackageInfo(packageName, 0)
                 val installedCode = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()
                 if (latestCode <= 0L || apkUrl.isBlank()) throw IllegalStateException("Latest build metadata is incomplete")
@@ -2049,13 +2104,14 @@ browser = RustiteGeckoBrowserView(
                     return@Thread
                 }
                 runOnUiThread {
-                    Toast.makeText(this, "Rustite $latestName (build $latestCode) found. Downloading…", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Rustite $latestName (build $latestCode, $selectedAbi) found. Downloading…", Toast.LENGTH_LONG).show()
+                    pendingUpdateSha256 = expectedSha256.takeIf { it.isNotBlank() }
                     val request = DownloadManager.Request(Uri.parse(apkUrl))
-                        .setTitle("Rustite build $latestCode")
-                        .setDescription("Downloading the latest Rustite build")
+                        .setTitle("Rustite build $latestCode · $selectedAbi")
+                        .setDescription("Downloading the Rustite build for $selectedAbi")
                         .setMimeType("application/vnd.android.package-archive")
                         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                        .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "rustite-update.apk")
+                        .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "rustite-update-$selectedAbi.apk")
                     val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                     pendingUpdateDownloadId = manager.enqueue(request)
                 }

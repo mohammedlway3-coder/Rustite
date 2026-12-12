@@ -1,4 +1,4 @@
-name: Rustite signed release
+name: Rustite signed ABI-specific release
 
 on:
   push:
@@ -35,16 +35,16 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > android/app/rustite-release.jks
       - name: Set monotonic Android version code
         run: echo "RUSTITE_VERSION_CODE=$(( $(git rev-list --count HEAD) + 100 ))" >> "$GITHUB_ENV"
-      - name: Build signed release APK
+      - name: Build signed ABI-specific release APKs
         working-directory: android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease
-      - name: Publish GitHub Release
+      - name: Publish ABI-specific GitHub Release assets
         uses: softprops/action-gh-release@v2
         with:
           name: Rustite ${{ github.ref_name }}
           generate_release_notes: true
-          files: android/app/build/outputs/apk/release/app-release.apk
+          files: android/app/build/outputs/apk/release/app-*-release.apk
