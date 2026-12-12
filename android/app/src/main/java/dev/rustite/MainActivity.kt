@@ -267,7 +267,9 @@ browser = RustiteGeckoBrowserView(
             GeckoBrowserEngine.Settings(
                 javaScriptEnabled = prefs.getBoolean("javascript", true),
                 trackingProtectionEnabled = prefs.getBoolean("ad_block_enabled", true),
-                privateMode = intent.getBooleanExtra("rustite_private_mode", false)
+                privateMode = intent.getBooleanExtra("rustite_private_mode", false),
+                imagesEnabled = prefs.getBoolean("load_images", true),
+                blockThirdPartyCookies = prefs.getBoolean("block_third_party_cookies", true)
             ),
             GeckoBrowserEngine.Callbacks(
                 onNavigationStarted = { url ->
@@ -1966,7 +1968,7 @@ browser = RustiteGeckoBrowserView(
         toggle("Pull down to refresh", "pull_refresh_enabled", true)
         note("Swipe down from the top of a webpage to reload it.")
         heading("PRIVACY & PERFORMANCE")
-        toggle("Block ads & trackers", "ad_block_enabled", true) { browser.reload() }
+        toggle("Block ads & trackers", "ad_block_enabled", true) { browser.settings.trackingProtectionEnabled = it; browser.reload() }
         note("Filters requests to known ad and tracking domains. Site exceptions are available below.")
         val currentHost = try { Uri.parse(browser.url ?: "").host?.lowercase().orEmpty() } catch (_: Exception) { "" }
         if (currentHost.isNotBlank()) {
@@ -1985,7 +1987,8 @@ browser = RustiteGeckoBrowserView(
         }
         toggle("Load images", "load_images", true) { browser.settings.loadsImagesAutomatically = it; browser.reload() }
         toggle("Block third-party cookies", "block_third_party_cookies", true) {
-            Toast.makeText(this@MainActivity, "GeckoView manages cookie policy in its own engine profile.", Toast.LENGTH_SHORT).show()
+            browser.settings.thirdPartyCookiesBlocked = it
+            browser.reload()
         }
         content.addView(makeButton("Clear browsing cookies", panelColor, textColor, 50).apply {
             setOnClickListener {
