@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
             val pending = activeWebAuthnResult
             activeWebAuthnResult = null
             if (pending != null) {
+                recordDevEvent("WebAuthn", "Android passkey activity returned resultCode=" + activityResult.resultCode)
                 if (activityResult.resultCode == RESULT_OK) {
                     pending.complete(activityResult.data ?: Intent())
                 } else {
@@ -534,13 +535,13 @@ browser = RustiteGeckoBrowserView(
         restoreBrowserSession()
         if (tabs.isEmpty()) tabs.add(TabState())
         activeTab = activeTab.coerceIn(0, tabs.lastIndex)
-        tabs[activeTab].engineSession = browser.currentSession
         refreshTabRail()
         if (savedInstanceState != null) {
             if (browser.restoreState(savedInstanceState) == null) {
                 loadTabAt(activeTab)
-            } else if (tabs[activeTab].url == "rustite://home") {
-                loadHome()
+            } else {
+                tabs[activeTab].engineSession = browser.currentSession
+                if (tabs[activeTab].url == "rustite://home") loadHome()
             }
         } else loadTabAt(activeTab)
     }
@@ -691,18 +692,22 @@ browser = RustiteGeckoBrowserView(
 
     private fun createBrowserWindow() {
         saveBrowserSession()
+        val oldSessions = tabs.mapNotNull { it.engineSession }
         val windows = windowsJson()
         val id = java.util.UUID.randomUUID().toString()
         val newWindow = org.json.JSONObject().put("id", id).put("name", "Window " + (windows.length() + 1)).put("tabs", org.json.JSONArray().put(org.json.JSONObject().put("url", "rustite://home").put("title", "New tab"))).put("activeTab", 0)
         windows.put(newWindow)
         prefs.edit().putString("browser_windows", windows.toString()).putString("active_browser_window", id).putString("session_tabs", newWindow.getJSONArray("tabs").toString()).putInt("session_active_tab", 0).apply()
         tabs.clear(); tabs.add(TabState()); activeTab = 0; selectedTabs.clear(); selectionMode = false
-        refreshTabRail(); loadHome(); saveBrowserSession()
+        val newSession = browser.createTabSession()
+        tabs[0].engineSession = newSession
+        refreshTabRail(); loadHome(); oldSessions.filter { it !== newSession }.forEach { browser.closeTabSession(it) }; saveBrowserSession()
         Toast.makeText(this, "New window created", Toast.LENGTH_SHORT).show()
     }
 
     private fun switchBrowserWindow(item: org.json.JSONObject) {
         saveBrowserSession()
+        val oldSessions = tabs.mapNotNull { it.engineSession }
         val saved = item.optJSONArray("tabs") ?: org.json.JSONArray()
         tabs.clear()
         for (i in 0 until saved.length()) {
@@ -713,6 +718,7 @@ browser = RustiteGeckoBrowserView(
         activeTab = item.optInt("activeTab", 0).coerceIn(0, tabs.lastIndex)
         prefs.edit().putString("active_browser_window", item.optString("id")).putString("session_tabs", saved.toString()).putInt("session_active_tab", activeTab).apply()
         selectedTabs.clear(); selectionMode = false; refreshTabRail(); loadTabAt(activeTab)
+        oldSessions.forEach { browser.closeTabSession(it) }
     }
 
     private fun manageBrowserWindow(item: org.json.JSONObject) {
@@ -1695,6 +1701,7 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun requestWebAuthnActivity(pendingIntent: PendingIntent): GeckoResult<Intent> {
+        recordDevEvent("WebAuthn", "GeckoView requested Android passkey activity")
         val result = GeckoResult<Intent>()
         if (isFinishing || isDestroyed) {
             result.completeExceptionally(IllegalStateException("Rustite is not available to handle the passkey request"))
@@ -1709,11 +1716,13 @@ browser = RustiteGeckoBrowserView(
         if (activeWebAuthnResult != null || pendingWebAuthnLaunches.isEmpty() || isFinishing || isDestroyed) return
         val next = pendingWebAuthnLaunches.removeFirst()
         activeWebAuthnResult = next.result
+        recordDevEvent("WebAuthn", "Launching Android passkey activity")
         try {
             webAuthnActivityLauncher.launch(
                 IntentSenderRequest.Builder(next.pendingIntent.intentSender).build()
             )
         } catch (error: Exception) {
+            recordDevLog("ERROR", "WebAuthn", "Could not launch Android passkey activity: " + error.javaClass.simpleName, error)
             activeWebAuthnResult = null
             next.result.completeExceptionally(error)
             launchNextWebAuthnActivity()
@@ -2719,11 +2728,14 @@ browser = RustiteGeckoBrowserView(
         // active tab keeps its latest URL when tabs before it are closed.
         if (activeTab in tabs.indices) {
             tabs[activeTab].url = normalizedTabUrl(browser.url)
+            tabs[activeTab].engineSession = browser.currentSession
         }
         if (selectedTabs.size >= tabs.size) selectedTabs.remove(activeTab)
         val oldActive = activeTab
         val removedBeforeActive = selectedTabs.count { it < oldActive }
-        selectedTabs.sorted().forEach { if (it in tabs.indices) recordRecentlyClosed(tabs[it]) }
+        val removedTabs = selectedTabs.sorted().mapNotNull { index ->
+            if (index in tabs.indices) tabs[index].also { recordRecentlyClosed(it) } else null
+        }
         selectedTabs.sortedDescending().forEach { if (it in tabs.indices) tabs.removeAt(it) }
         if (tabs.isEmpty()) tabs.add(TabState())
         activeTab = (oldActive - removedBeforeActive).coerceIn(0, tabs.lastIndex)
@@ -2731,6 +2743,7 @@ browser = RustiteGeckoBrowserView(
         selectionMode = false
         dismissTabActionPopup()
         loadTabAt(activeTab)
+        removedTabs.mapNotNull { it.engineSession }.forEach { browser.closeTabSession(it) }
         saveBrowserSession()
     }
 
