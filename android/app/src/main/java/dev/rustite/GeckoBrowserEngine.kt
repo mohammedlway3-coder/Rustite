@@ -89,6 +89,11 @@ class GeckoBrowserEngine(
     private var virtualUrl: String? = null
     private var sessionState: GeckoSession.SessionState? = null
     private var bridgePort: WebExtension.Port? = null
+    private var bridgeReady = false
+    private var allowRustiteDataLoad = false
+    private var pendingNavigation: (() -> Unit)? = null
+    private var pendingRestoreState: GeckoSession.SessionState? = null
+    private var recoveringFromCrash = false
     private val pendingJavaScript = ConcurrentHashMap<String, (String?) -> Unit>()
 
     override val view: View
@@ -114,6 +119,10 @@ class GeckoBrowserEngine(
             ): GeckoResult<AllowOrDeny>? {
                 val uri = Uri.parse(request.uri)
                 val scheme = uri.scheme?.lowercase()
+                if (scheme == "data" && allowRustiteDataLoad) {
+                    allowRustiteDataLoad = false
+                    return GeckoResult.allow()
+                }
                 if (scheme == "http" || scheme == "https" ||
                     (scheme == "about" && request.uri == "about:blank")) {
                     if (RustiteAuthorizationTabs.isAuthorizationUrl(uri)) {
@@ -179,8 +188,8 @@ class GeckoBrowserEngine(
 
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
-                lastUrl = url
-                callbacks.onNavigationStarted(url)
+                if (virtualUrl == null || !url.startsWith("data:")) lastUrl = url
+                callbacks.onNavigationStarted(virtualUrl ?: url)
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
@@ -207,6 +216,12 @@ class GeckoBrowserEngine(
 
             override fun onCrash(session: GeckoSession) {
                 callbacks.onContentCrash()
+                recoverAfterContentCrash()
+            }
+
+            override fun onKill(session: GeckoSession) {
+                callbacks.onContentCrash()
+                recoverAfterContentCrash()
             }
 
             override fun onExternalResponse(
@@ -275,7 +290,8 @@ class GeckoBrowserEngine(
         ensureOpen()
         virtualUrl = null
         callbacks.onNavigationStarted(url)
-        session.loadUri(url)
+        val load = { session.loadUri(url) }
+        if (bridgeReady) load() else pendingNavigation = load
     }
 
     /**
@@ -324,11 +340,19 @@ class GeckoBrowserEngine(
             lastUrl = displayUrl
             callbacks.onNavigationStarted(displayUrl)
         }
-        session.load(GeckoSession.Loader().data(data, mimeType))
+        val load = {
+            allowRustiteDataLoad = true
+            session.load(GeckoSession.Loader().data(data, mimeType))
+        }
+        if (bridgeReady) load() else pendingNavigation = load
     }
 
     fun setJavaScriptEnabled(enabled: Boolean) {
         if (opened) session.settings.setAllowJavascript(enabled)
+    }
+
+    fun setTrackingProtectionEnabled(enabled: Boolean) {
+        if (opened) session.settings.setUseTrackingProtection(enabled)
     }
 
     fun setDesktopMode(enabled: Boolean) {
@@ -397,8 +421,8 @@ class GeckoBrowserEngine(
     override fun restoreState(savedState: Bundle, key: String): Boolean {
         val restored = savedState.getParcelable<GeckoSession.SessionState>(key) ?: return false
         ensureOpen()
-        session.restoreState(restored)
         sessionState = restored
+        if (bridgeReady) session.restoreState(restored) else pendingRestoreState = restored
         return true
     }
 
@@ -412,12 +436,35 @@ class GeckoBrowserEngine(
         }
         opened = false
         bridgePort = null
+        bridgeReady = false
+        pendingNavigation = null
+        pendingRestoreState = null
         pendingJavaScript.values.forEach { it(null) }
         pendingJavaScript.clear()
     }
 
     private fun ensureOpen() {
         if (!opened) open()
+    }
+
+    private fun recoverAfterContentCrash() {
+        if (closed || recoveringFromCrash) return
+        recoveringFromCrash = true
+        val fallback = currentUrl
+        try {
+            bridgeReady = false
+            bridgePort = null
+            opened = false
+            geckoView.releaseSession()
+            open()
+            if (!fallback.isNullOrBlank()) {
+                pendingNavigation = { session.loadUri(fallback) }
+            }
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not recover Gecko content session", error)
+        } finally {
+            recoveringFromCrash = false
+        }
     }
 
     private fun runtime(): GeckoRuntime = sharedRuntime
