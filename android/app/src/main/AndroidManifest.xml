@@ -9,7 +9,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
         android:allowBackup="false"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true" android:resizeableActivity="true" android:documentLaunchMode="always" />
         <activity android:name=".VoidActivity" android:exported="false" android:resizeableActivity="true" />
         <activity-alias android:name=".LauncherN0I0" android:targetActivity=".MainActivity" android:label="Rustite Browser" android:icon="@drawable/ic_launcher" android:enabled="true" android:exported="true">
