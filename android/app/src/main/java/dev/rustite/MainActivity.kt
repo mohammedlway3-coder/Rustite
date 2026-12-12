@@ -506,7 +506,11 @@ browser = RustiteGeckoBrowserView(
         activeTab = activeTab.coerceIn(0, tabs.lastIndex)
         refreshTabRail()
         if (savedInstanceState != null) {
-            if (browser.restoreState(savedInstanceState) == null) loadTabAt(activeTab)
+            if (browser.restoreState(savedInstanceState) == null) {
+                loadTabAt(activeTab)
+            } else if (tabs[activeTab].url == "rustite://home") {
+                loadHome()
+            }
         } else loadTabAt(activeTab)
     }
 
