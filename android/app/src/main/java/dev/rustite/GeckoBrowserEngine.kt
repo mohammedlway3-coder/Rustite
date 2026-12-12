@@ -64,11 +64,13 @@ class GeckoBrowserEngine(
 
     private val appContext = context.applicationContext
     private val geckoView = GeckoView(context)
-    private val session = GeckoSession(GeckoSessionSettings().apply {
-        setAllowJavascript(settings.javaScriptEnabled)
-        setUseTrackingProtection(settings.trackingProtectionEnabled)
-        setUsePrivateMode(settings.privateMode)
-    })
+    private val session = GeckoSession(
+        GeckoSessionSettings.Builder()
+            .allowJavascript(settings.javaScriptEnabled)
+            .useTrackingProtection(settings.trackingProtectionEnabled)
+            .usePrivateMode(settings.privateMode)
+            .build()
+    )
     private var opened = false
     private var closed = false
     private var lastUrl: String? = null
@@ -161,8 +163,8 @@ class GeckoBrowserEngine(
         })
 
         session.setContentDelegate(object : GeckoSession.ContentDelegate {
-            override fun onTitleChange(session: GeckoSession, title: String) {
-                callbacks.onTitleChanged(title)
+            override fun onTitleChange(session: GeckoSession, title: String?) {
+                callbacks.onTitleChanged(title.orEmpty())
             }
 
             override fun onCrash(session: GeckoSession) {
