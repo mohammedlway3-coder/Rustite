@@ -2095,14 +2095,14 @@ browser = RustiteGeckoBrowserView(
             })
             content.addView(row, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
         }
-        toggle("JavaScript", "javascript", true) { browser.settings.javaScriptEnabled = it; browser.reload() }
+        toggle("JavaScript", "javascript", true) { browser.setJavaScriptEnabledForAllTabs(it); browser.reload() }
         toggle("Desktop site", "desktop", false) { browser.settings.desktopMode = it; browser.reload() }
         toggle("Show side tabs", "tabs_visible", true) { tabsVisible = it; tabRail.visibility = if (it) View.VISIBLE else View.GONE }
         heading("GESTURES")
         toggle("Pull down to refresh", "pull_refresh_enabled", true)
         note("Swipe down from the top of a webpage to reload it.")
         heading("PRIVACY & PERFORMANCE")
-        toggle("Block ads & trackers", "ad_block_enabled", true) { browser.settings.trackingProtectionEnabled = it; browser.reload() }
+        toggle("Block ads & trackers", "ad_block_enabled", true) { browser.setTrackingProtectionEnabledForAllTabs(it); browser.reload() }
         note("Filters requests to known ad and tracking domains. Site exceptions are available below.")
         val currentHost = try { Uri.parse(browser.url ?: "").host?.lowercase().orEmpty() } catch (_: Exception) { "" }
         if (currentHost.isNotBlank()) {
