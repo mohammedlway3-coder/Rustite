@@ -24,6 +24,7 @@ class RustiteGeckoBrowserView(
     val engine = GeckoBrowserEngine(context, callbacks, settings)
     val settings = SessionSettingsFacade(engine)
     val url: String? get() = engine.currentUrl
+    val currentSession: GeckoSession get() = engine.currentSession
     val canGoBack: Boolean get() = engine.canGoBack
     val canGoForward: Boolean get() = engine.canGoForward
 
@@ -34,6 +35,9 @@ class RustiteGeckoBrowserView(
     }
 
     fun loadUrl(url: String) = engine.loadUrl(url)
+    fun attachSession(session: GeckoSession) = engine.attachSession(session)
+    fun createTabSession(): GeckoSession = engine.createTabSession()
+    fun closeTabSession(session: GeckoSession) = engine.closeTabSession(session)
     fun reload() = engine.reload()
     fun stopLoading() = engine.stop()
     fun goBack() = engine.goBack()
