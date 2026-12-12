@@ -784,33 +784,64 @@ browser = RustiteGeckoBrowserView(
     }
 
 
-    /** Hides common ad-slot wrappers after network blocking, reclaiming the blank layout space. */
+    /** Hides common ad-slot wrappers without rescanning the whole document on every mutation. */
     private fun applyCosmeticAdCleanup() {
         if (!prefs.getBoolean("javascript", true) || !::browser.isInitialized) return
         val script = """
             (function(){
-              if(window.__rustiteCosmeticAds) return; window.__rustiteCosmeticAds=true;
+              if(window.__rustiteCosmeticAds) return;
+              window.__rustiteCosmeticAds=true;
               const selectors=[
                 '[id^="google_ads_"]','[id^="div-gpt-ad"]','[id*="ad-slot"]','[id*="ad_slot"]',
                 '[class*="ad-slot"]','[class*="ad_slot"]','[class^="advert"]','[class*="advertisement"]',
                 '[class*="banner-ad"]','[class*="sponsored-ad"]','[data-ad-slot]','[data-ad-unit]','[aria-label="Advertisement"]'
-              ];
-              const hide=()=>{ document.querySelectorAll(selectors.join(',')).forEach(el=>{
-                let node=el; for(let i=0;i<3 && node && node!==document.body;i++){
+              ].join(',');
+              const hiddenPattern=/(^|[ _-])(ad|ads|advert|advertisement|adslot|ad-slot)([ _-]|$)/i;
+              const hideMatch=(element)=>{
+                let node=element;
+                for(let depth=0;depth<3 && node && node!==document.body;depth++){
                   const key=((node.id||'')+' '+(typeof node.className==='string'?node.className:'')).toLowerCase();
-                  if(/(^|[ _-])(ad|ads|advert|advertisement|adslot|ad-slot)([ _-]|$)/.test(key) || node===el){
-                    node.style.setProperty('display','none','important'); node.style.setProperty('min-height','0','important');
-                    node.style.setProperty('height','0','important'); node.style.setProperty('margin','0','important');
-                    node.style.setProperty('padding','0','important'); node.style.setProperty('border','0','important');
+                  if(depth===0 || hiddenPattern.test(key)){
+                    node.style.setProperty('display','none','important');
+                    node.style.setProperty('min-height','0','important');
+                    node.style.setProperty('height','0','important');
+                    node.style.setProperty('margin','0','important');
+                    node.style.setProperty('padding','0','important');
+                    node.style.setProperty('border','0','important');
                   } else break;
                   node=node.parentElement;
                 }
-              });};
-              hide(); new MutationObserver(hide).observe(document.documentElement,{childList:true,subtree:true});
+              };
+              const scan=(root)=>{
+                if(!root || root.nodeType!==1) return;
+                if(root.matches(selectors)) hideMatch(root);
+                root.querySelectorAll(selectors).forEach(hideMatch);
+              };
+              // One initial scan, then only scan newly inserted subtrees.
+              scan(document.documentElement);
+              let scheduled=false;
+              const pendingRoots=new Set();
+              const observer=new MutationObserver(records=>{
+                for(const record of records){
+                  for(const node of record.addedNodes){
+                    if(node.nodeType===1) pendingRoots.add(node);
+                  }
+                }
+                if(scheduled || pendingRoots.size===0) return;
+                scheduled=true;
+                requestAnimationFrame(()=>{
+                  scheduled=false;
+                  const roots=Array.from(pendingRoots);
+                  pendingRoots.clear();
+                  roots.forEach(scan);
+                });
+              });
+              observer.observe(document.documentElement,{childList:true,subtree:true});
             })();
         """.trimIndent()
         browser.evaluateJavascript(script, null)
     }
+
     private fun shouldBlockTracker(hostValue: String): Boolean {
         if (!prefs.getBoolean("ad_block_enabled", true)) return false
         val host = hostValue.trimEnd('.').lowercase()
