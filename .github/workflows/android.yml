@@ -53,6 +53,66 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease
+      - name: Build compact APK delta patches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rustite-base /tmp/rustite-update
+          OLD_META=/tmp/rustite-base/latest.json
+          if ! curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/updates/latest.json" -o "$OLD_META"; then
+            echo "No previous update manifest; this release will use full APKs."
+            exit 0
+          fi
+          OLD_CODE="$(jq -r '.versionCode // 0' "$OLD_META")"
+          for target in android/app/build/outputs/apk/release/app-*-release.apk; do
+            filename="$(basename "$target")"
+            case "$filename" in
+              app-arm64-v8a-release.apk) abi="arm64-v8a" ;;
+              app-armeabi-v7a-release.apk) abi="armeabi-v7a" ;;
+              app-x86-release.apk) abi="x86" ;;
+              app-x86_64-release.apk) abi="x86_64" ;;
+              *) continue ;;
+            esac
+            old_sha="$(jq -r --arg abi "$abi" '.apks[$abi].sha256 // empty' "$OLD_META")"
+            if [[ -z "$old_sha" || "$OLD_CODE" -le 0 ]]; then
+              echo "No compatible previous manifest entry for $abi; skipping delta."
+              continue
+            fi
+            if ! gh release download latest --pattern "rustite-$abi.apk" --dir /tmp/rustite-base >/dev/null 2>&1; then
+              echo "No previous APK asset for $abi; skipping delta."
+              continue
+            fi
+            base="/tmp/rustite-base/rustite-$abi.apk"
+            if [[ ! -s "$base" ]]; then
+              echo "Previous APK missing for $abi; skipping delta."
+              continue
+            fi
+            actual_old_sha="$(sha256sum "$base" | cut -d' ' -f1)"
+            if [[ "$actual_old_sha" != "$old_sha" ]]; then
+              echo "Previous APK checksum mismatch for $abi; skipping delta."
+              continue
+            fi
+            patch="/tmp/rustite-update/rustite-$abi.rdp"
+            python3 scripts/create_apk_delta.py "$base" "$target" "$patch"
+            patch_size="$(stat -c%s "$patch")"
+            apk_size="$(stat -c%s "$target")"
+            if (( patch_size * 100 >= apk_size * 90 )); then
+              echo "Delta for $abi is not sufficiently smaller; using full APK."
+              rm -f "$patch"
+              continue
+            fi
+            patch_sha="$(sha256sum "$patch" | cut -d' ' -f1)"
+            jq -n \
+              --arg deltaUrl "https://github.com/$GITHUB_REPOSITORY/releases/download/latest/rustite-$abi.rdp" \
+              --arg deltaSha256 "$patch_sha" \
+              --arg fromSha256 "$old_sha" \
+              --argjson fromVersionCode "$OLD_CODE" \
+              --argjson sizeBytes "$patch_size" \
+              '{deltaUrl:$deltaUrl,deltaSha256:$deltaSha256,fromVersionCode:$fromVersionCode,fromSha256:$fromSha256,sizeBytes:$sizeBytes}' \
+              > "/tmp/rustite-update/$abi.delta.json"
+            echo "Prepared $abi delta: $patch_size bytes (full APK: $apk_size bytes)."
+          done
       - name: Prepare ABI-specific update manifest
         shell: bash
         run: |
@@ -87,6 +147,13 @@ jobs:
               '.apks[$abi] = {apkUrl:$apkUrl,sha256:$sha256,sizeBytes:$sizeBytes}' \
               /tmp/rustite-update/latest.json > /tmp/rustite-update/latest.tmp
             mv /tmp/rustite-update/latest.tmp /tmp/rustite-update/latest.json
+            delta_file="/tmp/rustite-update/$abi.delta.json"
+            if [[ -s "$delta_file" ]]; then
+              jq --arg abi "$abi" --slurpfile delta "$delta_file" \
+                '.apks[$abi].delta = $delta[0]' \
+                /tmp/rustite-update/latest.json > /tmp/rustite-update/latest.tmp
+              mv /tmp/rustite-update/latest.tmp /tmp/rustite-update/latest.json
+            fi
           done
           jq -e '.apks["arm64-v8a"] and (.apks | length >= 1)' /tmp/rustite-update/latest.json >/dev/null
           echo "Published ABI entries:"
@@ -110,4 +177,4 @@ jobs:
           prerelease: true
           make_latest: false
           overwrite_files: true
-          files: /tmp/rustite-update/*.apk
+          files: /tmp/rustite-update/*.apk /tmp/rustite-update/*.rdp
