@@ -74,7 +74,6 @@ class GeckoBrowserEngine(
         val onExternalProtocolRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
         val onBlockedExternalProtocol: (String) -> Unit = {},
         val onLoadError: (String, String) -> Unit = { _, _ -> },
-        val onAuthorizationRequested: (Uri) -> Unit = {},
         val onDownloadRequested: (String, String?, String?, Long) -> Unit = { _, _, _, _ -> }
     )
 
@@ -134,19 +133,15 @@ class GeckoBrowserEngine(
                 }
                 if (scheme == "http" || scheme == "https" ||
                     (scheme == "about" && request.uri == "about:blank")) {
-                    if (RustiteAuthorizationTabs.isAuthorizationUrl(uri)) {
-                        callbacks.onAuthorizationRequested(uri)
-                        return GeckoResult.deny()
-                    }
                     if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                        // GeckoView asks the host to create a separate session for popups.
-                        // Rustite owns that session through its existing tab model, so hand
-                        // the URL to the shell and cancel this session's default handling.
+                        // Keep user-opened website popups inside Rustite as new tabs,
+                        // including sign-in windows opened by identity providers.
                         if (request.hasUserGesture) {
                             callbacks.onPopupRequested(request.uri, true)
                         }
                         return GeckoResult.deny()
                     }
+                    // Ordinary pages and provider sign-in pages both stay in GeckoView.
                     return GeckoResult.allow()
                 }
 
