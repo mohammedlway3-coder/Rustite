@@ -93,6 +93,8 @@ class GeckoBrowserEngine(
     )
     private val managedSessions = ConcurrentHashMap.newKeySet<GeckoSession>()
     private val sessionUrls = ConcurrentHashMap<GeckoSession, String>()
+    private val sessionBackStates = ConcurrentHashMap<GeckoSession, Boolean>()
+    private val sessionForwardStates = ConcurrentHashMap<GeckoSession, Boolean>()
     private var opened = false
     private var closed = false
     private var lastUrl: String? = null
@@ -164,14 +166,25 @@ class GeckoBrowserEngine(
                 session: GeckoSession,
                 uri: String
             ): GeckoResult<GeckoSession>? {
+                val scheme = Uri.parse(uri).scheme?.lowercase()
+                val allowedWindow = scheme == "http" || scheme == "https" || uri == "about:blank"
+                if (!allowedWindow) {
+                    Log.w(TAG, "Blocked new-window request with unsupported scheme=${scheme ?: "(none)"}")
+                    callbacks.onBlockedExternalProtocol(uri)
+                    return null
+                }
+
+                // GeckoView opens the returned session itself. It must still be unopened
+                // here; attaching it to the view does not call open().
                 val child = createSessionForTab(session)
                 managedSessions.add(child)
-                this@GeckoBrowserEngine.session.setActive(false)
+                sessionUrls[child] = uri
+                session.setActive(false)
                 this@GeckoBrowserEngine.session = child
                 geckoView.setSession(child)
                 child.setActive(true)
                 callbacks.onPopupSessionCreated(session, child, uri)
-                Log.i(TAG, "Created Gecko child session for new window request")
+                Log.i(TAG, "Created Gecko child session for new window (scheme=$scheme)")
                 return GeckoResult.fromValue(child)
             }
 
@@ -205,13 +218,19 @@ class GeckoBrowserEngine(
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-                backAvailable = canGoBack
-                callbacks.onHistoryChanged(backAvailable, forwardAvailable)
+                sessionBackStates[session] = canGoBack
+                if (session === this@GeckoBrowserEngine.session) {
+                    backAvailable = canGoBack
+                    callbacks.onHistoryChanged(backAvailable, forwardAvailable)
+                }
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-                forwardAvailable = canGoForward
-                callbacks.onHistoryChanged(backAvailable, forwardAvailable)
+                sessionForwardStates[session] = canGoForward
+                if (session === this@GeckoBrowserEngine.session) {
+                    forwardAvailable = canGoForward
+                    callbacks.onHistoryChanged(backAvailable, forwardAvailable)
+                }
             }
         })
 
@@ -227,35 +246,45 @@ class GeckoBrowserEngine(
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
-                callbacks.onPageFinished(success)
+                if (session === this@GeckoBrowserEngine.session) callbacks.onPageFinished(success)
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
-                callbacks.onProgressChanged(progress)
+                if (session === this@GeckoBrowserEngine.session) callbacks.onProgressChanged(progress)
             }
 
             override fun onSessionStateChange(
                 session: GeckoSession,
                 sessionState: GeckoSession.SessionState
             ) {
-                this@GeckoBrowserEngine.sessionState = sessionState
-                callbacks.onSessionStateChanged()
+                if (session === this@GeckoBrowserEngine.session) {
+                    this@GeckoBrowserEngine.sessionState = sessionState
+                    callbacks.onSessionStateChanged()
+                }
             }
         })
 
         session.setContentDelegate(object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
-                callbacks.onTitleChanged(title.orEmpty())
+                if (session === this@GeckoBrowserEngine.session) callbacks.onTitleChanged(title.orEmpty())
             }
 
             override fun onCrash(session: GeckoSession) {
-                callbacks.onContentCrash()
-                recoverAfterContentCrash()
+                if (session === this@GeckoBrowserEngine.session) {
+                    callbacks.onContentCrash()
+                    recoverAfterContentCrash()
+                } else {
+                    Log.w(TAG, "Inactive Gecko tab content process crashed")
+                }
             }
 
             override fun onKill(session: GeckoSession) {
-                callbacks.onContentCrash()
-                recoverAfterContentCrash()
+                if (session === this@GeckoBrowserEngine.session) {
+                    callbacks.onContentCrash()
+                    recoverAfterContentCrash()
+                } else {
+                    Log.w(TAG, "Inactive Gecko tab content process was killed")
+                }
             }
 
             override fun onExternalResponse(
@@ -349,14 +378,17 @@ class GeckoBrowserEngine(
             )
     }
 
-    fun attachSession(target: GeckoSession) {
+    fun attachSession(target: GeckoSession, fallbackUrl: String? = null) {
         if (closed || target === session) return
         try { session.setActive(false) } catch (_: Exception) { }
         session = target
         geckoView.setSession(target)
         target.setActive(true)
         virtualUrl = null
-        lastUrl = sessionUrls[target] ?: lastUrl
+        lastUrl = sessionUrls[target] ?: fallbackUrl ?: lastUrl
+        backAvailable = sessionBackStates[target] ?: false
+        forwardAvailable = sessionForwardStates[target] ?: false
+        callbacks.onHistoryChanged(backAvailable, forwardAvailable)
     }
 
     fun createTabSession(): GeckoSession {
@@ -370,6 +402,9 @@ class GeckoBrowserEngine(
     fun closeTabSession(target: GeckoSession) {
         if (target === session) return
         if (managedSessions.remove(target)) {
+            sessionUrls.remove(target)
+            sessionBackStates.remove(target)
+            sessionForwardStates.remove(target)
             try { target.setActive(false) } catch (_: Exception) { }
             try { target.close() } catch (error: Exception) {
                 Log.w(TAG, "Could not close inactive tab session", error)
@@ -611,6 +646,9 @@ class GeckoBrowserEngine(
                 }
             }
             managedSessions.clear()
+            sessionUrls.clear()
+            sessionBackStates.clear()
+            sessionForwardStates.clear()
         }
         opened = false
         bridgePort = null
