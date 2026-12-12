@@ -35,6 +35,8 @@ class RustiteGeckoBrowserView(
     }
 
     fun loadUrl(url: String) = engine.loadUrl(url)
+    fun setJavaScriptEnabledForAllTabs(enabled: Boolean) = engine.setJavaScriptEnabledForAllTabs(enabled)
+    fun setTrackingProtectionEnabledForAllTabs(enabled: Boolean) = engine.setTrackingProtectionEnabledForAllTabs(enabled)
     fun attachSession(session: GeckoSession) = engine.attachSession(session)
     fun createTabSession(): GeckoSession = engine.createTabSession()
     fun closeTabSession(session: GeckoSession) = engine.closeTabSession(session)
