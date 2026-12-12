@@ -70,6 +70,7 @@ class GeckoBrowserEngine(
         val onExternalProtocolRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
         val onBlockedExternalProtocol: (String) -> Unit = {},
         val onLoadError: (String, String) -> Unit = {},
+        val onAuthorizationRequested: (Uri) -> Unit = {},
         val onDownloadRequested: (String, String?, String?, Long) -> Unit = { _, _, _, _ -> }
     )
 
@@ -115,6 +116,10 @@ class GeckoBrowserEngine(
                 val scheme = uri.scheme?.lowercase()
                 if (scheme == "http" || scheme == "https" ||
                     (scheme == "about" && request.uri == "about:blank")) {
+                    if (RustiteAuthorizationTabs.isAuthorizationUrl(uri)) {
+                        callbacks.onAuthorizationRequested(uri)
+                        return GeckoResult.deny()
+                    }
                     if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
                         // GeckoView asks the host to create a separate session for popups.
                         // Rustite owns that session through its existing tab model, so hand
@@ -315,7 +320,10 @@ class GeckoBrowserEngine(
     fun loadData(data: String, mimeType: String = "text/html", displayUrl: String? = null) {
         ensureOpen()
         virtualUrl = displayUrl
-        if (!displayUrl.isNullOrBlank()) lastUrl = displayUrl
+        if (!displayUrl.isNullOrBlank()) {
+            lastUrl = displayUrl
+            callbacks.onNavigationStarted(displayUrl)
+        }
         session.load(GeckoSession.Loader().data(data, mimeType))
     }
 
