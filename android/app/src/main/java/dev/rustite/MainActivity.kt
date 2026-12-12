@@ -400,7 +400,7 @@ browser = RustiteGeckoBrowserView(
                 android.view.MotionEvent.ACTION_DOWN -> { pullStartY = event.y; pullRefreshing = false }
                 android.view.MotionEvent.ACTION_MOVE -> {
                     if (prefs.getBoolean("pull_refresh_enabled", true) && !pullRefreshing &&
-                        browser.scrollY <= 0 && event.y - pullStartY > dp(112)) {
+                        browser.engine.view.scrollY <= 0 && event.y - pullStartY > dp(112)) {
                         pullRefreshing = true
                         Toast.makeText(this, "Refreshing page…", Toast.LENGTH_SHORT).show()
                         browser.reload()
