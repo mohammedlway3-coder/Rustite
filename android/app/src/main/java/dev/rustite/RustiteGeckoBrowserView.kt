@@ -29,6 +29,7 @@ class RustiteGeckoBrowserView(
     val scrollY: Int get() = engine.view.scrollY
 
     init {
+        engine.view.setBackgroundColor(android.graphics.Color.WHITE)
         addView(engine.view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         engine.open()
     }
@@ -47,7 +48,7 @@ class RustiteGeckoBrowserView(
         mimeType: String,
         encoding: String?,
         historyUrl: String?
-    ) = engine.loadData(data, mimeType)
+    ) = engine.loadData(data, mimeType, baseUrl)
 
     fun saveState(outState: Bundle) =
         engine.saveState(outState, GeckoBrowserEngine.STATE_KEY)
