@@ -48,7 +48,7 @@ interface RustiteBrowserEngine {
 class GeckoBrowserEngine(
     context: Context,
     private val callbacks: Callbacks = Callbacks(),
-    settings: Settings = Settings()
+    private val settings: Settings = Settings()
 ) : RustiteBrowserEngine {
 
     data class Settings(
@@ -73,7 +73,7 @@ class GeckoBrowserEngine(
         /** Called for non-web schemes. The shell must apply an explicit protocol allowlist. */
         val onExternalProtocolRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
         val onBlockedExternalProtocol: (String) -> Unit = {},
-        val onLoadError: (String, String) -> Unit = {},
+        val onLoadError: (String, String) -> Unit = { _, _ -> },
         val onAuthorizationRequested: (Uri) -> Unit = {},
         val onDownloadRequested: (String, String?, String?, Long) -> Unit = { _, _, _, _ -> }
     )
@@ -269,6 +269,10 @@ class GeckoBrowserEngine(
             .ensureBuiltIn(BRIDGE_EXTENSION_URI, BRIDGE_EXTENSION_ID)
             .accept(
                 { extension ->
+                    if (extension == null) {
+                        Log.e(TAG, "Rustite Gecko bridge installation returned no extension")
+                        return@accept
+                    }
                     session.webExtensionController.setMessageDelegate(
                         extension,
                         object : WebExtension.MessageDelegate {
@@ -300,6 +304,17 @@ class GeckoBrowserEngine(
                         },
                         BRIDGE_NATIVE_APP
                     )
+                    bridgeReady = true
+                    val restore = pendingRestoreState
+                    if (restore != null) {
+                        pendingRestoreState = null
+                        pendingNavigation = null
+                        session.restoreState(restore)
+                    } else {
+                        val navigation = pendingNavigation
+                        pendingNavigation = null
+                        navigation?.invoke()
+                    }
                 },
                 { error ->
                     Log.e(TAG, "Unable to install Rustite Gecko bridge", error)
@@ -536,7 +551,7 @@ class GeckoBrowserEngine(
         const val STATE_KEY = "rustite.gecko.session_state"
         private const val TAG = "RustiteGeckoEngine"
         private const val BRIDGE_EXTENSION_URI = "resource://android/assets/rustite_gecko_bridge/"
-        private const val BRIDGE_EXTENSION_ID = "rustite-gecko-bridge@rustite"
+        private const val BRIDGE_EXTENSION_ID = "rustite-gecko-bridge@example.com"
         private const val BRIDGE_NATIVE_APP = "rustite"
 
         @Volatile

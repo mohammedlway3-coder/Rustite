@@ -156,11 +156,11 @@ class MainActivity : ComponentActivity() {
         }
         toolbar.addView(makeButton("‹", panelColor, textColor, 42).apply {
             contentDescription = "Back"
-            setOnClickListener { if (browser.canGoBack()) browser.goBack() }
+            setOnClickListener { if (browser.canGoBack) browser.goBack() }
         })
         toolbar.addView(makeButton("›", panelColor, textColor, 42).apply {
             contentDescription = "Forward"
-            setOnClickListener { if (browser.canGoForward()) browser.goForward() }
+            setOnClickListener { if (browser.canGoForward) browser.goForward() }
         })
 
         address = EditText(this).apply {
@@ -2590,7 +2590,7 @@ browser = RustiteGeckoBrowserView(
 
     @Deprecated("Deprecated in Android API, retained for broad device compatibility")
     override fun onBackPressed() {
-        if (::browser.isInitialized && browser.canGoBack()) browser.goBack() else super.onBackPressed()
+        if (::browser.isInitialized && browser.canGoBack) browser.goBack() else super.onBackPressed()
     }
 
     override fun onDestroy() {
