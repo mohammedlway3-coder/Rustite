@@ -388,8 +388,9 @@ class GeckoBrowserEngine(
         }.orEmpty()
         val html = if (mimeType.startsWith("text/html", ignoreCase = true) && baseTag.isNotEmpty()) {
             val headPattern = Regex("(?i)<head\\b[^>]*>")
-            if (headPattern.containsMatchIn(data)) {
-                headPattern.replaceFirst(data) { match -> match.value + baseTag }
+            val headMatch = headPattern.find(data)
+            if (headMatch != null) {
+                data.replaceRange(headMatch.range, headMatch.value + baseTag)
             } else {
                 "<head>" + baseTag + "</head>" + data
             }
