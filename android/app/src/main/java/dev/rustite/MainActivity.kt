@@ -598,7 +598,7 @@ browser = RustiteGeckoBrowserView(
     private fun saveBrowserSession() {
         if (tabs.isEmpty()) return
         if (::browser.isInitialized && activeTab in tabs.indices) {
-            if (!isExternalBrowserSessionUrl(tabs[activeTab].url)) tabs[activeTab].url = normalizedTabUrl(browser.url)
+            tabs[activeTab].url = normalizedTabUrl(browser.url)
         }
         val storedTabs = org.json.JSONArray()
         tabs.forEach { tab ->
@@ -2617,7 +2617,7 @@ browser = RustiteGeckoBrowserView(
 
     private fun closeTab(index: Int) {
         if (tabs.size <= 1 || index !in tabs.indices) return
-        if (index == activeTab && !isExternalBrowserSessionUrl(tabs[index].url)) tabs[index].url = normalizedTabUrl(browser.url)
+        if (index == activeTab) tabs[index].url = normalizedTabUrl(browser.url)
         recordRecentlyClosed(tabs[index])
         tabs.removeAt(index)
         selectedTabs.clear()
@@ -2633,7 +2633,7 @@ browser = RustiteGeckoBrowserView(
         if (selectedTabs.isEmpty()) return
         // Save the live page before rebuilding the tab list, so an unselected
         // active tab keeps its latest URL when tabs before it are closed.
-        if (activeTab in tabs.indices && !isExternalBrowserSessionUrl(tabs[activeTab].url)) {
+        if (activeTab in tabs.indices) {
             tabs[activeTab].url = normalizedTabUrl(browser.url)
         }
         if (selectedTabs.size >= tabs.size) selectedTabs.remove(activeTab)
