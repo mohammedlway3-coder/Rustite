@@ -487,7 +487,16 @@ class GeckoBrowserEngine(
 
     @Suppress("DEPRECATION")
     override fun restoreState(savedState: Bundle, key: String): Boolean {
-        val restored = savedState.getParcelable<GeckoSession.SessionState>(key) ?: return false
+        // Android may unparcel an old or partially written GeckoSession state after
+        // process death. GeckoView's SessionState parcel reader can throw before
+        // returning a value, so treat that snapshot as unavailable and let the
+        // Rustite tab metadata restore the active URL instead of crashing startup.
+        val restored = try {
+            savedState.getParcelable<GeckoSession.SessionState>(key)
+        } catch (error: Exception) {
+            Log.w(TAG, "Ignoring an unreadable saved GeckoSession state; restoring from Rustite tab metadata", error)
+            null
+        } ?: return false
         ensureOpen()
         sessionState = restored
         if (bridgeReady) session.restoreState(restored) else pendingRestoreState = restored
