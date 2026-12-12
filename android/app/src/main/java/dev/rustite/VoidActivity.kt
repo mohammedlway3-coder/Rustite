@@ -226,6 +226,36 @@ class VoidActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
+    private fun probeVoidWebAuthnCapabilities(webView: WebView) {
+        val script = """
+            (async () => {
+              const pk = globalThis.PublicKeyCredential;
+              const credentials = navigator.credentials;
+              const result = {
+                secureContext: globalThis.isSecureContext === true,
+                publicKeyCredential: typeof pk === "function",
+                credentialsGet: !!credentials && typeof credentials.get === "function",
+                credentialsCreate: !!credentials && typeof credentials.create === "function",
+                platformAvailabilityMethod: !!pk && typeof pk.isUserVerifyingPlatformAuthenticatorAvailable === "function",
+                platformAuthenticatorAvailable: null,
+                platformAvailabilityError: null
+              };
+              if (result.platformAvailabilityMethod) {
+                try {
+                  result.platformAuthenticatorAvailable =
+                    await pk.isUserVerifyingPlatformAuthenticatorAvailable();
+                } catch (error) {
+                  result.platformAvailabilityError = error && error.name ? error.name : "Error";
+                }
+              }
+              return result;
+            })()
+        """.trimIndent()
+        webView.evaluateJavascript(script) { result ->
+            recordVoidEvent("Void WebView WebAuthn capability probe: " + (result ?: "no response"))
+        }
+    }
+
     private fun recordVoidEvent(message: String) {
         try {
             val store = getSharedPreferences("rustite_dev_console", MODE_PRIVATE)
@@ -361,7 +391,8 @@ class VoidActivity : ComponentActivity() {
             settings.userAgentString = if (prefs.getBoolean("desktop", false)) defaultAgent.replace(" Mobile", "") else defaultAgent
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            RustiteWebAuth.enable(this)
+            val webAuthnSupportEnabled = RustiteWebAuth.enable(this)
+            recordVoidEvent("Android WebView WebAuthn app-domain support enabled: $webAuthnSupportEnabled")
             // Rustite WebViews share Android's app-wide CookieManager.
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(
@@ -396,6 +427,9 @@ class VoidActivity : ComponentActivity() {
 
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
+                    if (pageUrl?.contains("auth.openai.com", ignoreCase = true) == true) {
+                        probeVoidWebAuthnCapabilities(view)
+                    }
                     // Restore focus after navigation so forms remain usable on later pages.
                     view.post {
                         view.isFocusable = true
