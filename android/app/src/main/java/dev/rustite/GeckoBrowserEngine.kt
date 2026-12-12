@@ -183,7 +183,11 @@ class GeckoBrowserEngine(
                 val child = createSessionForTab(session)
                 managedSessions.add(child)
                 sessionUrls[child] = uri
-                session.setActive(false)
+                val displayedSession = this@GeckoBrowserEngine.session
+                try { displayedSession.setActive(false) } catch (_: Exception) { }
+                if (session !== displayedSession) {
+                    try { session.setActive(false) } catch (_: Exception) { }
+                }
                 this@GeckoBrowserEngine.session = child
                 geckoView.setSession(child)
                 child.setActive(true)
@@ -215,9 +219,13 @@ class GeckoBrowserEngine(
                 error: org.mozilla.geckoview.WebRequestError
             ): GeckoResult<String>? {
                 val detail = "Gecko error code=${error.code}, category=${error.category}, message=${error.message ?: error.toString()}"
-                Log.e(TAG, "Page load failed for ${uri.orEmpty()}: $detail")
-                diagnoseNetworkPath(uri)
-                callbacks.onLoadError(uri.orEmpty(), detail)
+                if (session === this@GeckoBrowserEngine.session) {
+                    Log.e(TAG, "Page load failed for ${uri.orEmpty()}: $detail")
+                    diagnoseNetworkPath(uri)
+                    callbacks.onLoadError(uri.orEmpty(), detail)
+                } else {
+                    Log.w(TAG, "Inactive tab navigation failed: $detail")
+                }
                 return null
             }
 
@@ -318,6 +326,7 @@ class GeckoBrowserEngine(
         activityDelegate = delegate
         geckoRuntime.setActivityDelegate(delegate)
         session.open(geckoRuntime)
+        managedSessions.add(session)
         geckoView.setSession(session)
         session.setActive(true)
         opened = true
