@@ -813,31 +813,64 @@ class GeckoBrowserEngine(
             Log.w(TAG, "Ignoring duplicate Gecko crash recovery request; closed=$closed recovering=$recoveringFromCrash")
             return
         }
+
         recoveringFromCrash = true
+        val crashedSession = session
         val fallback = currentUrl
-        Log.w(TAG, "Starting Gecko content recovery; restoreUrl=${fallback ?: "(none)"}")
+        Log.w(TAG, "Starting Gecko content recovery with a fresh session; restoreUrl=${fallback ?: "(none)"}")
+
         try {
+            // A crashed content session is replaced rather than reopened.
+            val replacement = createSessionForTab(crashedSession, inheritSettings = true)
+            managedSessions.add(replacement)
+            if (!fallback.isNullOrBlank()) sessionUrls[replacement] = fallback
+
+            session = replacement
+            virtualUrl = null
+            lastUrl = fallback ?: lastUrl
+            backAvailable = false
+            forwardAvailable = false
+            sessionState = null
+
             bridgeReady = false
             bridgePort = null
-            opened = false
             pendingJavaScript.values.forEach { it(null) }
             pendingJavaScript.clear()
             pendingJavaScriptSessions.clear()
             pendingBridgeMessages.clear()
-            bridgePorts.clear()
+            bridgePorts.remove(crashedSession)
+
+            opened = false
+            geckoView.releaseSession()
+            try {
+                crashedSession.setActive(false)
+                crashedSession.close()
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not close crashed Gecko session during recovery", error)
+            }
+            managedSessions.remove(crashedSession)
+            sessionUrls.remove(crashedSession)
+            sessionBackStates.remove(crashedSession)
+            sessionForwardStates.remove(crashedSession)
+            sessionJavaScriptStates.remove(crashedSession)
+            sessionTrackingProtectionStates.remove(crashedSession)
+
             pendingNavigation = {
                 if (fallback == lastDataDisplayUrl && !lastDataContent.isNullOrBlank()) {
                     allowRustiteDataLoad = true
-                    session.load(GeckoSession.Loader().data(lastDataContent!!, lastDataMimeType))
+                    session.load(
+                        GeckoSession.Loader()
+                            .data(lastDataContent!!, lastDataMimeType)
+                            .flags(GeckoSession.LOAD_FLAGS_FORCE_ALLOW_DATA_URI)
+                    )
                 } else if (!fallback.isNullOrBlank()) {
                     session.loadUri(fallback)
                 }
             }
-            geckoView.releaseSession()
             open()
-            Log.i(TAG, "Gecko content session reopened; queued restore navigation=${fallback ?: "(none)"}")
+            Log.i(TAG, "Fresh Gecko session opened; queued recovery navigation=${fallback ?: "(none)"}")
         } catch (error: Exception) {
-            Log.e(TAG, "Could not recover Gecko content session; restoreUrl=${fallback ?: "(none)"}", error)
+            Log.e(TAG, "Could not recover Gecko content process; restoreUrl=${fallback ?: "(none)"}", error)
         } finally {
             recoveringFromCrash = false
         }
@@ -865,8 +898,21 @@ class GeckoBrowserEngine(
         }, "Rustite-Network-Diagnostic").start()
     }
 
-    private fun runtime(): GeckoRuntime = sharedRuntime
-        ?: GeckoRuntime.create(appContext).also { sharedRuntime = it }
+    private fun runtime(): GeckoRuntime {
+        sharedRuntime?.let { return it }
+        return synchronized(GeckoBrowserEngine::class.java) {
+            sharedRuntime ?: GeckoRuntime.create(appContext).also { created ->
+                sharedRuntime = created
+                // Warm the Gecko content process before the first user navigation.
+                try {
+                    created.warmUp()
+                    Log.i(TAG, "GeckoRuntime warm-up requested")
+                } catch (error: Exception) {
+                    Log.w(TAG, "GeckoRuntime warm-up unavailable; continuing with normal startup", error)
+                }
+            }
+        }
+    }
 
     companion object {
         const val STATE_KEY = "rustite.gecko.session_state"
