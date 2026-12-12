@@ -115,27 +115,27 @@ class RustiteGeckoBrowserView(
 
     class SessionSettingsFacade internal constructor(private val engine: GeckoBrowserEngine) {
         var javaScriptEnabled: Boolean
-            get() = true
+            get() = engine.isJavaScriptEnabled
             set(value) = engine.setJavaScriptEnabled(value)
 
         var loadsImagesAutomatically: Boolean
-            get() = true
+            get() = engine.areImagesEnabled
             set(value) = engine.setImagesEnabled(value)
 
         var trackingProtectionEnabled: Boolean
-            get() = true
+            get() = engine.isTrackingProtectionEnabled
             set(value) = engine.setTrackingProtectionEnabled(value)
 
         var thirdPartyCookiesBlocked: Boolean
-            get() = true
+            get() = engine.areThirdPartyCookiesBlocked
             set(value) = engine.setThirdPartyCookiesBlocked(value)
 
         var userAgentString: String?
-            get() = null
+            get() = engine.currentUserAgentOverride
             set(value) = engine.setUserAgentOverride(value)
 
         var desktopMode: Boolean
-            get() = false
+            get() = engine.isDesktopModeEnabled
             set(value) = engine.setDesktopMode(value)
     }
 }
