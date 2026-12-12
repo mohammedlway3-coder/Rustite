@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: rustite-latest-update
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   signed-apks:
@@ -79,9 +79,12 @@ jobs:
               echo "No compatible previous manifest entry for $abi; skipping delta."
               continue
             fi
-            if ! gh release download latest --pattern "rustite-$abi.apk" --dir /tmp/rustite-base >/dev/null 2>&1; then
-              echo "No previous APK asset for $abi; skipping delta."
-              continue
+            if ! gh release download "rustite-$OLD_CODE" --pattern "rustite-$abi.apk" --dir /tmp/rustite-base >/dev/null 2>&1; then
+              # One-time compatibility with the former mutable latest tag.
+              if ! gh release download latest --pattern "rustite-$abi.apk" --dir /tmp/rustite-base >/dev/null 2>&1; then
+                echo "No previous APK asset for $abi; skipping delta."
+                continue
+              fi
             fi
             base="/tmp/rustite-base/rustite-$abi.apk"
             if [[ ! -s "$base" ]]; then
@@ -104,7 +107,7 @@ jobs:
             fi
             patch_sha="$(sha256sum "$patch" | cut -d' ' -f1)"
             jq -n \
-              --arg deltaUrl "https://github.com/$GITHUB_REPOSITORY/releases/download/latest/rustite-$abi.rdp" \
+              --arg deltaUrl "https://github.com/$GITHUB_REPOSITORY/releases/download/rustite-$RUSTITE_VERSION_CODE/rustite-$abi.rdp" \
               --arg deltaSha256 "$patch_sha" \
               --arg fromSha256 "$old_sha" \
               --argjson fromVersionCode "$OLD_CODE" \
@@ -142,7 +145,7 @@ jobs:
             cp "$apk" "/tmp/rustite-update/$asset"
             checksum="$(sha256sum "/tmp/rustite-update/$asset" | cut -d' ' -f1)"
             size="$(stat -c%s "/tmp/rustite-update/$asset")"
-            url="https://github.com/$GITHUB_REPOSITORY/releases/download/latest/$asset"
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/rustite-$RUSTITE_VERSION_CODE/$asset"
             jq --arg abi "$abi" --arg apkUrl "$url" --arg sha256 "$checksum" --argjson sizeBytes "$size" \
               '.apks[$abi] = {apkUrl:$apkUrl,sha256:$sha256,sizeBytes:$sizeBytes}' \
               /tmp/rustite-update/latest.json > /tmp/rustite-update/latest.tmp
@@ -158,6 +161,18 @@ jobs:
           jq -e '.apks["arm64-v8a"] and (.apks | length >= 1)' /tmp/rustite-update/latest.json >/dev/null
           echo "Published ABI entries:"
           jq '.apks | with_entries(.value |= {sizeBytes,sha256})' /tmp/rustite-update/latest.json
+      - name: Publish immutable ABI-specific APK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: rustite-${{ env.RUSTITE_VERSION_CODE }}
+          target_commitish: ${{ github.sha }}
+          name: Rustite build ${{ env.RUSTITE_VERSION_CODE }}
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          files: |
+            /tmp/rustite-update/*.apk
+            /tmp/rustite-update/*.rdp
       - name: Publish latest metadata to updates branch
         run: |
           git config user.name "github-actions[bot]"
@@ -168,15 +183,3 @@ jobs:
           git add latest.json
           git commit -m "Publish ABI-aware Rustite update $RUSTITE_VERSION_CODE"
           git push --force origin HEAD:updates
-      - name: Publish ABI-specific APKs as GitHub Release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          target_commitish: ${{ github.sha }}
-          name: Rustite latest update
-          prerelease: true
-          make_latest: false
-          overwrite_files: true
-          files: |
-            /tmp/rustite-update/*.apk
-            /tmp/rustite-update/*.rdp

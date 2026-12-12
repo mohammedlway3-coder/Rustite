@@ -184,6 +184,7 @@ class GeckoBrowserEngine(
             ): GeckoResult<String>? {
                 val detail = "Gecko error code=${error.code}, category=${error.category}, message=${error.message ?: error.toString()}"
                 Log.e(TAG, "Page load failed for ${uri.orEmpty()}: $detail")
+                diagnoseNetworkPath(uri)
                 callbacks.onLoadError(uri.orEmpty(), detail)
                 return null
             }
@@ -567,6 +568,28 @@ class GeckoBrowserEngine(
         } finally {
             recoveringFromCrash = false
         }
+    }
+
+    private fun diagnoseNetworkPath(rawUrl: String?) {
+        val uri = try { Uri.parse(rawUrl.orEmpty()) } catch (_: Exception) { return }
+        val host = uri.host ?: return
+        if (uri.scheme != "http" && uri.scheme != "https") return
+        val port = if (uri.port > 0) uri.port else if (uri.scheme == "https") 443 else 80
+        Thread({
+            val cleartextAllowed = try {
+                android.security.NetworkSecurityPolicy.getInstance()
+                    .isCleartextTrafficPermitted(host)
+            } catch (_: Exception) { false }
+            val socket = java.net.Socket()
+            try {
+                socket.connect(java.net.InetSocketAddress(host, port), 3000)
+                Log.i(TAG, "Network diagnostic after Gecko failure: TCP reachable to $host:$port; Android cleartextAllowed=$cleartextAllowed")
+            } catch (error: Exception) {
+                Log.w(TAG, "Network diagnostic after Gecko failure: TCP connection to $host:$port failed (${error.javaClass.simpleName}: ${error.message}); Android cleartextAllowed=$cleartextAllowed")
+            } finally {
+                try { socket.close() } catch (_: Exception) { }
+            }
+        }, "Rustite-Network-Diagnostic").start()
     }
 
     private fun runtime(): GeckoRuntime = sharedRuntime
