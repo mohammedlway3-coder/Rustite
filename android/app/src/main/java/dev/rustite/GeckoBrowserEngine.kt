@@ -99,6 +99,10 @@ class GeckoBrowserEngine(
     private val sessionUrls = ConcurrentHashMap<GeckoSession, String>()
     private val sessionBackStates = ConcurrentHashMap<GeckoSession, Boolean>()
     private val sessionForwardStates = ConcurrentHashMap<GeckoSession, Boolean>()
+    private val sessionJavaScriptStates = ConcurrentHashMap<GeckoSession, Boolean>()
+    private val sessionTrackingProtectionStates = ConcurrentHashMap<GeckoSession, Boolean>()
+    private var defaultJavaScriptEnabled = settings.javaScriptEnabled
+    private var defaultTrackingProtectionEnabled = settings.trackingProtectionEnabled
     private var opened = false
     private var closed = false
     private var lastUrl: String? = null
@@ -180,7 +184,7 @@ class GeckoBrowserEngine(
 
                 // GeckoView opens the returned session itself. It must still be unopened
                 // here; attaching it to the view does not call open().
-                val child = createSessionForTab(session)
+                val child = createSessionForTab(session, inheritSettings = true)
                 managedSessions.add(child)
                 sessionUrls[child] = uri
                 val displayedSession = this@GeckoBrowserEngine.session
@@ -327,6 +331,8 @@ class GeckoBrowserEngine(
         geckoRuntime.setActivityDelegate(delegate)
         session.open(geckoRuntime)
         managedSessions.add(session)
+        sessionJavaScriptStates[session] = defaultJavaScriptEnabled
+        sessionTrackingProtectionStates[session] = defaultTrackingProtectionEnabled
         geckoView.setSession(session)
         session.setActive(true)
         opened = true
@@ -405,7 +411,7 @@ class GeckoBrowserEngine(
     }
 
     fun createTabSession(): GeckoSession {
-        val created = createSessionForTab(session)
+        val created = createSessionForTab(session, inheritSettings = false)
         managedSessions.add(created)
         created.open(runtime())
         attachSession(created)
@@ -418,6 +424,8 @@ class GeckoBrowserEngine(
             sessionUrls.remove(target)
             sessionBackStates.remove(target)
             sessionForwardStates.remove(target)
+            sessionJavaScriptStates.remove(target)
+            sessionTrackingProtectionStates.remove(target)
             try { target.setActive(false) } catch (_: Exception) { }
             try { target.close() } catch (error: Exception) {
                 Log.w(TAG, "Could not close inactive tab session", error)
@@ -425,14 +433,22 @@ class GeckoBrowserEngine(
         }
     }
 
-    private fun createSessionForTab(source: GeckoSession): GeckoSession {
+    private fun createSessionForTab(source: GeckoSession, inheritSettings: Boolean): GeckoSession {
+        val javascript = if (inheritSettings) {
+            sessionJavaScriptStates[source] ?: defaultJavaScriptEnabled
+        } else defaultJavaScriptEnabled
+        val trackingProtection = if (inheritSettings) {
+            sessionTrackingProtectionStates[source] ?: defaultTrackingProtectionEnabled
+        } else defaultTrackingProtectionEnabled
         val created = GeckoSession(
             GeckoSessionSettings.Builder()
-                .allowJavascript(settings.javaScriptEnabled)
-                .useTrackingProtection(settings.trackingProtectionEnabled)
+                .allowJavascript(javascript)
+                .useTrackingProtection(trackingProtection)
                 .usePrivateMode(settings.privateMode)
                 .build()
         )
+        sessionJavaScriptStates[created] = javascript
+        sessionTrackingProtectionStates[created] = trackingProtection
         created.setNavigationDelegate(source.navigationDelegate)
         created.setProgressDelegate(source.progressDelegate)
         created.setContentDelegate(source.contentDelegate)
@@ -527,11 +543,29 @@ class GeckoBrowserEngine(
     }
 
     fun setJavaScriptEnabled(enabled: Boolean) {
-        if (opened) session.settings.setAllowJavascript(enabled)
+        sessionJavaScriptStates[session] = enabled
+        if (opened && session.isOpen) session.settings.setAllowJavascript(enabled)
+    }
+
+    fun setJavaScriptEnabledForAllTabs(enabled: Boolean) {
+        defaultJavaScriptEnabled = enabled
+        managedSessions.forEach { tab ->
+            sessionJavaScriptStates[tab] = enabled
+            if (tab.isOpen) tab.settings.setAllowJavascript(enabled)
+        }
     }
 
     fun setTrackingProtectionEnabled(enabled: Boolean) {
-        if (opened) session.settings.setUseTrackingProtection(enabled)
+        sessionTrackingProtectionStates[session] = enabled
+        if (opened && session.isOpen) session.settings.setUseTrackingProtection(enabled)
+    }
+
+    fun setTrackingProtectionEnabledForAllTabs(enabled: Boolean) {
+        defaultTrackingProtectionEnabled = enabled
+        managedSessions.forEach { tab ->
+            sessionTrackingProtectionStates[tab] = enabled
+            if (tab.isOpen) tab.settings.setUseTrackingProtection(enabled)
+        }
     }
 
     @OptIn(markerClass = [ExperimentalGeckoViewApi::class])
@@ -666,6 +700,8 @@ class GeckoBrowserEngine(
             sessionUrls.clear()
             sessionBackStates.clear()
             sessionForwardStates.clear()
+            sessionJavaScriptStates.clear()
+            sessionTrackingProtectionStates.clear()
         }
         opened = false
         bridgePort = null
