@@ -49,7 +49,7 @@ import java.util.Collections
 
 /** Rustite Android browser with a dark, neon-accented gaming-browser aesthetic. */
 class MainActivity : ComponentActivity() {
-    private lateinit var browser: WebView
+    private lateinit var browser: RustiteGeckoBrowserView
     private lateinit var browserRoot: LinearLayout
     private val prefs by lazy { getSharedPreferences("rustite_settings", MODE_PRIVATE) }
     private lateinit var address: EditText
@@ -262,14 +262,135 @@ class MainActivity : ComponentActivity() {
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addView(tabRail, FrameLayout.LayoutParams(-1, -2))
         }
-browser = WebView(this)
+browser = RustiteGeckoBrowserView(
+            this,
+            GeckoBrowserEngine.Settings(
+                javaScriptEnabled = prefs.getBoolean("javascript", true),
+                trackingProtectionEnabled = prefs.getBoolean("ad_block_enabled", true),
+                privateMode = intent.getBooleanExtra("rustite_private_mode", false)
+            ),
+            GeckoBrowserEngine.Callbacks(
+                onNavigationStarted = { url ->
+                    runOnUiThread {
+                        recordDevEvent("GeckoView", "Navigation started: $url")
+                        pageLoadFailed = false
+                        activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+                        blockedRequestsThisPage.set(0)
+                        blockedDomainsThisPage.clear()
+                        resetCraneOverlay()
+                        pageOverlay.visibility = View.GONE
+                        loadingAnimator?.cancel()
+                        uiHandler.removeCallbacks(showLoadingOverlay)
+                        uiHandler.postDelayed(showLoadingOverlay, 450)
+                        address.setText(if (url.startsWith(HOME_URL)) "rustite://home" else url)
+                        if (tabs.isNotEmpty()) tabs[activeTab].url = if (url.startsWith(HOME_URL)) "rustite://home" else url
+                        saveBrowserSession()
+                    }
+                },
+                onLocationChanged = { url ->
+                    runOnUiThread {
+                        if (!address.hasFocus()) address.setText(if (url.startsWith(HOME_URL)) "rustite://home" else url)
+                        if (tabs.isNotEmpty()) {
+                            tabs[activeTab].url = if (url.startsWith(HOME_URL)) "rustite://home" else url
+                            saveBrowserSession()
+                        }
+                    }
+                },
+                onPageFinished = { success ->
+                    runOnUiThread {
+                        recordDevEvent("GeckoView", "Navigation finished: ${browser.url ?: "(unknown URL)"} · success=$success")
+                        pageLoadFailed = !success
+                        val url = browser.url
+                        activePageHost = try { Uri.parse(url ?: "").host?.lowercase().orEmpty() } catch (_: Exception) { "" }
+                        applySiteControls(url)
+                        uiHandler.removeCallbacks(showLoadingOverlay)
+                        loadingAnimator?.cancel()
+                        if (!pageLoadFailed) pageOverlay.visibility = View.GONE
+                        if (tabs.isNotEmpty()) {
+                            tabs[activeTab].url = if (url?.startsWith(HOME_URL) == true) "rustite://home" else url.orEmpty()
+                            refreshTabRail()
+                            saveBrowserSession()
+                        }
+                        if (url?.startsWith("http") == true) {
+                            applyCosmeticAdCleanup()
+                            if (!prefs.getBoolean("reader_mode_active", false)) checkAccountmarkForPage(url)
+                        }
+                    }
+                },
+                onProgressChanged = { value ->
+                    runOnUiThread {
+                        if (value == 100) recordDevEvent("GeckoView", "Page progress reached 100%")
+                        progress.progress = value
+                        progress.visibility = if (value in 1..99) View.VISIBLE else View.GONE
+                    }
+                },
+                onTitleChanged = { title ->
+                    runOnUiThread {
+                        val safeTitle = title.ifBlank { "New tab" }
+                        pageTitle.text = safeTitle.uppercase()
+                        if (tabs.isNotEmpty()) {
+                            tabs[activeTab].title = safeTitle
+                            tabs[activeTab].url = browser.url?.let { if (it.startsWith(HOME_URL)) "rustite://home" else it } ?: tabs[activeTab].url
+                            refreshTabRail()
+                            saveBrowserSession()
+                        }
+                    }
+                },
+                onContentCrash = {
+                    runOnUiThread {
+                        recordDevLog("ERROR", "GeckoView", "The page content process crashed.", null)
+                        pageLoadFailed = true
+                        uiHandler.removeCallbacks(showLoadingOverlay)
+                        loadingAnimator?.cancel()
+                        pageOverlay.visibility = View.VISIBLE
+                        loadingLabel.text = "GECKOVIEW CONTENT PROCESS STOPPED"
+                    }
+                },
+                onPopupRequested = { url, _ ->
+                    runOnUiThread {
+                        if (url.startsWith("https://") || url.startsWith("http://")) {
+                            tabs.add(TabState(url = url, title = url))
+                            activeTab = tabs.lastIndex
+                            refreshTabRail()
+                            browser.loadUrl(url)
+                            saveBrowserSession()
+                        }
+                    }
+                },
+                onExternalProtocolRequested = { url, _ ->
+                    runOnUiThread { handleGeckoExternalProtocol(url) }
+                },
+                onBlockedExternalProtocol = { url ->
+                    recordDevLog("INFO", "GeckoView", "Blocked automatic external protocol navigation: $url", null)
+                },
+                onLoadError = { url, error ->
+                    runOnUiThread {
+                        recordDevLog("ERROR", "GeckoView", "Page load failed: $url · $error", null)
+                        pageLoadFailed = true
+                        uiHandler.removeCallbacks(showLoadingOverlay)
+                        loadingAnimator?.cancel()
+                        pageOverlay.visibility = View.VISIBLE
+                        loadingLabel.text = "GECKOVIEW COULD NOT LOAD THIS PAGE"
+                        val retry = Button(this).apply {
+                            text = "TRY AGAIN"
+                            isAllCaps = false
+                            setTextColor(Color.WHITE)
+                            background = rounded(accentColor, 12)
+                            setOnClickListener { browser.reload() }
+                        }
+                        if (pageOverlay.childCount < 5) pageOverlay.addView(retry, LinearLayout.LayoutParams(dp(140), dp(46)).apply { topMargin = dp(14) })
+                    }
+                },
+                onDownloadRequested = { url, mimeType, disposition, _ ->
+                    runOnUiThread { enqueueGeckoDownload(url, mimeType, disposition) }
+                }
+            )
+        )
         browser.setBackgroundColor(Color.WHITE)
-        browser.settings.javaScriptEnabled = prefs.getBoolean("javascript", true)
 
-        // Pull-to-refresh is enabled by default and starts only at page top.
         var pullStartY = 0f
         var pullRefreshing = false
-        browser.setOnTouchListener { _, event ->
+        browser.setBrowserTouchListener { _, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> { pullStartY = event.y; pullRefreshing = false }
                 android.view.MotionEvent.ACTION_MOVE -> {
@@ -284,170 +405,7 @@ browser = WebView(this)
             }
             false
         }
-browser.settings.domStorageEnabled = true
-        browser.settings.databaseEnabled = true
-        browser.settings.javaScriptCanOpenWindowsAutomatically = true
-        browser.settings.setSupportMultipleWindows(true)
-        android.webkit.CookieManager.getInstance().setAcceptCookie(true)
-        // Let Chromium reuse its disk/memory cache rather than bypassing it.
-        browser.settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
-        browser.settings.loadsImagesAutomatically = prefs.getBoolean("load_images", true)
-        if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(browser, !prefs.getBoolean("block_third_party_cookies", true))
-        browser.settings.allowFileAccess = false
-        browser.settings.allowContentAccess = false
-        RustiteWebAuth.enable(browser)
-        browser.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            try {
-                val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
-                    .replace(Regex("""[\\/:*?"<>|]"""), "_").take(120)
-                val request = DownloadManager.Request(Uri.parse(url))
-                    .setTitle(fileName)
-                    .setDescription("Downloading from Rustite")
-                    .setMimeType(mimeType)
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setAllowedOverMetered(true)
-                    .setAllowedOverRoaming(false)
-                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
-                android.webkit.CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
-                (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
-                Toast.makeText(this, "Download started: " + fileName, Toast.LENGTH_LONG).show()
-            } catch (error: Exception) {
-                Toast.makeText(this, "Could not start download: " + (error.localizedMessage ?: "unsupported file"), Toast.LENGTH_LONG).show()
-            }
-        }
-        browser.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                if (newProgress == 100) recordDevEvent("WebView", "Page progress reached 100%")
-                progress.progress = newProgress
-                progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
-            }
-            override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
-                if (icon != null && tabs.isNotEmpty()) { tabs[activeTab].icon = icon; refreshTabRail() }
-            }
-            override fun onConsoleMessage(message: android.webkit.ConsoleMessage?): Boolean {
-                val line = message ?: return false
-                val level = if (line.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) "ERROR" else "INFO"
-                if (level == "ERROR" || getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("event_logging", true)) {
-                    recordDevLog(level, "JavaScript console", line.message() + " · " + line.sourceId() + ":" + line.lineNumber(), null)
-                }
-                return true
-            }
-            override fun onReceivedTitle(view: WebView?, title: String?) {
-                val safeTitle = title?.ifBlank { "New tab" } ?: "New tab"
-                pageTitle.text = safeTitle.uppercase()
-                if (tabs.isNotEmpty()) {
-                    tabs[activeTab].title = safeTitle
-                    tabs[activeTab].url = browser.url?.let { if (it.startsWith(HOME_URL)) "rustite://home" else it } ?: tabs[activeTab].url
-                    refreshTabRail()
-                    saveBrowserSession()
-                }
-            }
-        }
-        browser.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
-                val host = request?.url?.host?.lowercase() ?: return null
-                if (!request.isForMainFrame && shouldBlockTracker(host)) {
-                    blockedRequestsThisPage.incrementAndGet()
-                    blockedDomainsThisPage.add(host)
-                    return android.webkit.WebResourceResponse("text/plain", "UTF-8", java.io.ByteArrayInputStream(ByteArray(0)))
-                }
-                return null
-            }
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val uri = request?.url ?: return false
-                if (request.isForMainFrame &&
-                    (RustiteAuthorizationTabs.isChatGPTUrl(uri) ||
-                        RustiteAuthorizationTabs.isAuthorizationUrl(uri))) {
-                    openInBrowserSession(uri)
-                    return true
-                }
-                val scheme = uri.scheme?.lowercase()
-                if (scheme == "http" || scheme == "https") return false
-                try {
-                    if (scheme == "intent") {
-                        val external = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
-                        val fallback = external.getStringExtra("browser_fallback_url")
-                        external.removeExtra("browser_fallback_url")
-                        try {
-                            startActivity(external)
-                        } catch (_: Exception) {
-                            if (!fallback.isNullOrBlank() && (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
-                                view?.post { view.loadUrl(fallback) }
-                            } else {
-                                Toast.makeText(this@MainActivity, "No app can open this link", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    } else {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    }
-                } catch (_: Exception) {
-                    Toast.makeText(this@MainActivity, "This link needs an app that isn't available", Toast.LENGTH_SHORT).show()
-                }
-                return true
-            }
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                recordDevEvent("Browser", "Navigation started: " + (url ?: "(unknown URL)"))
-                pageLoadFailed = false
-                activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
-                blockedRequestsThisPage.set(0)
-                blockedDomainsThisPage.clear()
-                resetCraneOverlay()
-                pageOverlay.visibility = View.GONE
-                loadingAnimator?.cancel()
-                uiHandler.removeCallbacks(showLoadingOverlay)
-                uiHandler.postDelayed(showLoadingOverlay, 450)
-                address.setText(if (url?.startsWith(HOME_URL) == true) "rustite://home" else url.orEmpty())
-                if (tabs.isNotEmpty()) tabs[activeTab].url = if (url?.startsWith(HOME_URL) == true) "rustite://home" else url.orEmpty()
-                saveBrowserSession()
-            }
-            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
-                recordDevLog("ERROR", "WebView", "Resource load error: " + request?.url + " · code=" + error?.errorCode + " · " + error?.description, null)
-                if (request?.isForMainFrame == true) {
-                    pageLoadFailed = true
-                    uiHandler.removeCallbacks(showLoadingOverlay)
-                    loadingAnimator?.cancel()
-                    pageOverlay.visibility = View.VISIBLE
-                    loadingLabel.text = "CRANE ERROR · CARGO DROPPED"
-                    val crane = pageOverlay.getChildAt(0) as? TextView
-                    crane?.text = "🏗️  💥"
-                    val cargo = pageOverlay.getChildAt(1) as? LinearLayout
-                    cargo?.removeAllViews()
-                    cargo?.addView(TextView(this@MainActivity).apply {
-                        text = "💣   💣   💣\n↘   ↘   ↘\n💥  ✴  💥"
-                        textSize = 27f
-                        gravity = Gravity.CENTER
-                        setTextColor(Color.WHITE)
-                    })
-                    loadingLabel.setTextColor(Color.rgb(255, 115, 120))
-                    val retry = Button(this@MainActivity).apply {
-                        text = "TRY AGAIN"
-                        isAllCaps = false
-                        setTextColor(Color.WHITE)
-                        background = rounded(accentColor, 12)
-                        setOnClickListener { browser.reload() }
-                    }
-                    if (pageOverlay.childCount < 4) pageOverlay.addView(retry, LinearLayout.LayoutParams(dp(140), dp(46)).apply { topMargin = dp(14) })
-                }
-            }
-            override fun onPageFinished(view: WebView?, url: String?) {
-                recordDevEvent("Browser", "Navigation finished: " + (url ?: "(unknown URL)"))
-                activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
-                applySiteControls(url)
-                uiHandler.removeCallbacks(showLoadingOverlay)
-                loadingAnimator?.cancel()
-                if (!pageLoadFailed) pageOverlay.visibility = View.GONE
-                address.setText(if (url?.startsWith(HOME_URL) == true) "rustite://home" else url.orEmpty())
-                if (tabs.isNotEmpty()) {
-                    tabs[activeTab].url = if (url?.startsWith(HOME_URL) == true) "rustite://home" else url.orEmpty()
-                    refreshTabRail()
-                    saveBrowserSession()
-                }
-                if (url?.startsWith("http") == true && shouldBlockTracker(activePageHost)) applyCosmeticAdCleanup(view)
-                if (url?.startsWith("http") == true && !prefs.getBoolean("reader_mode_active", false)) checkAccountmarkForPage(url)
 
-            }
-        }
         val pageFrame = FrameLayout(this)
         pageFrame.addView(browser, FrameLayout.LayoutParams(-1, -1))
         pageOverlay = LinearLayout(this).apply {
@@ -723,8 +681,8 @@ browser.settings.domStorageEnabled = true
 
 
     /** Hides common ad-slot wrappers after network blocking, reclaiming the blank layout space. */
-    private fun applyCosmeticAdCleanup(view: WebView?) {
-        if (!prefs.getBoolean("javascript", true) || view == null) return
+    private fun applyCosmeticAdCleanup() {
+        if (!prefs.getBoolean("javascript", true) || !::browser.isInitialized) return
         val script = """
             (function(){
               if(window.__rustiteCosmeticAds) return; window.__rustiteCosmeticAds=true;
@@ -747,7 +705,7 @@ browser.settings.domStorageEnabled = true
               hide(); new MutationObserver(hide).observe(document.documentElement,{childList:true,subtree:true});
             })();
         """.trimIndent()
-        view.evaluateJavascript(script, null)
+        browser.evaluateJavascript(script, null)
     }
     private fun shouldBlockTracker(hostValue: String): Boolean {
         if (!prefs.getBoolean("ad_block_enabled", true)) return false
@@ -1871,8 +1829,7 @@ browser.settings.domStorageEnabled = true
         val controls = try { org.json.JSONObject(prefs.getString("site_controls", "{}") ?: "{}").optJSONObject(host) } catch (_: Exception) { null }
         browser.settings.javaScriptEnabled = controls?.optBoolean("javascript", prefs.getBoolean("javascript", true)) ?: prefs.getBoolean("javascript", true)
         browser.settings.loadsImagesAutomatically = controls?.optBoolean("images", prefs.getBoolean("load_images", true)) ?: prefs.getBoolean("load_images", true)
-        if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(
-            browser, controls?.optBoolean("third_party_cookies", !prefs.getBoolean("block_third_party_cookies", true)) ?: !prefs.getBoolean("block_third_party_cookies", true))
+        // Cookie behavior is configured by GeckoRuntime, not Android WebView's CookieManager.
     }
 
     private fun showSettings() {
@@ -2000,7 +1957,7 @@ browser.settings.domStorageEnabled = true
             content.addView(row, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
         }
         toggle("JavaScript", "javascript", true) { browser.settings.javaScriptEnabled = it; browser.reload() }
-        toggle("Desktop site", "desktop", false) { browser.settings.userAgentString = if (it) android.webkit.WebSettings.getDefaultUserAgent(this).replace(" Mobile", "") else android.webkit.WebSettings.getDefaultUserAgent(this); browser.reload() }
+        toggle("Desktop site", "desktop", false) { browser.settings.desktopMode = it; browser.reload() }
         toggle("Show side tabs", "tabs_visible", true) { tabsVisible = it; tabRail.visibility = if (it) View.VISIBLE else View.GONE }
         heading("GESTURES")
         toggle("Pull down to refresh", "pull_refresh_enabled", true)
@@ -2025,7 +1982,7 @@ browser.settings.domStorageEnabled = true
         }
         toggle("Load images", "load_images", true) { browser.settings.loadsImagesAutomatically = it; browser.reload() }
         toggle("Block third-party cookies", "block_third_party_cookies", true) {
-            if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(browser, !it)
+            Toast.makeText(this@MainActivity, "GeckoView manages cookie policy in its own engine profile.", Toast.LENGTH_SHORT).show()
         }
         content.addView(makeButton("Clear browsing cookies", panelColor, textColor, 50).apply {
             setOnClickListener {
@@ -2034,9 +1991,7 @@ browser.settings.domStorageEnabled = true
                     .setMessage("This may sign you out of websites. Rustite's saved passwords are not deleted.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Clear") { _, _ ->
-                        android.webkit.CookieManager.getInstance().removeAllCookies(null)
-                        android.webkit.CookieManager.getInstance().flush()
-                        Toast.makeText(this@MainActivity, "Website cookies cleared.", Toast.LENGTH_SHORT).show()
+                        browser.clearCookies { cleared -> runOnUiThread { Toast.makeText(this@MainActivity, if (cleared) "GeckoView website cookies cleared." else "Could not clear GeckoView cookies.", Toast.LENGTH_SHORT).show() } }
                     }.show()
             }
         }, LinearLayout.LayoutParams(-1, dp(50)))
@@ -2415,8 +2370,7 @@ browser.settings.domStorageEnabled = true
         } else {
             val targetUri = try { Uri.parse(target) } catch (_: Exception) { null }
             if (targetUri != null &&
-                (RustiteAuthorizationTabs.isChatGPTUrl(targetUri) ||
-                    RustiteAuthorizationTabs.isAuthorizationUrl(targetUri))) {
+                RustiteAuthorizationTabs.isAuthorizationUrl(targetUri)) {
                 openInBrowserSession(targetUri)
             } else {
                 browser.loadUrl(target)
@@ -2504,8 +2458,7 @@ browser.settings.domStorageEnabled = true
 
     private fun isExternalBrowserSessionUrl(raw: String?): Boolean {
         val uri = try { Uri.parse(raw.orEmpty()) } catch (_: Exception) { return false }
-        return RustiteAuthorizationTabs.isChatGPTUrl(uri) ||
-            RustiteAuthorizationTabs.isAuthorizationUrl(uri)
+        return RustiteAuthorizationTabs.isAuthorizationUrl(uri)
     }
 
     private fun openInBrowserSession(uri: Uri) {
@@ -2534,8 +2487,7 @@ browser.settings.domStorageEnabled = true
         refreshTabRail()
         val candidateUri = try { Uri.parse(candidate) } catch (_: Exception) { null }
         if (candidateUri != null &&
-            (RustiteAuthorizationTabs.isChatGPTUrl(candidateUri) ||
-                RustiteAuthorizationTabs.isAuthorizationUrl(candidateUri))) {
+            RustiteAuthorizationTabs.isAuthorizationUrl(candidateUri)) {
             openInBrowserSession(candidateUri)
         } else {
             browser.loadUrl(candidate)
