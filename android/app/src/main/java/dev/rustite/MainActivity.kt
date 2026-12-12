@@ -360,6 +360,9 @@ browser = RustiteGeckoBrowserView(
                 onExternalProtocolRequested = { url, _ ->
                     runOnUiThread { handleGeckoExternalProtocol(url) }
                 },
+                onAuthorizationRequested = { uri ->
+                    runOnUiThread { openInBrowserSession(uri) }
+                },
                 onBlockedExternalProtocol = { url ->
                     recordDevLog("INFO", "GeckoView", "Blocked automatic external protocol navigation: $url", null)
                 },
@@ -2459,6 +2462,54 @@ browser = RustiteGeckoBrowserView(
     private fun isExternalBrowserSessionUrl(raw: String?): Boolean {
         val uri = try { Uri.parse(raw.orEmpty()) } catch (_: Exception) { return false }
         return RustiteAuthorizationTabs.isAuthorizationUrl(uri)
+    }
+
+    /**
+     * GeckoView only hands non-web protocols to Rustite after a user gesture.
+     * Keep the allowlist narrow; never auto-launch intent: URLs or arbitrary schemes.
+     */
+    private fun handleGeckoExternalProtocol(rawUrl: String) {
+        val uri = try { Uri.parse(rawUrl) } catch (_: Exception) { return }
+        val scheme = uri.scheme?.lowercase() ?: return
+        if (scheme !in setOf("mailto", "tel", "sms", "geo")) {
+            Toast.makeText(this, "This link type is not allowed to open external apps.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: Exception) {
+            Toast.makeText(this, "No compatible app is available for this link.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * GeckoView external responses are surfaced through ContentDelegate. Android's
+     * DownloadManager performs the transfer so downloads remain visible in Rustite's
+     * existing Downloads screen. This re-requests the response URL; authenticated
+     * download streaming will need a Gecko-backed transfer adapter in a later slice.
+     */
+    private fun enqueueGeckoDownload(url: String, mimeType: String?, contentDisposition: String?) {
+        val uri = try { Uri.parse(url) } catch (_: Exception) { null }
+        if (uri?.scheme !in setOf("https", "http")) {
+            Toast.makeText(this, "This download type is not supported yet.", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+                .replace(Regex("""[\\\\/:*?"<>|]"""), "_").take(120)
+            val request = DownloadManager.Request(uri)
+                .setTitle(fileName)
+                .setDescription("Downloading from Rustite")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(false)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            if (!mimeType.isNullOrBlank()) request.setMimeType(mimeType)
+            (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
+            Toast.makeText(this, "Download started: $fileName", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            Toast.makeText(this, "Could not start download: ${error.localizedMessage ?: "unsupported file"}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openInBrowserSession(uri: Uri) {
