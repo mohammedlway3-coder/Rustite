@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
 import android.app.DownloadManager
+import android.app.PendingIntent
 import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
@@ -42,13 +43,38 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import org.mozilla.geckoview.GeckoResult
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.Collections
+import java.util.ArrayDeque
+import java.util.concurrent.CancellationException
 
 /** Rustite Android browser with a dark, neon-accented gaming-browser aesthetic. */
 class MainActivity : ComponentActivity() {
+    private data class PendingWebAuthnLaunch(
+        val pendingIntent: PendingIntent,
+        val result: GeckoResult<Intent>
+    )
+    private val pendingWebAuthnLaunches = ArrayDeque<PendingWebAuthnLaunch>()
+    private var activeWebAuthnResult: GeckoResult<Intent>? = null
+    private val webAuthnActivityLauncher =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { activityResult ->
+            val pending = activeWebAuthnResult
+            activeWebAuthnResult = null
+            if (pending != null) {
+                if (activityResult.resultCode == RESULT_OK) {
+                    pending.complete(activityResult.data ?: Intent())
+                } else {
+                    pending.completeExceptionally(CancellationException("Android passkey activity was cancelled"))
+                }
+            }
+            launchNextWebAuthnActivity()
+        }
+
     private lateinit var browser: RustiteGeckoBrowserView
     private lateinit var homeRenderer: android.webkit.WebView
     private lateinit var browserRoot: LinearLayout
@@ -399,6 +425,9 @@ browser = RustiteGeckoBrowserView(
                 },
                 onDownloadRequested = { url, mimeType, disposition, _ ->
                     runOnUiThread { enqueueGeckoDownload(url, mimeType, disposition) }
+                },
+                onStartActivityForResult = { pendingIntent ->
+                    requestWebAuthnActivity(pendingIntent)
                 }
             )
         )
@@ -1660,6 +1689,41 @@ browser = RustiteGeckoBrowserView(
             }.setNegativeButton("Cancel", null).show()
     }
 
+    private fun requestWebAuthnActivity(pendingIntent: PendingIntent): GeckoResult<Intent> {
+        val result = GeckoResult<Intent>()
+        if (isFinishing || isDestroyed) {
+            result.completeExceptionally(IllegalStateException("Rustite is not available to handle the passkey request"))
+            return result
+        }
+        pendingWebAuthnLaunches.addLast(PendingWebAuthnLaunch(pendingIntent, result))
+        launchNextWebAuthnActivity()
+        return result
+    }
+
+    private fun launchNextWebAuthnActivity() {
+        if (activeWebAuthnResult != null || pendingWebAuthnLaunches.isEmpty() || isFinishing || isDestroyed) return
+        val next = pendingWebAuthnLaunches.removeFirst()
+        activeWebAuthnResult = next.result
+        try {
+            webAuthnActivityLauncher.launch(
+                IntentSenderRequest.Builder(next.pendingIntent.intentSender).build()
+            )
+        } catch (error: Exception) {
+            activeWebAuthnResult = null
+            next.result.completeExceptionally(error)
+            launchNextWebAuthnActivity()
+        }
+    }
+
+    private fun cancelPendingWebAuthnActivities() {
+        val error = CancellationException("Rustite activity was closed during passkey authentication")
+        activeWebAuthnResult?.completeExceptionally(error)
+        activeWebAuthnResult = null
+        while (pendingWebAuthnLaunches.isNotEmpty()) {
+            pendingWebAuthnLaunches.removeFirst().result.completeExceptionally(error)
+        }
+    }
+
     private fun beginCustomShortcut() {
         if (Build.VERSION.SDK_INT < 26) {
             Toast.makeText(this, "Custom launcher shortcuts require Android 8 or newer.", Toast.LENGTH_LONG).show()
@@ -2773,6 +2837,7 @@ browser = RustiteGeckoBrowserView(
     }
 
     override fun onDestroy() {
+        cancelPendingWebAuthnActivities()
         saveBrowserSession()
         if (updateReceiverRegistered) {
             try { unregisterReceiver(updateDownloadReceiver) } catch (_: Exception) { }

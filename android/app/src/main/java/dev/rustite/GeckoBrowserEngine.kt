@@ -1,6 +1,8 @@
 package dev.rustite
 
 import android.content.Context
+import android.app.PendingIntent
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
@@ -74,7 +76,9 @@ class GeckoBrowserEngine(
         val onExternalProtocolRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
         val onBlockedExternalProtocol: (String) -> Unit = {},
         val onLoadError: (String, String) -> Unit = { _, _ -> },
-        val onDownloadRequested: (String, String?, String?, Long) -> Unit = { _, _, _, _ -> }
+        val onDownloadRequested: (String, String?, String?, Long) -> Unit = { _, _, _, _ -> },
+        /** Launches GeckoView's Android FIDO/WebAuthn activity and returns its result. */
+        val onStartActivityForResult: (PendingIntent) -> GeckoResult<Intent>? = { null }
     )
 
     private val appContext = context.applicationContext
@@ -101,6 +105,7 @@ class GeckoBrowserEngine(
     private var pendingNavigation: (() -> Unit)? = null
     private var pendingRestoreState: GeckoSession.SessionState? = null
     private var recoveringFromCrash = false
+    private var activityDelegate: GeckoRuntime.ActivityDelegate? = null
     private val pendingJavaScript = ConcurrentHashMap<String, (String?) -> Unit>()
     private val pendingBridgeMessages = ConcurrentHashMap<String, JSONObject>()
 
@@ -253,6 +258,13 @@ class GeckoBrowserEngine(
         check(!closed) { "Cannot open a closed GeckoBrowserEngine" }
         if (opened) return
         val geckoRuntime = runtime()
+        val delegate = object : GeckoRuntime.ActivityDelegate {
+            override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent>? {
+                return callbacks.onStartActivityForResult(intent)
+            }
+        }
+        activityDelegate = delegate
+        geckoRuntime.setActivityDelegate(delegate)
         session.open(geckoRuntime)
         geckoView.setSession(session)
         session.setActive(true)
@@ -517,6 +529,12 @@ class GeckoBrowserEngine(
 
     override fun close() {
         if (closed) return
+        activityDelegate?.let { delegate ->
+            if (sharedRuntime?.activityDelegate === delegate) {
+                sharedRuntime?.setActivityDelegate(null)
+            }
+        }
+        activityDelegate = null
         closed = true
         if (opened) {
             session.setActive(false)
