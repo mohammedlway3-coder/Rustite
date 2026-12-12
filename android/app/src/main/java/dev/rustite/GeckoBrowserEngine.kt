@@ -69,7 +69,8 @@ class GeckoBrowserEngine(
         /** Called for non-web schemes. The shell must apply an explicit protocol allowlist. */
         val onExternalProtocolRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
         val onBlockedExternalProtocol: (String) -> Unit = {},
-        val onLoadError: (String, String) -> Unit = {}
+        val onLoadError: (String, String) -> Unit = {},
+        val onDownloadRequested: (String, String?, String?, Long) -> Unit = { _, _, _, _ -> }
     )
 
     private val appContext = context.applicationContext
@@ -199,6 +200,18 @@ class GeckoBrowserEngine(
 
             override fun onCrash(session: GeckoSession) {
                 callbacks.onContentCrash()
+            }
+
+            override fun onExternalResponse(
+                session: GeckoSession,
+                response: org.mozilla.geckoview.WebResponse
+            ) {
+                val headers = response.headers
+                val mimeType = headers["content-type"]?.substringBefore(";")
+                val disposition = headers["content-disposition"]
+                val length = headers["content-length"]?.toLongOrNull() ?: -1L
+                callbacks.onDownloadRequested(response.uri, mimeType, disposition, length)
+                response.body?.close()
             }
         })
     }
