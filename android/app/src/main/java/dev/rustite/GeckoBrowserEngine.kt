@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 import android.view.View
 import org.json.JSONObject
@@ -83,6 +85,8 @@ class GeckoBrowserEngine(
     )
 
     private val appContext = context.applicationContext
+    private val preferenceThread = HandlerThread("Rustite-GeckoPreferences").apply { start() }
+    private val preferenceHandler = Handler(preferenceThread.looper)
     private val geckoView = GeckoView(context)
     private var session = GeckoSession(
         GeckoSessionSettings.Builder()
@@ -523,26 +527,30 @@ class GeckoBrowserEngine(
 
     @OptIn(markerClass = [ExperimentalGeckoViewApi::class])
     fun setImagesEnabled(enabled: Boolean) {
-        GeckoPreferenceController.setGeckoPref(
-            "permissions.default.image",
-            if (enabled) 1 else 2,
-            GeckoPreferenceController.PREF_BRANCH_USER
-        ).accept(
-            { },
-            { error -> Log.w(TAG, "Could not update Gecko image policy", error) }
-        )
+        preferenceHandler.post {
+            GeckoPreferenceController.setGeckoPref(
+                "permissions.default.image",
+                if (enabled) 1 else 2,
+                GeckoPreferenceController.PREF_BRANCH_USER
+            ).accept(
+                { },
+                { error -> Log.w(TAG, "Could not update Gecko image policy", error) }
+            )
+        }
     }
 
     @OptIn(markerClass = [ExperimentalGeckoViewApi::class])
     fun setThirdPartyCookiesBlocked(blocked: Boolean) {
-        GeckoPreferenceController.setGeckoPref(
-            "network.cookie.cookieBehavior",
-            if (blocked) 1 else 0,
-            GeckoPreferenceController.PREF_BRANCH_USER
-        ).accept(
-            { },
-            { error -> Log.w(TAG, "Could not update Gecko cookie policy", error) }
-        )
+        preferenceHandler.post {
+            GeckoPreferenceController.setGeckoPref(
+                "network.cookie.cookieBehavior",
+                if (blocked) 1 else 0,
+                GeckoPreferenceController.PREF_BRANCH_USER
+            ).accept(
+                { },
+                { error -> Log.w(TAG, "Could not update Gecko cookie policy", error) }
+            )
+        }
     }
 
     fun setDesktopMode(enabled: Boolean) {
@@ -658,6 +666,7 @@ class GeckoBrowserEngine(
         pendingBridgeMessages.clear()
         pendingJavaScript.values.forEach { it(null) }
         pendingJavaScript.clear()
+        preferenceThread.quitSafely()
     }
 
     private fun ensureOpen() {
