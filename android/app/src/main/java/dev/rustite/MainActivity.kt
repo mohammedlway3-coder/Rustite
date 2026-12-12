@@ -1834,7 +1834,7 @@ browser.settings.domStorageEnabled = true
     private fun showSiteControls() {
         val host = activePageHost
         if (host.isBlank()) { Toast.makeText(this, "Open a website to customize its permissions.", Toast.LENGTH_SHORT).show(); return }
-        val all = try { org.json.JSONObject(prefs.getString("site_controls", "{}")) } catch (_: Exception) { org.json.JSONObject() }
+        val all = try { org.json.JSONObject(prefs.getString("site_controls", "{}") ?: "{}") } catch (_: Exception) { org.json.JSONObject() }
         val current = all.optJSONObject(host) ?: org.json.JSONObject()
         val controls = arrayOf(
             Triple("JavaScript", "javascript", prefs.getBoolean("javascript", true)),
@@ -1868,7 +1868,7 @@ browser.settings.domStorageEnabled = true
     private fun applySiteControls(url: String?) {
         if (!::browser.isInitialized) return
         val host = try { Uri.parse(url ?: "").host?.lowercase().orEmpty() } catch (_: Exception) { "" }
-        val controls = try { org.json.JSONObject(prefs.getString("site_controls", "{}")).optJSONObject(host) } catch (_: Exception) { null }
+        val controls = try { org.json.JSONObject(prefs.getString("site_controls", "{}") ?: "{}").optJSONObject(host) } catch (_: Exception) { null }
         browser.settings.javaScriptEnabled = controls?.optBoolean("javascript", prefs.getBoolean("javascript", true)) ?: prefs.getBoolean("javascript", true)
         browser.settings.loadsImagesAutomatically = controls?.optBoolean("images", prefs.getBoolean("load_images", true)) ?: prefs.getBoolean("load_images", true)
         if (Build.VERSION.SDK_INT >= 21) android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(
