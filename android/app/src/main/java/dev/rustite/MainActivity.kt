@@ -369,6 +369,9 @@ browser = RustiteGeckoBrowserView(
                         }
                         if (url?.startsWith("http") == true) {
                             applyCosmeticAdCleanup()
+                            if (url.contains("auth.openai.com", ignoreCase = true)) {
+                                probeWebAuthnCapabilities()
+                            }
                             if (!prefs.getBoolean("reader_mode_active", false)) checkAccountmarkForPage(url)
                         }
                     }
@@ -1124,6 +1127,9 @@ browser = RustiteGeckoBrowserView(
             setOnClickListener { if (::browser.isInitialized) browser.loadUrl(browser.url ?: HOME_URL) }
         }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(5) })
         screen.addView(devControls, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+        screen.addView(makeButton("Inspect app storage (no data changed)", panelColor, textColor, 44).apply {
+            setOnClickListener { showStorageReport() }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
         screen.addView(TextView(this).apply {
             text = "ACTION SIMULATOR · SAFE DRY RUNS"
             textSize = 12f; setTextColor(accentColor); typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -1715,6 +1721,106 @@ browser = RustiteGeckoBrowserView(
                 Toast.makeText(this, "Launcher name updated. It may take a moment to refresh.", Toast.LENGTH_LONG).show()
                 dialog.dismiss()
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun probeWebAuthnCapabilities() {
+        if (!::browser.isInitialized) return
+        val script = """
+            (async () => {
+              const pk = globalThis.PublicKeyCredential;
+              const credentials = navigator.credentials;
+              const result = {
+                secureContext: globalThis.isSecureContext === true,
+                publicKeyCredential: typeof pk === "function",
+                credentialsGet: !!credentials && typeof credentials.get === "function",
+                credentialsCreate: !!credentials && typeof credentials.create === "function",
+                platformAvailabilityMethod: !!pk && typeof pk.isUserVerifyingPlatformAuthenticatorAvailable === "function",
+                platformAuthenticatorAvailable: null,
+                platformAvailabilityError: null
+              };
+              if (result.platformAvailabilityMethod) {
+                try {
+                  result.platformAuthenticatorAvailable =
+                    await pk.isUserVerifyingPlatformAuthenticatorAvailable();
+                } catch (error) {
+                  result.platformAvailabilityError = error && error.name ? error.name : "Error";
+                }
+              }
+              return result;
+            })()
+        """.trimIndent()
+        browser.evaluateJavascript(script) { result ->
+            runOnUiThread {
+                recordDevEvent(
+                    "WebAuthn",
+                    "OpenAI page capability probe: " + (result ?: "no response from page bridge")
+                )
+            }
+        }
+    }
+
+    private fun formatStorageBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble()
+        var unit = -1
+        do {
+            value /= 1024.0
+            unit++
+        } while (value >= 1024.0 && unit < units.lastIndex)
+        return String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
+    }
+
+    private fun directoryBytes(directory: java.io.File): Long {
+        if (!directory.exists()) return 0L
+        if (directory.isFile) return directory.length()
+        return directory.listFiles()?.sumOf { child -> directoryBytes(child) } ?: 0L
+    }
+
+    private fun directoryBytesExcept(directory: java.io.File, excludedNames: Set<String>): Long {
+        if (!directory.exists() || !directory.isDirectory) return 0L
+        return directory.listFiles()
+            ?.filterNot { it.name in excludedNames }
+            ?.sumOf { child -> directoryBytes(child) } ?: 0L
+    }
+
+    private fun showStorageReport() {
+        val root = java.io.File(applicationInfo.dataDir)
+        val files = filesDir
+        val geckoProfile = java.io.File(files, "mozilla")
+        val knownTopLevel = setOf(
+            "files", "app_webview", "databases", "shared_prefs",
+            "cache", "code_cache", "no_backup"
+        )
+        val rows = listOf(
+            "Gecko profile (site data, engine cache)" to directoryBytes(geckoProfile),
+            "Other app files" to directoryBytesExcept(files, setOf("mozilla")),
+            "Android WebView data" to directoryBytes(java.io.File(root, "app_webview")),
+            "App databases" to directoryBytes(java.io.File(root, "databases")),
+            "Shared preferences" to directoryBytes(java.io.File(root, "shared_prefs")),
+            "App cache" to directoryBytes(cacheDir),
+            "Code cache" to directoryBytes(codeCacheDir),
+            "No-backup files" to directoryBytes(noBackupFilesDir),
+            "Other app data" to directoryBytesExcept(root, knownTopLevel),
+            "TOTAL app data directory" to directoryBytes(root)
+        )
+        val message = buildString {
+            rows.forEach { (label, size) ->
+                append(label).append(": ").append(formatStorageBytes(size)).append('\n')
+            }
+            append("\nThis report only measures folder sizes. It does not open, upload, or delete your data.")
+        }
+        recordDevEvent(
+            "Storage",
+            "Measured app data: total=" + formatStorageBytes(directoryBytes(root)) +
+                ", Gecko=" + formatStorageBytes(directoryBytes(geckoProfile)) +
+                ", WebView=" + formatStorageBytes(directoryBytes(java.io.File(root, "app_webview")))
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Rustite storage breakdown")
+            .setMessage(message)
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun requestWebAuthnActivity(pendingIntent: PendingIntent): GeckoResult<Intent> {
