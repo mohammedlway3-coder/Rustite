@@ -50,6 +50,7 @@ import java.util.Collections
 /** Rustite Android browser with a dark, neon-accented gaming-browser aesthetic. */
 class MainActivity : ComponentActivity() {
     private lateinit var browser: RustiteGeckoBrowserView
+    private lateinit var homeRenderer: android.webkit.WebView
     private lateinit var browserRoot: LinearLayout
     private val prefs by lazy { getSharedPreferences("rustite_settings", MODE_PRIVATE) }
     private lateinit var address: EditText
@@ -426,6 +427,30 @@ browser = RustiteGeckoBrowserView(
 
         val pageFrame = FrameLayout(this)
         pageFrame.addView(browser, FrameLayout.LayoutParams(-1, -1))
+        homeRenderer = android.webkit.WebView(this).apply {
+            setBackgroundColor(Color.rgb(7, 7, 9))
+            visibility = View.GONE
+            settings.javaScriptEnabled = false
+            settings.domStorageEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.blockNetworkLoads = true
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val target = request?.url ?: return true
+                    if (target.scheme == "http" || target.scheme == "https") navigate(target.toString())
+                    return true
+                }
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, url: String?): Boolean {
+                    val target = try { Uri.parse(url.orEmpty()) } catch (_: Exception) { return true }
+                    if (target.scheme == "http" || target.scheme == "https") navigate(target.toString())
+                    return true
+                }
+            }
+        }
+        pageFrame.addView(homeRenderer, FrameLayout.LayoutParams(-1, -1))
         pageOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -2407,17 +2432,30 @@ browser = RustiteGeckoBrowserView(
         renderDownloads()
     }
 
+    private fun showWebsiteSurface() {
+        homeRenderer.stopLoading()
+        homeRenderer.visibility = View.GONE
+        browser.visibility = View.VISIBLE
+    }
+
     private fun loadHome() {
         if (tabs.isNotEmpty()) {
             tabs[activeTab].url = "rustite://home"
             tabs[activeTab].title = "Rustite Home"
         }
         val action = searchEngines()[prefs.getString("search_engine", "Google") ?: "Google"] ?: searchEngines()["Google"]!!
-        browser.loadDataWithBaseURL(HOME_URL,
-            HOME_HTML.replace("SEARCH_ACTION_URL", action).replace("QUICK_ACCESS_HTML", homeShortcutMarkup()),
-            "text/html", "UTF-8", null)
+        val html = HOME_HTML.replace("SEARCH_ACTION_URL", action).replace("QUICK_ACCESS_HTML", homeShortcutMarkup())
+        browser.stopLoading()
+        browser.visibility = View.GONE
+        homeRenderer.visibility = View.VISIBLE
+        homeRenderer.loadDataWithBaseURL(HOME_URL, html, "text/html", "UTF-8", null)
+        pageOverlay.visibility = View.GONE
+        uiHandler.removeCallbacks(showLoadingOverlay)
+        loadingAnimator?.cancel()
         address.setText("rustite://home")
         pageTitle.text = "RUSTITE HOME"
+        if (tabs.isNotEmpty()) refreshTabRail()
+        saveBrowserSession()
     }
 
     private fun setFullscreen(enabled: Boolean) {
@@ -2545,8 +2583,10 @@ browser = RustiteGeckoBrowserView(
             val targetUri = try { Uri.parse(target) } catch (_: Exception) { null }
             if (targetUri != null &&
                 RustiteAuthorizationTabs.isAuthorizationUrl(targetUri)) {
+                showWebsiteSurface()
                 openInBrowserSession(targetUri)
             } else {
+                showWebsiteSurface()
                 browser.loadUrl(target)
             }
         }
@@ -2710,8 +2750,10 @@ browser = RustiteGeckoBrowserView(
         val candidateUri = try { Uri.parse(candidate) } catch (_: Exception) { null }
         if (candidateUri != null &&
             RustiteAuthorizationTabs.isAuthorizationUrl(candidateUri)) {
+            showWebsiteSurface()
             openInBrowserSession(candidateUri)
         } else {
+            showWebsiteSurface()
             browser.loadUrl(candidate)
         }
         saveBrowserSession()
@@ -2772,6 +2814,10 @@ browser = RustiteGeckoBrowserView(
         if (::browser.isInitialized) {
             browser.stopLoading()
             browser.destroy()
+        }
+        if (::homeRenderer.isInitialized) {
+            homeRenderer.stopLoading()
+            homeRenderer.destroy()
         }
         super.onDestroy()
     }
