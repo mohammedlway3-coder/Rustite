@@ -17,6 +17,17 @@ android {
         versionName = "1.2.2"
     }
 
+    // Publish one signed APK per supported native ABI. No universal APK is
+    // generated, so the updater only downloads the GeckoView binaries a device needs.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
     signingConfigs {
         create("release") {
             storeFile = file("rustite-release.jks")

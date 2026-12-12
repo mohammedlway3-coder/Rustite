@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  signed-apk:
+  signed-apks:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -45,27 +45,52 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > android/app/rustite-release.jks
       - name: Set monotonic Android version code
         run: echo "RUSTITE_VERSION_CODE=$(( $(git rev-list --count HEAD) + 100 ))" >> "$GITHUB_ENV"
-      - name: Build signed release APK
+      - name: Build signed ABI-specific release APKs
         working-directory: android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease
-      - name: Prepare public update files
+      - name: Prepare ABI-specific update manifest
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p /tmp/rustite-update
-          cp android/app/build/outputs/apk/release/app-release.apk /tmp/rustite-update/latest.apk
           VERSION_NAME="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts)"
-          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/app-release.apk"
           jq -n \
             --arg versionName "$VERSION_NAME" \
             --argjson versionCode "$RUSTITE_VERSION_CODE" \
             --arg commit "$GITHUB_SHA" \
-            --arg apkUrl "$APK_URL" \
-            '{versionName:$versionName,versionCode:$versionCode,commit:$commit,apkUrl:$apkUrl}' \
+            '{versionName:$versionName,versionCode:$versionCode,commit:$commit,apks:{}}' \
             > /tmp/rustite-update/latest.json
-      - name: Publish latest APK to updates branch
+
+          shopt -s nullglob
+          apks=(android/app/build/outputs/apk/release/app-*-release.apk)
+          test "${#apks[@]}" -gt 0
+          for apk in "${apks[@]}"; do
+            filename="$(basename "$apk")"
+            case "$filename" in
+              app-arm64-v8a-release.apk) abi="arm64-v8a" ;;
+              app-armeabi-v7a-release.apk) abi="armeabi-v7a" ;;
+              app-x86-release.apk) abi="x86" ;;
+              app-x86_64-release.apk) abi="x86_64" ;;
+              *) echo "Unexpected APK output: $filename"; exit 1 ;;
+            esac
+            asset="rustite-${abi}.apk"
+            cp "$apk" "/tmp/rustite-update/$asset"
+            checksum="$(sha256sum "/tmp/rustite-update/$asset" | cut -d' ' -f1)"
+            size="$(stat -c%s "/tmp/rustite-update/$asset")"
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/latest/$asset"
+            jq --arg abi "$abi" --arg apkUrl "$url" --arg sha256 "$checksum" --argjson sizeBytes "$size" \
+              '.apks[$abi] = {apkUrl:$apkUrl,sha256:$sha256,sizeBytes:$sizeBytes}' \
+              /tmp/rustite-update/latest.json > /tmp/rustite-update/latest.tmp
+            mv /tmp/rustite-update/latest.tmp /tmp/rustite-update/latest.json
+          done
+          jq -e '.apks["arm64-v8a"] and (.apks | length >= 1)' /tmp/rustite-update/latest.json >/dev/null
+          echo "Published ABI entries:"
+          jq '.apks | with_entries(.value |= {sizeBytes,sha256})' /tmp/rustite-update/latest.json
+      - name: Publish latest metadata to updates branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -73,9 +98,9 @@ jobs:
           git rm -rf . || true
           cp /tmp/rustite-update/latest.json ./latest.json
           git add latest.json
-          git commit -m "Publish latest Rustite build $RUSTITE_VERSION_CODE"
+          git commit -m "Publish ABI-aware Rustite update $RUSTITE_VERSION_CODE"
           git push --force origin HEAD:updates
-      - name: Publish APK as a GitHub Release asset
+      - name: Publish ABI-specific APKs as GitHub Release assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
@@ -84,4 +109,4 @@ jobs:
           prerelease: true
           make_latest: false
           overwrite_files: true
-          files: android/app/build/outputs/apk/release/app-release.apk
+          files: /tmp/rustite-update/*.apk
