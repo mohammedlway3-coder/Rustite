@@ -118,13 +118,15 @@ class GeckoBrowserEngine(
     private var sessionState: GeckoSession.SessionState? = null
     private var bridgePort: WebExtension.Port? = null
     private var bridgeReady = false
+    private var bridgeExtension: WebExtension? = null
+    private val bridgePorts = ConcurrentHashMap<GeckoSession, WebExtension.Port>()
     private var allowRustiteDataLoad = false
     private var pendingNavigation: (() -> Unit)? = null
     private var pendingRestoreState: GeckoSession.SessionState? = null
     private var recoveringFromCrash = false
     private var activityDelegate: GeckoRuntime.ActivityDelegate? = null
     private val pendingJavaScript = ConcurrentHashMap<String, (String?) -> Unit>()
-    private val pendingBridgeMessages = ConcurrentHashMap<String, JSONObject>()
+    private val pendingBridgeMessages = ConcurrentHashMap<GeckoSession, ConcurrentHashMap<String, JSONObject>>()
 
     override val view: View
         get() = geckoView
@@ -379,39 +381,54 @@ class GeckoBrowserEngine(
                         Log.e(TAG, "Rustite Gecko bridge installation returned no extension")
                         return@accept
                     }
-                    session.webExtensionController.setMessageDelegate(
-                        extension,
-                        object : WebExtension.MessageDelegate {
-                            override fun onConnect(port: WebExtension.Port) {
-                                bridgePort = port
-                                pendingBridgeMessages.values.forEach { message ->
-                                    try { port.postMessage(message) } catch (error: Exception) {
-                                        Log.w(TAG, "Could not flush queued page-tool message", error)
-                                    }
-                                }
-                                pendingBridgeMessages.clear()
-                                port.setDelegate(object : WebExtension.PortDelegate {
-                                    override fun onPortMessage(message: Any, port: WebExtension.Port) {
-                                        val payload = message as? JSONObject ?: return
-                                        val id = payload.optString("id")
-                                        if (id.isBlank()) return
-                                        val callback = pendingJavaScript.remove(id) ?: return
-                                        callback(payload.optString("result").takeIf { payload.has("result") })
-                                    }
-                                    override fun onDisconnect(port: WebExtension.Port) {
-                                        if (bridgePort === port) bridgePort = null
-                                    }
-                                })
-                            }
-                        },
-                        BRIDGE_NATIVE_APP
-                    )
-                    bridgeReady = true
+                    bridgeExtension = extension
+                    managedSessions.forEach { tab -> installBridgeForSession(tab, extension) }
+                    bridgeReady = bridgePorts[session] != null
                 },
                 { error ->
                     Log.e(TAG, "Unable to install Rustite Gecko bridge; navigation remains available", error)
                 }
             )
+    }
+
+    private fun installBridgeForSession(target: GeckoSession, extension: WebExtension) {
+        target.webExtensionController.setMessageDelegate(
+            extension,
+            object : WebExtension.MessageDelegate {
+                override fun onConnect(port: WebExtension.Port) {
+                    bridgePorts[target] = port
+                    if (target === session) {
+                        bridgePort = port
+                        bridgeReady = true
+                    }
+                    pendingBridgeMessages.remove(target)?.values?.forEach { message ->
+                        try {
+                            port.postMessage(message)
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Could not flush queued page-tool message to its tab", error)
+                        }
+                    }
+                    port.setDelegate(object : WebExtension.PortDelegate {
+                        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                            val payload = message as? JSONObject ?: return
+                            val id = payload.optString("id")
+                            if (id.isBlank()) return
+                            val callback = pendingJavaScript.remove(id) ?: return
+                            callback(payload.optString("result").takeIf { payload.has("result") })
+                        }
+
+                        override fun onDisconnect(port: WebExtension.Port) {
+                            if (bridgePorts[target] === port) bridgePorts.remove(target)
+                            if (target === session && bridgePort === port) {
+                                bridgePort = null
+                                bridgeReady = false
+                            }
+                        }
+                    })
+                }
+            },
+            BRIDGE_NATIVE_APP
+        )
     }
 
     fun attachSession(target: GeckoSession, fallbackUrl: String? = null) {
@@ -422,6 +439,8 @@ class GeckoBrowserEngine(
         target.setActive(true)
         virtualUrl = null
         lastUrl = sessionUrls[target] ?: fallbackUrl ?: lastUrl
+        bridgePort = bridgePorts[target]
+        bridgeReady = bridgePort != null
         backAvailable = sessionBackStates[target] ?: false
         forwardAvailable = sessionForwardStates[target] ?: false
         callbacks.onHistoryChanged(backAvailable, forwardAvailable)
@@ -443,6 +462,10 @@ class GeckoBrowserEngine(
             sessionForwardStates.remove(target)
             sessionJavaScriptStates.remove(target)
             sessionTrackingProtectionStates.remove(target)
+            bridgePorts.remove(target)
+            pendingBridgeMessages.remove(target)?.keys?.forEach { id ->
+                pendingJavaScript.remove(id)?.invoke(null)
+            }
             try { target.setActive(false) } catch (_: Exception) { }
             try { target.close() } catch (error: Exception) {
                 Log.w(TAG, "Could not close inactive tab session", error)
@@ -469,6 +492,7 @@ class GeckoBrowserEngine(
         created.setNavigationDelegate(source.navigationDelegate)
         created.setProgressDelegate(source.progressDelegate)
         created.setContentDelegate(source.contentDelegate)
+        bridgeExtension?.let { installBridgeForSession(created, it) }
         created.settings.setUserAgentMode(
             if (desktopModeEnabled) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
             else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
@@ -507,16 +531,16 @@ class GeckoBrowserEngine(
             .put("type", "evaluate")
             .put("id", id)
             .put("code", script)
-        val port = bridgePort
+        val port = bridgePorts[session]
         if (port == null) {
-            pendingBridgeMessages[id] = message
+            pendingBridgeMessages.computeIfAbsent(session) { ConcurrentHashMap() }[id] = message
             return
         }
         try {
             port.postMessage(message)
         } catch (error: Exception) {
             pendingJavaScript.remove(id)
-            pendingBridgeMessages.remove(id)
+            pendingBridgeMessages[session]?.remove(id)
             Log.w(TAG, "Could not dispatch page script through Gecko bridge", error)
             callback?.invoke(null)
         }
@@ -741,6 +765,8 @@ class GeckoBrowserEngine(
         opened = false
         bridgePort = null
         bridgeReady = false
+        bridgeExtension = null
+        bridgePorts.clear()
         pendingNavigation = null
         pendingRestoreState = null
         pendingBridgeMessages.clear()
