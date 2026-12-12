@@ -59,6 +59,10 @@ class GeckoBrowserEngine(
         val onHistoryChanged: (Boolean, Boolean) -> Unit = { _, _ -> },
         val onSessionStateChanged: () -> Unit = {},
         val onContentCrash: () -> Unit = {},
+        /** Called for a user-initiated target=_blank/window.open request. The shell owns tab creation. */
+        val onPopupRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
+        /** Called for non-web schemes. The shell must apply an explicit protocol allowlist. */
+        val onExternalProtocolRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
         val onBlockedExternalProtocol: (String) -> Unit = {}
     )
 
@@ -102,16 +106,25 @@ class GeckoBrowserEngine(
                 if (scheme == "http" || scheme == "https" ||
                     (scheme == "about" && request.uri == "about:blank")) {
                     if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                        // Popups will be routed into Rustite's tab model in the next
-                        // integration slice. Never replace the currently visible tab.
+                        // GeckoView asks the host to create a separate session for popups.
+                        // Rustite owns that session through its existing tab model, so hand
+                        // the URL to the shell and cancel this session's default handling.
+                        if (request.hasUserGesture) {
+                            callbacks.onPopupRequested(request.uri, true)
+                        }
                         return GeckoResult.deny()
                     }
                     return GeckoResult.allow()
                 }
 
-                // External schemes are deliberately not launched implicitly.
-                // The shell can add an explicit, trusted protocol policy later.
-                callbacks.onBlockedExternalProtocol(request.uri)
+                // Never launch an external app from an arbitrary page or redirect.
+                // Only surface user-initiated requests to the shell; the shell must
+                // apply its allowlist and provider-compatible authentication policy.
+                if (request.hasUserGesture) {
+                    callbacks.onExternalProtocolRequested(request.uri, true)
+                } else {
+                    callbacks.onBlockedExternalProtocol(request.uri)
+                }
                 return GeckoResult.deny()
             }
 
