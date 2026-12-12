@@ -392,13 +392,17 @@ browser = RustiteGeckoBrowserView(
                 },
                 onPopupSessionCreated = { parent, child, url ->
                     runOnUiThread {
-                        if (activeTab in tabs.indices) tabs[activeTab].engineSession = parent
-                        if (url.startsWith("https://") || url.startsWith("http://")) {
-                            tabs.add(TabState(url = url, title = url, engineSession = child))
+                        val parentIndex = tabs.indexOfFirst { it.engineSession === parent }
+                        if (parentIndex >= 0) tabs[parentIndex].engineSession = parent
+                        val safeWindow = url.startsWith("https://") || url.startsWith("http://") || url == "about:blank"
+                        if (safeWindow) {
+                            val initialUrl = if (url == "about:blank") "about:blank" else url
+                            tabs.add(TabState(url = initialUrl, title = if (url == "about:blank") "New tab" else url, engineSession = child))
                             activeTab = tabs.lastIndex
+                            showWebsiteSurface()
                             refreshTabRail()
                             saveBrowserSession()
-                            recordDevEvent("GeckoView", "Opened popup in a separate tab session")
+                            recordDevEvent("GeckoView", "Opened popup in a separate tab session (${Uri.parse(url).scheme ?: "unknown"})")
                         } else {
                             browser.closeTabSession(child)
                         }
@@ -2645,7 +2649,7 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun normalizedTabUrl(url: String?): String =
-        if (url.isNullOrBlank() || url == "about:blank" || url.startsWith(HOME_URL)) "rustite://home" else url
+        if (url.isNullOrBlank() || url.startsWith(HOME_URL)) "rustite://home" else url
 
     private fun switchTab(index: Int) {
         if (index !in tabs.indices || index == activeTab) return
@@ -2663,10 +2667,10 @@ browser = RustiteGeckoBrowserView(
         if (needsLoad) {
             targetTab.engineSession = browser.createTabSession()
         } else {
-            browser.attachSession(targetTab.engineSession!!)
+            browser.attachSession(targetTab.engineSession!!, target)
         }
         activeTab = index
-        if (target == "rustite://home" || target.isBlank() || target == "about:blank") {
+        if (target == "rustite://home" || target.isBlank()) {
             loadHome()
         } else {
             showWebsiteSurface()
