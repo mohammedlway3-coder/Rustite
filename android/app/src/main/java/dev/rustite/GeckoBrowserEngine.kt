@@ -85,6 +85,7 @@ class GeckoBrowserEngine(
     private var opened = false
     private var closed = false
     private var lastUrl: String? = null
+    private var virtualUrl: String? = null
     private var sessionState: GeckoSession.SessionState? = null
     private var bridgePort: WebExtension.Port? = null
     private val pendingJavaScript = ConcurrentHashMap<String, (String?) -> Unit>()
@@ -93,7 +94,7 @@ class GeckoBrowserEngine(
         get() = geckoView
 
     override val currentUrl: String?
-        get() = lastUrl
+        get() = virtualUrl ?: lastUrl
 
     private var backAvailable = false
     private var forwardAvailable = false
@@ -144,9 +145,10 @@ class GeckoBrowserEngine(
                 hasUserGesture: Boolean
             ) {
                 if (!url.isNullOrBlank()) {
-                    val changed = lastUrl != url
-                    lastUrl = url
-                    if (changed) callbacks.onLocationChanged(url)
+                    if (virtualUrl == null || !url.startsWith("data:")) lastUrl = url
+                    val reportedUrl = virtualUrl ?: url
+                    val changed = lastUrl != reportedUrl
+                    if (changed) callbacks.onLocationChanged(reportedUrl)
                 }
             }
 
@@ -266,6 +268,7 @@ class GeckoBrowserEngine(
 
     override fun loadUrl(url: String) {
         ensureOpen()
+        virtualUrl = null
         callbacks.onNavigationStarted(url)
         session.loadUri(url)
     }
@@ -309,8 +312,10 @@ class GeckoBrowserEngine(
         if (opened) session.reload()
     }
 
-    fun loadData(data: String, mimeType: String = "text/html") {
+    fun loadData(data: String, mimeType: String = "text/html", displayUrl: String? = null) {
         ensureOpen()
+        virtualUrl = displayUrl
+        if (!displayUrl.isNullOrBlank()) lastUrl = displayUrl
         session.load(GeckoSession.Loader().data(data, mimeType))
     }
 
