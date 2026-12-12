@@ -2853,7 +2853,14 @@ browser = RustiteGeckoBrowserView(
     override fun onPause() {
         saveBrowserSession()
         if (::browser.isInitialized) {
-            browser.onPause()
+            if (activeWebAuthnResult == null) {
+                browser.onPause()
+            } else {
+                // The FIDO/credential activity temporarily covers Rustite. Keep the
+                // originating Gecko session active until Android returns its result,
+                // otherwise Gecko may cancel the pending navigator.credentials call.
+                recordDevEvent("WebAuthn", "Keeping the Gecko session active while Android passkey UI is open")
+            }
             browser.pauseTimers()
         }
         loadingAnimator?.pause()
