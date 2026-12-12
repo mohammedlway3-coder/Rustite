@@ -1,0 +1,19 @@
+{
+  "manifest_version": 2,
+  "name": "Rustite Gecko bridge",
+  "version": "1.0.0",
+  "description": "Privileged, app-bundled bridge for Rustite browser integrations.",
+  "permissions": [
+    "geckoViewAddons",
+    "nativeMessaging",
+    "nativeMessagingFromContent"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["bridge.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}
