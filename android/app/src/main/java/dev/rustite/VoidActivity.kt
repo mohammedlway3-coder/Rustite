@@ -227,32 +227,28 @@ class VoidActivity : ComponentActivity() {
     }
 
     private fun probeVoidWebAuthnCapabilities(webView: WebView) {
+        // evaluateJavascript serializes the immediate return value. It does not
+        // await Promises, so an async IIFE is serialized as {} by Chromium.
+        // Keep this probe synchronous and report API exposure separately from
+        // the asynchronous platform-authenticator availability check.
         val script = """
-            (async () => {
+            (() => {
               const pk = globalThis.PublicKeyCredential;
               const credentials = navigator.credentials;
-              const result = {
+              return {
                 secureContext: globalThis.isSecureContext === true,
                 publicKeyCredential: typeof pk === "function",
                 credentialsGet: !!credentials && typeof credentials.get === "function",
                 credentialsCreate: !!credentials && typeof credentials.create === "function",
-                platformAvailabilityMethod: !!pk && typeof pk.isUserVerifyingPlatformAuthenticatorAvailable === "function",
-                platformAuthenticatorAvailable: null,
-                platformAvailabilityError: null
+                platformAvailabilityMethod: !!pk &&
+                  typeof pk.isUserVerifyingPlatformAuthenticatorAvailable === "function",
+                conditionalMediationMethod: !!pk &&
+                  typeof pk.isConditionalMediationAvailable === "function"
               };
-              if (result.platformAvailabilityMethod) {
-                try {
-                  result.platformAuthenticatorAvailable =
-                    await pk.isUserVerifyingPlatformAuthenticatorAvailable();
-                } catch (error) {
-                  result.platformAvailabilityError = error && error.name ? error.name : "Error";
-                }
-              }
-              return result;
             })()
         """.trimIndent()
         webView.evaluateJavascript(script) { result ->
-            recordVoidEvent("Void WebView WebAuthn capability probe: " + (result ?: "no response"))
+            recordVoidEvent("Void WebView WebAuthn synchronous capability probe: " + (result ?: "no response"))
         }
     }
 
