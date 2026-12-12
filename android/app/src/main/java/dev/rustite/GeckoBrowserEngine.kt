@@ -182,7 +182,9 @@ class GeckoBrowserEngine(
                 uri: String?,
                 error: org.mozilla.geckoview.WebRequestError
             ): GeckoResult<String>? {
-                callbacks.onLoadError(uri.orEmpty(), error.toString())
+                val detail = "Gecko error code=${error.code}, category=${error.category}, message=${error.message ?: error.toString()}"
+                Log.e(TAG, "Page load failed for ${uri.orEmpty()}: $detail")
+                callbacks.onLoadError(uri.orEmpty(), detail)
                 return null
             }
 

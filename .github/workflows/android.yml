@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "android/**"
+      - "scripts/**"
       - ".github/workflows/android.yml"
       - ".github/workflows/release.yml"
   workflow_dispatch:

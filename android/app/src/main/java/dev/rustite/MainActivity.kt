@@ -2048,6 +2048,77 @@ browser = RustiteGeckoBrowserView(
         }
     }
 
+    private fun launchUpdateInstaller(apk: java.io.File) {
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            this, "$packageName.fileprovider", apk
+        )
+        launchUpdateInstaller(uri)
+    }
+
+    private fun sha256Of(file: java.io.File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { stream ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun downloadUpdateFile(url: String, destination: java.io.File) {
+        val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 60000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Rustite-Android")
+        }
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw java.io.IOException("Update server returned HTTP ${connection.responseCode}")
+            }
+            destination.parentFile?.mkdirs()
+            connection.inputStream.use { input ->
+                destination.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyUpdateSigningCertificate(apk: java.io.File) {
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            android.content.pm.PackageManager.GET_SIGNATURES
+        }
+        val installed = packageManager.getPackageInfo(packageName, flags)
+        val candidate = packageManager.getPackageArchiveInfo(apk.absolutePath, flags)
+            ?: throw IllegalStateException("Reconstructed update is not a valid APK")
+        val installedSigners = if (Build.VERSION.SDK_INT >= 28) {
+            installed.signingInfo?.apkContentsSigners
+        } else installed.signatures
+        val candidateSigners = if (Build.VERSION.SDK_INT >= 28) {
+            candidate.signingInfo?.apkContentsSigners
+        } else candidate.signatures
+        if (installed.packageName != candidate.packageName ||
+            installedSigners.isNullOrEmpty() || candidateSigners.isNullOrEmpty() ||
+            !installedSigners.toSet().containsAll(candidateSigners.toSet()) ||
+            !candidateSigners.toSet().containsAll(installedSigners.toSet())) {
+            throw SecurityException("Update package identity or signing certificate does not match")
+        }
+    }
+
     private fun sha256Of(uri: Uri): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         val input = contentResolver.openInputStream(uri)
@@ -2085,12 +2156,14 @@ browser = RustiteGeckoBrowserView(
                 var apkUrl = metadata.optString("apkUrl")
                 var expectedSha256 = metadata.optString("sha256")
                 var selectedAbi = "universal"
+                var selectedAbiMetadata: org.json.JSONObject? = null
                 val abiArtifacts = metadata.optJSONObject("apks")
                 if (abiArtifacts != null) {
                     val selected = Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
                         abiArtifacts.optJSONObject(abi)?.let { abi to it }
                     } ?: throw IllegalStateException("No Rustite APK is published for this device's supported ABIs")
                     selectedAbi = selected.first
+                    selectedAbiMetadata = selected.second
                     apkUrl = selected.second.optString("apkUrl")
                     expectedSha256 = selected.second.optString("sha256")
                     if (expectedSha256.isBlank()) throw IllegalStateException("The selected APK has no checksum")
@@ -2103,6 +2176,45 @@ browser = RustiteGeckoBrowserView(
                     runOnUiThread { Toast.makeText(this, "Rustite is up to date (build $installedCode).", Toast.LENGTH_LONG).show() }
                     return@Thread
                 }
+
+                // Prefer a signed-APK binary delta only when it matches the exact
+                // installed base build. Any mismatch or patch failure falls back
+                // to the normal ABI-specific APK download below.
+                val delta = selectedAbiMetadata?.optJSONObject("delta")
+                if (delta != null && delta.optLong("fromVersionCode", -1L) == installedCode) {
+                    try {
+                        val installedApk = java.io.File(applicationInfo.sourceDir)
+                        val installedHash = sha256Of(installedApk)
+                        if (installedHash.equals(delta.optString("fromSha256"), ignoreCase = true)) {
+                            val patchUrl = delta.optString("deltaUrl")
+                            val patchHash = delta.optString("deltaSha256")
+                            if (patchUrl.isBlank() || patchHash.isBlank()) {
+                                throw IllegalStateException("Delta metadata is incomplete")
+                            }
+                            val updateDir = java.io.File(filesDir, "updates").apply { mkdirs() }
+                            val patchFile = java.io.File(updateDir, "rustite-$selectedAbi.rdp")
+                            val reconstructedApk = java.io.File(updateDir, "rustite-$selectedAbi-$latestCode.apk")
+                            downloadUpdateFile(patchUrl, patchFile)
+                            if (!sha256Of(patchFile).equals(patchHash, ignoreCase = true)) {
+                                throw SecurityException("Downloaded delta failed SHA-256 verification")
+                            }
+                            ApkDeltaPatcher.apply(installedApk, patchFile, reconstructedApk)
+                            if (!sha256Of(reconstructedApk).equals(expectedSha256, ignoreCase = true)) {
+                                throw SecurityException("Reconstructed APK failed SHA-256 verification")
+                            }
+                            verifyUpdateSigningCertificate(reconstructedApk)
+                            patchFile.delete()
+                            runOnUiThread {
+                                Toast.makeText(this, "Small Rustite update ready. Review the Android installer to apply it.", Toast.LENGTH_LONG).show()
+                                launchUpdateInstaller(reconstructedApk)
+                            }
+                            return@Thread
+                        }
+                    } catch (deltaError: Exception) {
+                        recordDevError("Updater", "Delta update unavailable; falling back to the full signed APK.", deltaError)
+                    }
+                }
+
                 runOnUiThread {
                     Toast.makeText(this, "Rustite $latestName (build $latestCode, $selectedAbi) found. Downloading…", Toast.LENGTH_LONG).show()
                     pendingUpdateSha256 = expectedSha256.takeIf { it.isNotBlank() }
