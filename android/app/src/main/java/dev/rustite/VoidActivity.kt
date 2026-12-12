@@ -227,15 +227,15 @@ class VoidActivity : ComponentActivity() {
     }
 
     private fun probeVoidWebAuthnCapabilities(webView: WebView) {
-        // evaluateJavascript serializes the immediate return value. It does not
-        // await Promises, so an async IIFE is serialized as {} by Chromium.
-        // Keep this probe synchronous and report API exposure separately from
-        // the asynchronous platform-authenticator availability check.
+        // WebView evaluateJavascript does not await Promises. Store the async
+        // authenticator result under a per-probe key, then poll it from Android.
+        val resultKey = "__rustiteWebAuthnProbe_" + UUID.randomUUID().toString().replace("-", "")
         val script = """
             (() => {
+              const key = ${JSONObject.quote(resultKey)};
               const pk = globalThis.PublicKeyCredential;
               const credentials = navigator.credentials;
-              return {
+              const report = {
                 secureContext: globalThis.isSecureContext === true,
                 publicKeyCredential: typeof pk === "function",
                 credentialsGet: !!credentials && typeof credentials.get === "function",
@@ -243,12 +243,45 @@ class VoidActivity : ComponentActivity() {
                 platformAvailabilityMethod: !!pk &&
                   typeof pk.isUserVerifyingPlatformAuthenticatorAvailable === "function",
                 conditionalMediationMethod: !!pk &&
-                  typeof pk.isConditionalMediationAvailable === "function"
+                  typeof pk.isConditionalMediationAvailable === "function",
+                platformAuthenticatorAvailable: null,
+                platformAvailabilityError: null
               };
+              const finish = () => { try { globalThis[key] = JSON.stringify(report); } catch (_) {} };
+              if (!report.platformAvailabilityMethod) { finish(); return true; }
+              Promise.resolve().then(() =>
+                pk.isUserVerifyingPlatformAuthenticatorAvailable()
+              ).then(value => {
+                report.platformAuthenticatorAvailable = value === true;
+                finish();
+              }).catch(error => {
+                report.platformAvailabilityError = error && error.name ? error.name : "UnknownError";
+                finish();
+              });
+              return true;
             })()
         """.trimIndent()
-        webView.evaluateJavascript(script) { result ->
-            recordVoidEvent("Void WebView WebAuthn synchronous capability probe: " + (result ?: "no response"))
+        webView.evaluateJavascript(script) {
+            var attempts = 0
+            fun readResult() {
+                if (!webView.isAttachedToWindow) return
+                webView.evaluateJavascript(
+                    "globalThis[${JSONObject.quote(resultKey)}] || null"
+                ) { encoded ->
+                    val value = try {
+                        if (encoded == null || encoded == "null") null
+                        else org.json.JSONTokener(encoded).nextValue() as? String
+                    } catch (_: Exception) { null }
+                    if (value != null) {
+                        recordVoidEvent("Void WebView WebAuthn async capability probe: " + value)
+                    } else if (++attempts < 30) {
+                        webView.postDelayed({ readResult() }, 150L)
+                    } else {
+                        recordVoidEvent("Void WebView WebAuthn async capability probe: timed out")
+                    }
+                }
+            }
+            webView.postDelayed({ readResult() }, 150L)
         }
     }
 
