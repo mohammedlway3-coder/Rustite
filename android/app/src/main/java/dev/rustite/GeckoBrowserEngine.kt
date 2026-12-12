@@ -12,6 +12,8 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.ExperimentalGeckoViewApi
+import org.mozilla.geckoview.GeckoPreferenceController
 import org.mozilla.geckoview.WebExtension
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -52,7 +54,9 @@ class GeckoBrowserEngine(
     data class Settings(
         val javaScriptEnabled: Boolean = true,
         val trackingProtectionEnabled: Boolean = true,
-        val privateMode: Boolean = false
+        val privateMode: Boolean = false,
+        val imagesEnabled: Boolean = true,
+        val blockThirdPartyCookies: Boolean = true
     )
 
     data class Callbacks(
@@ -255,6 +259,8 @@ class GeckoBrowserEngine(
         geckoView.setSession(session)
         session.setActive(true)
         opened = true
+        setImagesEnabled(settings.imagesEnabled)
+        setThirdPartyCookiesBlocked(settings.blockThirdPartyCookies)
 
         // GeckoView intentionally exposes page interaction through WebExtensions,
         // not an unrestricted evaluateJavascript API. Install Rustite's bundled
@@ -378,6 +384,30 @@ class GeckoBrowserEngine(
         if (opened) session.settings.setUseTrackingProtection(enabled)
     }
 
+    @OptIn(markerClass = [ExperimentalGeckoViewApi::class])
+    fun setImagesEnabled(enabled: Boolean) {
+        GeckoPreferenceController.setGeckoPref(
+            "permissions.default.image",
+            if (enabled) 1 else 2,
+            GeckoPreferenceController.PREF_BRANCH_USER
+        ).accept(
+            { },
+            { error -> Log.w(TAG, "Could not update Gecko image policy", error) }
+        )
+    }
+
+    @OptIn(markerClass = [ExperimentalGeckoViewApi::class])
+    fun setThirdPartyCookiesBlocked(blocked: Boolean) {
+        GeckoPreferenceController.setGeckoPref(
+            "network.cookie.cookieBehavior",
+            if (blocked) 1 else 0,
+            GeckoPreferenceController.PREF_BRANCH_USER
+        ).accept(
+            { },
+            { error -> Log.w(TAG, "Could not update Gecko cookie policy", error) }
+        )
+    }
+
     fun setDesktopMode(enabled: Boolean) {
         if (!opened) return
         session.settings.setUserAgentMode(
@@ -479,6 +509,9 @@ class GeckoBrowserEngine(
             bridgeReady = false
             bridgePort = null
             opened = false
+            pendingJavaScript.values.forEach { it(null) }
+            pendingJavaScript.clear()
+            pendingBridgeMessages.clear()
             pendingNavigation = {
                 if (fallback == lastDataDisplayUrl && !lastDataContent.isNullOrBlank()) {
                     allowRustiteDataLoad = true
