@@ -376,9 +376,6 @@ browser = RustiteGeckoBrowserView(
                 onExternalProtocolRequested = { url, _ ->
                     runOnUiThread { handleGeckoExternalProtocol(url) }
                 },
-                onAuthorizationRequested = { uri ->
-                    runOnUiThread { openInBrowserSession(uri) }
-                },
                 onBlockedExternalProtocol = { url ->
                     recordDevLog("INFO", "GeckoView", "Blocked automatic external protocol navigation: $url", null)
                 },
@@ -2584,15 +2581,8 @@ browser = RustiteGeckoBrowserView(
         if (target == "rustite://home" || target.isBlank() || target == "about:blank") {
             loadHome()
         } else {
-            val targetUri = try { Uri.parse(target) } catch (_: Exception) { null }
-            if (targetUri != null &&
-                RustiteAuthorizationTabs.isAuthorizationUrl(targetUri)) {
-                showWebsiteSurface()
-                openInBrowserSession(targetUri)
-            } else {
-                showWebsiteSurface()
-                browser.loadUrl(target)
-            }
+            showWebsiteSurface()
+            browser.loadUrl(target)
         }
         refreshTabRail()
         saveBrowserSession()
@@ -2674,11 +2664,6 @@ browser = RustiteGeckoBrowserView(
         saveBrowserSession()
     }
 
-    private fun isExternalBrowserSessionUrl(raw: String?): Boolean {
-        val uri = try { Uri.parse(raw.orEmpty()) } catch (_: Exception) { return false }
-        return RustiteAuthorizationTabs.isAuthorizationUrl(uri)
-    }
-
     /**
      * GeckoView only hands non-web protocols to Rustite after a user gesture.
      * Keep the allowlist narrow; never auto-launch intent: URLs or arbitrary schemes.
@@ -2727,19 +2712,6 @@ browser = RustiteGeckoBrowserView(
         }
     }
 
-    private fun openInBrowserSession(uri: Uri) {
-        if (tabs.isNotEmpty()) {
-            tabs[activeTab].url = uri.toString()
-            tabs[activeTab].title = if (RustiteAuthorizationTabs.isChatGPTUrl(uri)) "ChatGPT (browser session)" else "Sign-in (browser session)"
-        }
-        address.setText(uri.toString())
-        pageTitle.text = "OPENED IN BROWSER SESSION"
-        refreshTabRail()
-        saveBrowserSession()
-        RustiteAuthorizationTabs.launch(this, uri)
-        Toast.makeText(this, "This page uses your browser's sign-in session. Close the browser tab to return to Rustite.", Toast.LENGTH_LONG).show()
-    }
-
     private fun navigate(input: String) {
         val text = input.trim()
         if (text.isEmpty()) return
@@ -2751,15 +2723,8 @@ browser = RustiteGeckoBrowserView(
         tabs[activeTab].title = candidate
         tabs[activeTab].icon = null
         refreshTabRail()
-        val candidateUri = try { Uri.parse(candidate) } catch (_: Exception) { null }
-        if (candidateUri != null &&
-            RustiteAuthorizationTabs.isAuthorizationUrl(candidateUri)) {
-            showWebsiteSurface()
-            openInBrowserSession(candidateUri)
-        } else {
-            showWebsiteSurface()
-            browser.loadUrl(candidate)
-        }
+        showWebsiteSurface()
+        browser.loadUrl(candidate)
         saveBrowserSession()
         address.clearFocus()
     }
