@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.IntentFilter
 import android.app.DownloadManager
+import android.app.PendingIntent
 import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
@@ -42,14 +43,40 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import org.mozilla.geckoview.GeckoResult
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.Collections
+import java.util.ArrayDeque
+import java.util.concurrent.CancellationException
 
 /** Rustite Android browser with a dark, neon-accented gaming-browser aesthetic. */
 class MainActivity : ComponentActivity() {
+    private data class PendingWebAuthnLaunch(
+        val pendingIntent: PendingIntent,
+        val result: GeckoResult<Intent>
+    )
+    private val pendingWebAuthnLaunches = ArrayDeque<PendingWebAuthnLaunch>()
+    private var activeWebAuthnResult: GeckoResult<Intent>? = null
+    private val webAuthnActivityLauncher =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { activityResult ->
+            val pending = activeWebAuthnResult
+            activeWebAuthnResult = null
+            if (pending != null) {
+                if (activityResult.resultCode == RESULT_OK) {
+                    pending.complete(activityResult.data ?: Intent())
+                } else {
+                    pending.completeExceptionally(CancellationException("Android passkey activity was cancelled"))
+                }
+            }
+            launchNextWebAuthnActivity()
+        }
+
     private lateinit var browser: RustiteGeckoBrowserView
+    private lateinit var homeRenderer: android.webkit.WebView
     private lateinit var browserRoot: LinearLayout
     private val prefs by lazy { getSharedPreferences("rustite_settings", MODE_PRIVATE) }
     private lateinit var address: EditText
@@ -375,9 +402,6 @@ browser = RustiteGeckoBrowserView(
                 onExternalProtocolRequested = { url, _ ->
                     runOnUiThread { handleGeckoExternalProtocol(url) }
                 },
-                onAuthorizationRequested = { uri ->
-                    runOnUiThread { openInBrowserSession(uri) }
-                },
                 onBlockedExternalProtocol = { url ->
                     recordDevLog("INFO", "GeckoView", "Blocked automatic external protocol navigation: $url", null)
                 },
@@ -401,6 +425,9 @@ browser = RustiteGeckoBrowserView(
                 },
                 onDownloadRequested = { url, mimeType, disposition, _ ->
                     runOnUiThread { enqueueGeckoDownload(url, mimeType, disposition) }
+                },
+                onStartActivityForResult = { pendingIntent ->
+                    requestWebAuthnActivity(pendingIntent)
                 }
             )
         )
@@ -426,6 +453,30 @@ browser = RustiteGeckoBrowserView(
 
         val pageFrame = FrameLayout(this)
         pageFrame.addView(browser, FrameLayout.LayoutParams(-1, -1))
+        homeRenderer = android.webkit.WebView(this).apply {
+            setBackgroundColor(Color.rgb(7, 7, 9))
+            visibility = View.GONE
+            settings.javaScriptEnabled = false
+            settings.domStorageEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.blockNetworkLoads = true
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val target = request?.url ?: return true
+                    if (target.scheme == "http" || target.scheme == "https") navigate(target.toString())
+                    return true
+                }
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, url: String?): Boolean {
+                    val target = try { Uri.parse(url.orEmpty()) } catch (_: Exception) { return true }
+                    if (target.scheme == "http" || target.scheme == "https") navigate(target.toString())
+                    return true
+                }
+            }
+        }
+        pageFrame.addView(homeRenderer, FrameLayout.LayoutParams(-1, -1))
         pageOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -481,7 +532,11 @@ browser = RustiteGeckoBrowserView(
         activeTab = activeTab.coerceIn(0, tabs.lastIndex)
         refreshTabRail()
         if (savedInstanceState != null) {
-            if (browser.restoreState(savedInstanceState) == null) loadTabAt(activeTab)
+            if (browser.restoreState(savedInstanceState) == null) {
+                loadTabAt(activeTab)
+            } else if (tabs[activeTab].url == "rustite://home") {
+                loadHome()
+            }
         } else loadTabAt(activeTab)
     }
 
@@ -572,7 +627,7 @@ browser = RustiteGeckoBrowserView(
     private fun saveBrowserSession() {
         if (tabs.isEmpty()) return
         if (::browser.isInitialized && activeTab in tabs.indices) {
-            if (!isExternalBrowserSessionUrl(tabs[activeTab].url)) tabs[activeTab].url = normalizedTabUrl(browser.url)
+            tabs[activeTab].url = normalizedTabUrl(browser.url)
         }
         val storedTabs = org.json.JSONArray()
         tabs.forEach { tab ->
@@ -1634,6 +1689,41 @@ browser = RustiteGeckoBrowserView(
             }.setNegativeButton("Cancel", null).show()
     }
 
+    private fun requestWebAuthnActivity(pendingIntent: PendingIntent): GeckoResult<Intent> {
+        val result = GeckoResult<Intent>()
+        if (isFinishing || isDestroyed) {
+            result.completeExceptionally(IllegalStateException("Rustite is not available to handle the passkey request"))
+            return result
+        }
+        pendingWebAuthnLaunches.addLast(PendingWebAuthnLaunch(pendingIntent, result))
+        launchNextWebAuthnActivity()
+        return result
+    }
+
+    private fun launchNextWebAuthnActivity() {
+        if (activeWebAuthnResult != null || pendingWebAuthnLaunches.isEmpty() || isFinishing || isDestroyed) return
+        val next = pendingWebAuthnLaunches.removeFirst()
+        activeWebAuthnResult = next.result
+        try {
+            webAuthnActivityLauncher.launch(
+                IntentSenderRequest.Builder(next.pendingIntent.intentSender).build()
+            )
+        } catch (error: Exception) {
+            activeWebAuthnResult = null
+            next.result.completeExceptionally(error)
+            launchNextWebAuthnActivity()
+        }
+    }
+
+    private fun cancelPendingWebAuthnActivities() {
+        val error = CancellationException("Rustite activity was closed during passkey authentication")
+        activeWebAuthnResult?.completeExceptionally(error)
+        activeWebAuthnResult = null
+        while (pendingWebAuthnLaunches.isNotEmpty()) {
+            pendingWebAuthnLaunches.removeFirst().result.completeExceptionally(error)
+        }
+    }
+
     private fun beginCustomShortcut() {
         if (Build.VERSION.SDK_INT < 26) {
             Toast.makeText(this, "Custom launcher shortcuts require Android 8 or newer.", Toast.LENGTH_LONG).show()
@@ -2048,6 +2138,77 @@ browser = RustiteGeckoBrowserView(
         }
     }
 
+    private fun launchUpdateInstaller(apk: java.io.File) {
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            this, "$packageName.fileprovider", apk
+        )
+        launchUpdateInstaller(uri)
+    }
+
+    private fun sha256Of(file: java.io.File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { stream ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun downloadUpdateFile(url: String, destination: java.io.File) {
+        val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 60000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Rustite-Android")
+        }
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw java.io.IOException("Update server returned HTTP ${connection.responseCode}")
+            }
+            destination.parentFile?.mkdirs()
+            connection.inputStream.use { input ->
+                destination.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyUpdateSigningCertificate(apk: java.io.File) {
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            android.content.pm.PackageManager.GET_SIGNATURES
+        }
+        val installed = packageManager.getPackageInfo(packageName, flags)
+        val candidate = packageManager.getPackageArchiveInfo(apk.absolutePath, flags)
+            ?: throw IllegalStateException("Reconstructed update is not a valid APK")
+        val installedSigners = if (Build.VERSION.SDK_INT >= 28) {
+            installed.signingInfo?.apkContentsSigners
+        } else installed.signatures
+        val candidateSigners = if (Build.VERSION.SDK_INT >= 28) {
+            candidate.signingInfo?.apkContentsSigners
+        } else candidate.signatures
+        if (installed.packageName != candidate.packageName ||
+            installedSigners.isNullOrEmpty() || candidateSigners.isNullOrEmpty() ||
+            !installedSigners.toSet().containsAll(candidateSigners.toSet()) ||
+            !candidateSigners.toSet().containsAll(installedSigners.toSet())) {
+            throw SecurityException("Update package identity or signing certificate does not match")
+        }
+    }
+
     private fun sha256Of(uri: Uri): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         val input = contentResolver.openInputStream(uri)
@@ -2085,12 +2246,14 @@ browser = RustiteGeckoBrowserView(
                 var apkUrl = metadata.optString("apkUrl")
                 var expectedSha256 = metadata.optString("sha256")
                 var selectedAbi = "universal"
+                var selectedAbiMetadata: org.json.JSONObject? = null
                 val abiArtifacts = metadata.optJSONObject("apks")
                 if (abiArtifacts != null) {
                     val selected = Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
                         abiArtifacts.optJSONObject(abi)?.let { abi to it }
                     } ?: throw IllegalStateException("No Rustite APK is published for this device's supported ABIs")
                     selectedAbi = selected.first
+                    selectedAbiMetadata = selected.second
                     apkUrl = selected.second.optString("apkUrl")
                     expectedSha256 = selected.second.optString("sha256")
                     if (expectedSha256.isBlank()) throw IllegalStateException("The selected APK has no checksum")
@@ -2103,6 +2266,45 @@ browser = RustiteGeckoBrowserView(
                     runOnUiThread { Toast.makeText(this, "Rustite is up to date (build $installedCode).", Toast.LENGTH_LONG).show() }
                     return@Thread
                 }
+
+                // Prefer a signed-APK binary delta only when it matches the exact
+                // installed base build. Any mismatch or patch failure falls back
+                // to the normal ABI-specific APK download below.
+                val delta = selectedAbiMetadata?.optJSONObject("delta")
+                if (delta != null && delta.optLong("fromVersionCode", -1L) == installedCode) {
+                    try {
+                        val installedApk = java.io.File(applicationInfo.sourceDir)
+                        val installedHash = sha256Of(installedApk)
+                        if (installedHash.equals(delta.optString("fromSha256"), ignoreCase = true)) {
+                            val patchUrl = delta.optString("deltaUrl")
+                            val patchHash = delta.optString("deltaSha256")
+                            if (patchUrl.isBlank() || patchHash.isBlank()) {
+                                throw IllegalStateException("Delta metadata is incomplete")
+                            }
+                            val updateDir = java.io.File(filesDir, "updates").apply { mkdirs() }
+                            val patchFile = java.io.File(updateDir, "rustite-$selectedAbi.rdp")
+                            val reconstructedApk = java.io.File(updateDir, "rustite-$selectedAbi-$latestCode.apk")
+                            downloadUpdateFile(patchUrl, patchFile)
+                            if (!sha256Of(patchFile).equals(patchHash, ignoreCase = true)) {
+                                throw SecurityException("Downloaded delta failed SHA-256 verification")
+                            }
+                            ApkDeltaPatcher.apply(installedApk, patchFile, reconstructedApk)
+                            if (!sha256Of(reconstructedApk).equals(expectedSha256, ignoreCase = true)) {
+                                throw SecurityException("Reconstructed APK failed SHA-256 verification")
+                            }
+                            verifyUpdateSigningCertificate(reconstructedApk)
+                            patchFile.delete()
+                            runOnUiThread {
+                                Toast.makeText(this, "Small Rustite update ready. Review the Android installer to apply it.", Toast.LENGTH_LONG).show()
+                                launchUpdateInstaller(reconstructedApk)
+                            }
+                            return@Thread
+                        }
+                    } catch (deltaError: Exception) {
+                        recordDevError("Updater", "Delta update unavailable; falling back to the full signed APK.", deltaError)
+                    }
+                }
+
                 runOnUiThread {
                     Toast.makeText(this, "Rustite $latestName (build $latestCode, $selectedAbi) found. Downloading…", Toast.LENGTH_LONG).show()
                     pendingUpdateSha256 = expectedSha256.takeIf { it.isNotBlank() }
@@ -2295,17 +2497,30 @@ browser = RustiteGeckoBrowserView(
         renderDownloads()
     }
 
+    private fun showWebsiteSurface() {
+        homeRenderer.stopLoading()
+        homeRenderer.visibility = View.GONE
+        browser.visibility = View.VISIBLE
+    }
+
     private fun loadHome() {
         if (tabs.isNotEmpty()) {
             tabs[activeTab].url = "rustite://home"
             tabs[activeTab].title = "Rustite Home"
         }
         val action = searchEngines()[prefs.getString("search_engine", "Google") ?: "Google"] ?: searchEngines()["Google"]!!
-        browser.loadDataWithBaseURL(HOME_URL,
-            HOME_HTML.replace("SEARCH_ACTION_URL", action).replace("QUICK_ACCESS_HTML", homeShortcutMarkup()),
-            "text/html", "UTF-8", null)
+        val html = HOME_HTML.replace("SEARCH_ACTION_URL", action).replace("QUICK_ACCESS_HTML", homeShortcutMarkup())
+        browser.stopLoading()
+        browser.visibility = View.GONE
+        homeRenderer.visibility = View.VISIBLE
+        homeRenderer.loadDataWithBaseURL(HOME_URL, html, "text/html", "UTF-8", null)
+        pageOverlay.visibility = View.GONE
+        uiHandler.removeCallbacks(showLoadingOverlay)
+        loadingAnimator?.cancel()
         address.setText("rustite://home")
         pageTitle.text = "RUSTITE HOME"
+        if (tabs.isNotEmpty()) refreshTabRail()
+        saveBrowserSession()
     }
 
     private fun setFullscreen(enabled: Boolean) {
@@ -2430,13 +2645,8 @@ browser = RustiteGeckoBrowserView(
         if (target == "rustite://home" || target.isBlank() || target == "about:blank") {
             loadHome()
         } else {
-            val targetUri = try { Uri.parse(target) } catch (_: Exception) { null }
-            if (targetUri != null &&
-                RustiteAuthorizationTabs.isAuthorizationUrl(targetUri)) {
-                openInBrowserSession(targetUri)
-            } else {
-                browser.loadUrl(target)
-            }
+            showWebsiteSurface()
+            browser.loadUrl(target)
         }
         refreshTabRail()
         saveBrowserSession()
@@ -2471,7 +2681,7 @@ browser = RustiteGeckoBrowserView(
 
     private fun closeTab(index: Int) {
         if (tabs.size <= 1 || index !in tabs.indices) return
-        if (index == activeTab && !isExternalBrowserSessionUrl(tabs[index].url)) tabs[index].url = normalizedTabUrl(browser.url)
+        if (index == activeTab) tabs[index].url = normalizedTabUrl(browser.url)
         recordRecentlyClosed(tabs[index])
         tabs.removeAt(index)
         selectedTabs.clear()
@@ -2487,7 +2697,7 @@ browser = RustiteGeckoBrowserView(
         if (selectedTabs.isEmpty()) return
         // Save the live page before rebuilding the tab list, so an unselected
         // active tab keeps its latest URL when tabs before it are closed.
-        if (activeTab in tabs.indices && !isExternalBrowserSessionUrl(tabs[activeTab].url)) {
+        if (activeTab in tabs.indices) {
             tabs[activeTab].url = normalizedTabUrl(browser.url)
         }
         if (selectedTabs.size >= tabs.size) selectedTabs.remove(activeTab)
@@ -2516,11 +2726,6 @@ browser = RustiteGeckoBrowserView(
         dismissTabActionPopup()
         loadTabAt(0)
         saveBrowserSession()
-    }
-
-    private fun isExternalBrowserSessionUrl(raw: String?): Boolean {
-        val uri = try { Uri.parse(raw.orEmpty()) } catch (_: Exception) { return false }
-        return RustiteAuthorizationTabs.isAuthorizationUrl(uri)
     }
 
     /**
@@ -2571,19 +2776,6 @@ browser = RustiteGeckoBrowserView(
         }
     }
 
-    private fun openInBrowserSession(uri: Uri) {
-        if (tabs.isNotEmpty()) {
-            tabs[activeTab].url = uri.toString()
-            tabs[activeTab].title = if (RustiteAuthorizationTabs.isChatGPTUrl(uri)) "ChatGPT (browser session)" else "Sign-in (browser session)"
-        }
-        address.setText(uri.toString())
-        pageTitle.text = "OPENED IN BROWSER SESSION"
-        refreshTabRail()
-        saveBrowserSession()
-        RustiteAuthorizationTabs.launch(this, uri)
-        Toast.makeText(this, "This page uses your browser's sign-in session. Close the browser tab to return to Rustite.", Toast.LENGTH_LONG).show()
-    }
-
     private fun navigate(input: String) {
         val text = input.trim()
         if (text.isEmpty()) return
@@ -2595,13 +2787,8 @@ browser = RustiteGeckoBrowserView(
         tabs[activeTab].title = candidate
         tabs[activeTab].icon = null
         refreshTabRail()
-        val candidateUri = try { Uri.parse(candidate) } catch (_: Exception) { null }
-        if (candidateUri != null &&
-            RustiteAuthorizationTabs.isAuthorizationUrl(candidateUri)) {
-            openInBrowserSession(candidateUri)
-        } else {
-            browser.loadUrl(candidate)
-        }
+        showWebsiteSurface()
+        browser.loadUrl(candidate)
         saveBrowserSession()
         address.clearFocus()
     }
@@ -2650,6 +2837,7 @@ browser = RustiteGeckoBrowserView(
     }
 
     override fun onDestroy() {
+        cancelPendingWebAuthnActivities()
         saveBrowserSession()
         if (updateReceiverRegistered) {
             try { unregisterReceiver(updateDownloadReceiver) } catch (_: Exception) { }
@@ -2660,6 +2848,10 @@ browser = RustiteGeckoBrowserView(
         if (::browser.isInitialized) {
             browser.stopLoading()
             browser.destroy()
+        }
+        if (::homeRenderer.isInitialized) {
+            homeRenderer.stopLoading()
+            homeRenderer.destroy()
         }
         super.onDestroy()
     }

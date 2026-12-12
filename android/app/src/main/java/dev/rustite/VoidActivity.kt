@@ -338,13 +338,13 @@ class VoidActivity : ComponentActivity() {
                 if (raw.isNotBlank()) {
                     val url = if (raw.contains(" ") || !raw.contains(".")) "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
                     else if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                    addWebsite(url, openExternalChatGPT = true)
+                    addWebsite(url)
                 }
             }.setNegativeButton("Cancel", null).show()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540, openExternalChatGPT: Boolean = false) {
+    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540) {
         recordVoidEvent("Website card created: " + android.net.Uri.parse(url).host.orEmpty())
         val card = makeCard(id, "WEB", x, y, w, h)
         val web = WebView(this).apply {
@@ -368,35 +368,19 @@ class VoidActivity : ComponentActivity() {
                 this, !prefs.getBoolean("block_third_party_cookies", true)
             )
             webViewClient = object : WebViewClient() {
-                private fun handleExternalUri(raw: String?, allowAuthorizationTab: Boolean = true): Boolean {
+                private fun handleExternalUri(raw: String?): Boolean {
                     if (raw.isNullOrBlank()) return false
                     val uri = try { android.net.Uri.parse(raw) } catch (_: Exception) { return true }
-                    if (allowAuthorizationTab &&
-                        (RustiteAuthorizationTabs.isChatGPTUrl(uri) ||
-                            RustiteAuthorizationTabs.isAuthorizationUrl(uri))) {
-                        RustiteAuthorizationTabs.launch(this@VoidActivity, uri)
+                    val scheme = uri.scheme?.lowercase() ?: return true
+                    // All website URLs, including OAuth and identity-provider pages,
+                    // stay in the Void card. Never hand intent:// URLs to Chrome.
+                    if (scheme == "http" || scheme == "https") return false
+                    if (scheme !in setOf("mailto", "tel", "sms", "geo")) {
+                        Toast.makeText(this@VoidActivity, "This link type is not allowed to open external apps.", Toast.LENGTH_SHORT).show()
                         return true
                     }
-                    val scheme = uri.scheme?.lowercase() ?: return true
-                    if (scheme == "http" || scheme == "https") return false
                     try {
-                        if (scheme == "intent") {
-                            val external = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME)
-                            val fallback = external.getStringExtra("browser_fallback_url")
-                            external.removeExtra("browser_fallback_url")
-                            try {
-                                startActivity(external)
-                            } catch (_: Exception) {
-                                if (!fallback.isNullOrBlank() &&
-                                    (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
-                                    loadUrl(fallback)
-                                } else {
-                                    Toast.makeText(this@VoidActivity, "No app can open this link", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        } else {
-                            startActivity(Intent(Intent.ACTION_VIEW, uri))
-                        }
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
                     } catch (_: Exception) {
                         Toast.makeText(this@VoidActivity, "This link needs an app that isn't available", Toast.LENGTH_SHORT).show()
                     }
@@ -408,7 +392,7 @@ class VoidActivity : ComponentActivity() {
                     handleExternalUri(url)
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean =
-                    handleExternalUri(request?.url?.toString(), request?.isForMainFrame == true)
+                    handleExternalUri(request?.url?.toString())
 
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
@@ -504,22 +488,7 @@ class VoidActivity : ComponentActivity() {
                     return true
                 }
             }
-            val initialUri = try { android.net.Uri.parse(url) } catch (_: Exception) { null }
-            if (initialUri != null && RustiteAuthorizationTabs.isChatGPTUrl(initialUri)) {
-                loadDataWithBaseURL(
-                    "https://rustite.local/",
-                    """<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-                    <body style="font-family:sans-serif;background:#171923;color:#f2f2f2;padding:24px">
-                    <h2>ChatGPT uses your browser session</h2>
-                    <p>For secure sign-in, Rustite opens ChatGPT in your regular browser. Your browser login stays there and is not copied into this website card.</p>
-                    <p><a style="color:#ff5268" href="https://chatgpt.com/">Open ChatGPT in browser</a></p>
-                    </body></html>""",
-                    "text/html", "UTF-8", null
-                )
-                if (openExternalChatGPT) RustiteAuthorizationTabs.launch(this@VoidActivity, initialUri)
-            } else {
-                loadUrl(url)
-            }
+            loadUrl(url)
         }
         web.isFocusable = true
         web.isFocusableInTouchMode = true
@@ -666,10 +635,6 @@ class VoidActivity : ComponentActivity() {
                     (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Website address", url))
                     Toast.makeText(this, "Address copied", Toast.LENGTH_SHORT).show()
                 }
-                true
-            }
-            menu.menu.add("Open in Browser").setOnMenuItemClickListener {
-                web?.url?.let { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(it))) }
                 true
             }
             menu.menu.add("Duplicate website").setOnMenuItemClickListener {
