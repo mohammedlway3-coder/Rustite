@@ -126,6 +126,7 @@ class GeckoBrowserEngine(
     private var recoveringFromCrash = false
     private var activityDelegate: GeckoRuntime.ActivityDelegate? = null
     private val pendingJavaScript = ConcurrentHashMap<String, (String?) -> Unit>()
+    private val pendingJavaScriptSessions = ConcurrentHashMap<String, GeckoSession>()
     private val pendingBridgeMessages = ConcurrentHashMap<GeckoSession, ConcurrentHashMap<String, JSONObject>>()
 
     override val view: View
@@ -413,6 +414,7 @@ class GeckoBrowserEngine(
                             val payload = message as? JSONObject ?: return
                             val id = payload.optString("id")
                             if (id.isBlank()) return
+                            pendingJavaScriptSessions.remove(id)
                             val callback = pendingJavaScript.remove(id) ?: return
                             callback(payload.optString("result").takeIf { payload.has("result") })
                         }
@@ -423,6 +425,13 @@ class GeckoBrowserEngine(
                                 bridgePort = null
                                 bridgeReady = false
                             }
+                            pendingJavaScriptSessions.entries
+                                .filter { it.value === target }
+                                .map { it.key }
+                                .forEach { id ->
+                                    pendingJavaScriptSessions.remove(id)
+                                    pendingJavaScript.remove(id)?.invoke(null)
+                                }
                         }
                     })
                 }
@@ -464,8 +473,16 @@ class GeckoBrowserEngine(
             sessionTrackingProtectionStates.remove(target)
             bridgePorts.remove(target)
             pendingBridgeMessages.remove(target)?.keys?.forEach { id ->
+                pendingJavaScriptSessions.remove(id)
                 pendingJavaScript.remove(id)?.invoke(null)
             }
+            pendingJavaScriptSessions.entries
+                .filter { it.value === target }
+                .map { it.key }
+                .forEach { id ->
+                    pendingJavaScriptSessions.remove(id)
+                    pendingJavaScript.remove(id)?.invoke(null)
+                }
             try { target.setActive(false) } catch (_: Exception) { }
             try { target.close() } catch (error: Exception) {
                 Log.w(TAG, "Could not close inactive tab session", error)
@@ -526,7 +543,10 @@ class GeckoBrowserEngine(
             return
         }
         val id = UUID.randomUUID().toString()
-        if (callback != null) pendingJavaScript[id] = callback
+        if (callback != null) {
+            pendingJavaScript[id] = callback
+            pendingJavaScriptSessions[id] = session
+        }
         val message = JSONObject()
             .put("type", "evaluate")
             .put("id", id)
@@ -540,6 +560,7 @@ class GeckoBrowserEngine(
             port.postMessage(message)
         } catch (error: Exception) {
             pendingJavaScript.remove(id)
+            pendingJavaScriptSessions.remove(id)
             pendingBridgeMessages[session]?.remove(id)
             Log.w(TAG, "Could not dispatch page script through Gecko bridge", error)
             callback?.invoke(null)
@@ -772,6 +793,7 @@ class GeckoBrowserEngine(
         pendingBridgeMessages.clear()
         pendingJavaScript.values.forEach { it(null) }
         pendingJavaScript.clear()
+        pendingJavaScriptSessions.clear()
         preferenceThread.quitSafely()
     }
 
@@ -789,7 +811,9 @@ class GeckoBrowserEngine(
             opened = false
             pendingJavaScript.values.forEach { it(null) }
             pendingJavaScript.clear()
+            pendingJavaScriptSessions.clear()
             pendingBridgeMessages.clear()
+            bridgePorts.clear()
             pendingNavigation = {
                 if (fallback == lastDataDisplayUrl && !lastDataContent.isNullOrBlank()) {
                     allowRustiteDataLoad = true
