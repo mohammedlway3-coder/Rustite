@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 import android.view.View
 import org.json.JSONObject
@@ -72,6 +74,7 @@ class GeckoBrowserEngine(
         val onContentCrash: () -> Unit = {},
         /** Called for a user-initiated target=_blank/window.open request. The shell owns tab creation. */
         val onPopupRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
+        val onPopupSessionCreated: (parent: GeckoSession, child: GeckoSession, url: String) -> Unit = { _, _, _ -> },
         /** Called for non-web schemes. The shell must apply an explicit protocol allowlist. */
         val onExternalProtocolRequested: (url: String, hasUserGesture: Boolean) -> Unit = { _, _ -> },
         val onBlockedExternalProtocol: (String) -> Unit = {},
@@ -82,14 +85,28 @@ class GeckoBrowserEngine(
     )
 
     private val appContext = context.applicationContext
+    private val preferenceThread = HandlerThread("Rustite-GeckoPreferences").apply { start() }
+    private val preferenceHandler = Handler(preferenceThread.looper)
     private val geckoView = GeckoView(context)
-    private val session = GeckoSession(
+    private var session = GeckoSession(
         GeckoSessionSettings.Builder()
             .allowJavascript(settings.javaScriptEnabled)
             .useTrackingProtection(settings.trackingProtectionEnabled)
             .usePrivateMode(settings.privateMode)
             .build()
     )
+    private val managedSessions = ConcurrentHashMap.newKeySet<GeckoSession>()
+    private val sessionUrls = ConcurrentHashMap<GeckoSession, String>()
+    private val sessionBackStates = ConcurrentHashMap<GeckoSession, Boolean>()
+    private val sessionForwardStates = ConcurrentHashMap<GeckoSession, Boolean>()
+    private val sessionJavaScriptStates = ConcurrentHashMap<GeckoSession, Boolean>()
+    private val sessionTrackingProtectionStates = ConcurrentHashMap<GeckoSession, Boolean>()
+    private var defaultJavaScriptEnabled = settings.javaScriptEnabled
+    private var defaultTrackingProtectionEnabled = settings.trackingProtectionEnabled
+    private var imagesEnabled = settings.imagesEnabled
+    private var thirdPartyCookiesBlocked = settings.blockThirdPartyCookies
+    private var desktopModeEnabled = false
+    private var userAgentOverride: String? = null
     private var opened = false
     private var closed = false
     private var lastUrl: String? = null
@@ -101,19 +118,38 @@ class GeckoBrowserEngine(
     private var sessionState: GeckoSession.SessionState? = null
     private var bridgePort: WebExtension.Port? = null
     private var bridgeReady = false
+    private var bridgeExtension: WebExtension? = null
+    private val bridgePorts = ConcurrentHashMap<GeckoSession, WebExtension.Port>()
     private var allowRustiteDataLoad = false
     private var pendingNavigation: (() -> Unit)? = null
     private var pendingRestoreState: GeckoSession.SessionState? = null
     private var recoveringFromCrash = false
     private var activityDelegate: GeckoRuntime.ActivityDelegate? = null
     private val pendingJavaScript = ConcurrentHashMap<String, (String?) -> Unit>()
-    private val pendingBridgeMessages = ConcurrentHashMap<String, JSONObject>()
+    private val pendingJavaScriptSessions = ConcurrentHashMap<String, GeckoSession>()
+    private val pendingBridgeMessages = ConcurrentHashMap<GeckoSession, ConcurrentHashMap<String, JSONObject>>()
 
     override val view: View
         get() = geckoView
 
     override val currentUrl: String?
-        get() = virtualUrl ?: lastUrl
+        get() = virtualUrl ?: sessionUrls[session] ?: lastUrl
+
+    val currentSession: GeckoSession
+        get() = session
+
+    val isJavaScriptEnabled: Boolean
+        get() = sessionJavaScriptStates[session] ?: defaultJavaScriptEnabled
+    val isTrackingProtectionEnabled: Boolean
+        get() = sessionTrackingProtectionStates[session] ?: defaultTrackingProtectionEnabled
+    val areImagesEnabled: Boolean
+        get() = imagesEnabled
+    val areThirdPartyCookiesBlocked: Boolean
+        get() = thirdPartyCookiesBlocked
+    val isDesktopModeEnabled: Boolean
+        get() = desktopModeEnabled
+    val currentUserAgentOverride: String?
+        get() = userAgentOverride
 
     private var backAvailable = false
     private var forwardAvailable = false
@@ -125,6 +161,7 @@ class GeckoBrowserEngine(
         get() = forwardAvailable
 
     init {
+        managedSessions.add(session)
         session.setNavigationDelegate(object : GeckoSession.NavigationDelegate {
             override fun onLoadRequest(
                 session: GeckoSession,
@@ -138,14 +175,6 @@ class GeckoBrowserEngine(
                 }
                 if (scheme == "http" || scheme == "https" ||
                     (scheme == "about" && request.uri == "about:blank")) {
-                    if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                        // Keep user-opened website popups inside Rustite as new tabs,
-                        // including sign-in windows opened by identity providers.
-                        if (request.hasUserGesture) {
-                            callbacks.onPopupRequested(request.uri, true)
-                        }
-                        return GeckoResult.deny()
-                    }
                     // Ordinary pages and provider sign-in pages both stay in GeckoView.
                     return GeckoResult.allow()
                 }
@@ -161,6 +190,36 @@ class GeckoBrowserEngine(
                 return GeckoResult.deny()
             }
 
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession>? {
+                val scheme = Uri.parse(uri).scheme?.lowercase()
+                val allowedWindow = scheme == "http" || scheme == "https" || uri == "about:blank"
+                if (!allowedWindow) {
+                    Log.w(TAG, "Blocked new-window request with unsupported scheme=${scheme ?: "(none)"}")
+                    callbacks.onBlockedExternalProtocol(uri)
+                    return null
+                }
+
+                // GeckoView opens the returned session itself. It must still be unopened
+                // here; attaching it to the view does not call open().
+                val child = createSessionForTab(session, inheritSettings = true)
+                managedSessions.add(child)
+                sessionUrls[child] = uri
+                val displayedSession = this@GeckoBrowserEngine.session
+                try { displayedSession.setActive(false) } catch (_: Exception) { }
+                if (session !== displayedSession) {
+                    try { session.setActive(false) } catch (_: Exception) { }
+                }
+                this@GeckoBrowserEngine.session = child
+                geckoView.setSession(child)
+                child.setActive(true)
+                callbacks.onPopupSessionCreated(session, child, uri)
+                Log.i(TAG, "Created Gecko child session for new window (scheme=$scheme)")
+                return GeckoResult.fromValue(child)
+            }
+
             override fun onLocationChange(
                 session: GeckoSession,
                 url: String?,
@@ -168,12 +227,13 @@ class GeckoBrowserEngine(
                 hasUserGesture: Boolean
             ) {
                 if (!url.isNullOrBlank()) {
-                    if (url.startsWith("data:") && hasLoadedRustiteHome) virtualUrl = lastDataDisplayUrl
-                    else if (!url.startsWith("data:")) virtualUrl = null
-                    if (virtualUrl == null || !url.startsWith("data:")) lastUrl = url
-                    val reportedUrl = virtualUrl ?: url
-                    val changed = lastUrl != reportedUrl
-                    if (changed) callbacks.onLocationChanged(reportedUrl)
+                    val reportedUrl = if (url.startsWith("data:") && hasLoadedRustiteHome) lastDataDisplayUrl ?: url else url
+                    sessionUrls[session] = reportedUrl
+                    if (session === this@GeckoBrowserEngine.session) {
+                        virtualUrl = reportedUrl.takeIf { url.startsWith("data:") }
+                        lastUrl = reportedUrl
+                        callbacks.onLocationChanged(reportedUrl)
+                    }
                 }
             }
 
@@ -183,61 +243,84 @@ class GeckoBrowserEngine(
                 error: org.mozilla.geckoview.WebRequestError
             ): GeckoResult<String>? {
                 val detail = "Gecko error code=${error.code}, category=${error.category}, message=${error.message ?: error.toString()}"
-                Log.e(TAG, "Page load failed for ${uri.orEmpty()}: $detail")
-                diagnoseNetworkPath(uri)
-                callbacks.onLoadError(uri.orEmpty(), detail)
+                if (session === this@GeckoBrowserEngine.session) {
+                    Log.e(TAG, "Page load failed for ${uri.orEmpty()}: $detail")
+                    diagnoseNetworkPath(uri)
+                    callbacks.onLoadError(uri.orEmpty(), detail)
+                } else {
+                    Log.w(TAG, "Inactive tab navigation failed: $detail")
+                }
                 return null
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-                backAvailable = canGoBack
-                callbacks.onHistoryChanged(backAvailable, forwardAvailable)
+                sessionBackStates[session] = canGoBack
+                if (session === this@GeckoBrowserEngine.session) {
+                    backAvailable = canGoBack
+                    callbacks.onHistoryChanged(backAvailable, forwardAvailable)
+                }
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-                forwardAvailable = canGoForward
-                callbacks.onHistoryChanged(backAvailable, forwardAvailable)
+                sessionForwardStates[session] = canGoForward
+                if (session === this@GeckoBrowserEngine.session) {
+                    forwardAvailable = canGoForward
+                    callbacks.onHistoryChanged(backAvailable, forwardAvailable)
+                }
             }
         })
 
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
-                if (url.startsWith("data:") && hasLoadedRustiteHome) virtualUrl = lastDataDisplayUrl
-                else if (!url.startsWith("data:")) virtualUrl = null
-                if (virtualUrl == null || !url.startsWith("data:")) lastUrl = url
-                callbacks.onNavigationStarted(virtualUrl ?: url)
+                val reportedUrl = if (url.startsWith("data:") && hasLoadedRustiteHome) lastDataDisplayUrl ?: url else url
+                sessionUrls[session] = reportedUrl
+                if (session === this@GeckoBrowserEngine.session) {
+                    virtualUrl = reportedUrl.takeIf { url.startsWith("data:") }
+                    lastUrl = reportedUrl
+                    callbacks.onNavigationStarted(reportedUrl)
+                }
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
-                callbacks.onPageFinished(success)
+                if (session === this@GeckoBrowserEngine.session) callbacks.onPageFinished(success)
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
-                callbacks.onProgressChanged(progress)
+                if (session === this@GeckoBrowserEngine.session) callbacks.onProgressChanged(progress)
             }
 
             override fun onSessionStateChange(
                 session: GeckoSession,
                 sessionState: GeckoSession.SessionState
             ) {
-                this@GeckoBrowserEngine.sessionState = sessionState
-                callbacks.onSessionStateChanged()
+                if (session === this@GeckoBrowserEngine.session) {
+                    this@GeckoBrowserEngine.sessionState = sessionState
+                    callbacks.onSessionStateChanged()
+                }
             }
         })
 
         session.setContentDelegate(object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
-                callbacks.onTitleChanged(title.orEmpty())
+                if (session === this@GeckoBrowserEngine.session) callbacks.onTitleChanged(title.orEmpty())
             }
 
             override fun onCrash(session: GeckoSession) {
-                callbacks.onContentCrash()
-                recoverAfterContentCrash()
+                if (session === this@GeckoBrowserEngine.session) {
+                    callbacks.onContentCrash()
+                    recoverAfterContentCrash()
+                } else {
+                    Log.w(TAG, "Inactive Gecko tab content process crashed")
+                }
             }
 
             override fun onKill(session: GeckoSession) {
-                callbacks.onContentCrash()
-                recoverAfterContentCrash()
+                if (session === this@GeckoBrowserEngine.session) {
+                    callbacks.onContentCrash()
+                    recoverAfterContentCrash()
+                } else {
+                    Log.w(TAG, "Inactive Gecko tab content process was killed")
+                }
             }
 
             override fun onExternalResponse(
@@ -260,12 +343,16 @@ class GeckoBrowserEngine(
         val geckoRuntime = runtime()
         val delegate = object : GeckoRuntime.ActivityDelegate {
             override fun onStartActivityForResult(intent: PendingIntent): GeckoResult<Intent>? {
+                Log.i(TAG, "GeckoRuntime requested an Android activity result for WebAuthn")
                 return callbacks.onStartActivityForResult(intent)
             }
         }
         activityDelegate = delegate
         geckoRuntime.setActivityDelegate(delegate)
         session.open(geckoRuntime)
+        managedSessions.add(session)
+        sessionJavaScriptStates[session] = defaultJavaScriptEnabled
+        sessionTrackingProtectionStates[session] = defaultTrackingProtectionEnabled
         geckoView.setSession(session)
         session.setActive(true)
         opened = true
@@ -295,34 +382,9 @@ class GeckoBrowserEngine(
                         Log.e(TAG, "Rustite Gecko bridge installation returned no extension")
                         return@accept
                     }
-                    session.webExtensionController.setMessageDelegate(
-                        extension,
-                        object : WebExtension.MessageDelegate {
-                            override fun onConnect(port: WebExtension.Port) {
-                                bridgePort = port
-                                pendingBridgeMessages.values.forEach { message ->
-                                    try { port.postMessage(message) } catch (error: Exception) {
-                                        Log.w(TAG, "Could not flush queued page-tool message", error)
-                                    }
-                                }
-                                pendingBridgeMessages.clear()
-                                port.setDelegate(object : WebExtension.PortDelegate {
-                                    override fun onPortMessage(message: Any, port: WebExtension.Port) {
-                                        val payload = message as? JSONObject ?: return
-                                        val id = payload.optString("id")
-                                        if (id.isBlank()) return
-                                        val callback = pendingJavaScript.remove(id) ?: return
-                                        callback(payload.optString("result").takeIf { payload.has("result") })
-                                    }
-                                    override fun onDisconnect(port: WebExtension.Port) {
-                                        if (bridgePort === port) bridgePort = null
-                                    }
-                                })
-                            }
-                        },
-                        BRIDGE_NATIVE_APP
-                    )
-                    bridgeReady = true
+                    bridgeExtension = extension
+                    managedSessions.forEach { tab -> installBridgeForSession(tab, extension) }
+                    bridgeReady = bridgePorts[session] != null
                 },
                 { error ->
                     Log.e(TAG, "Unable to install Rustite Gecko bridge; navigation remains available", error)
@@ -330,9 +392,141 @@ class GeckoBrowserEngine(
             )
     }
 
+    private fun installBridgeForSession(target: GeckoSession, extension: WebExtension) {
+        target.webExtensionController.setMessageDelegate(
+            extension,
+            object : WebExtension.MessageDelegate {
+                override fun onConnect(port: WebExtension.Port) {
+                    bridgePorts[target] = port
+                    if (target === session) {
+                        bridgePort = port
+                        bridgeReady = true
+                    }
+                    pendingBridgeMessages.remove(target)?.values?.forEach { message ->
+                        try {
+                            port.postMessage(message)
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Could not flush queued page-tool message to its tab", error)
+                        }
+                    }
+                    port.setDelegate(object : WebExtension.PortDelegate {
+                        override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                            val payload = message as? JSONObject ?: return
+                            val id = payload.optString("id")
+                            if (id.isBlank()) return
+                            pendingJavaScriptSessions.remove(id)
+                            val callback = pendingJavaScript.remove(id) ?: return
+                            callback(payload.optString("result").takeIf { payload.has("result") })
+                        }
+
+                        override fun onDisconnect(port: WebExtension.Port) {
+                            if (bridgePorts[target] === port) bridgePorts.remove(target)
+                            if (target === session && bridgePort === port) {
+                                bridgePort = null
+                                bridgeReady = false
+                            }
+                            pendingJavaScriptSessions.entries
+                                .filter { it.value === target }
+                                .map { it.key }
+                                .forEach { id ->
+                                    pendingJavaScriptSessions.remove(id)
+                                    pendingJavaScript.remove(id)?.invoke(null)
+                                }
+                        }
+                    })
+                }
+            },
+            BRIDGE_NATIVE_APP
+        )
+    }
+
+    fun attachSession(target: GeckoSession, fallbackUrl: String? = null) {
+        if (closed || target === session) return
+        try { session.setActive(false) } catch (_: Exception) { }
+        session = target
+        geckoView.setSession(target)
+        target.setActive(true)
+        virtualUrl = null
+        lastUrl = sessionUrls[target] ?: fallbackUrl ?: lastUrl
+        bridgePort = bridgePorts[target]
+        bridgeReady = bridgePort != null
+        backAvailable = sessionBackStates[target] ?: false
+        forwardAvailable = sessionForwardStates[target] ?: false
+        callbacks.onHistoryChanged(backAvailable, forwardAvailable)
+    }
+
+    fun createTabSession(): GeckoSession {
+        val created = createSessionForTab(session, inheritSettings = false)
+        managedSessions.add(created)
+        created.open(runtime())
+        attachSession(created)
+        return created
+    }
+
+    fun closeTabSession(target: GeckoSession) {
+        if (target === session) return
+        if (managedSessions.remove(target)) {
+            sessionUrls.remove(target)
+            sessionBackStates.remove(target)
+            sessionForwardStates.remove(target)
+            sessionJavaScriptStates.remove(target)
+            sessionTrackingProtectionStates.remove(target)
+            bridgePorts.remove(target)
+            pendingBridgeMessages.remove(target)?.keys?.forEach { id ->
+                pendingJavaScriptSessions.remove(id)
+                pendingJavaScript.remove(id)?.invoke(null)
+            }
+            pendingJavaScriptSessions.entries
+                .filter { it.value === target }
+                .map { it.key }
+                .forEach { id ->
+                    pendingJavaScriptSessions.remove(id)
+                    pendingJavaScript.remove(id)?.invoke(null)
+                }
+            try { target.setActive(false) } catch (_: Exception) { }
+            try { target.close() } catch (error: Exception) {
+                Log.w(TAG, "Could not close inactive tab session", error)
+            }
+        }
+    }
+
+    private fun createSessionForTab(source: GeckoSession, inheritSettings: Boolean): GeckoSession {
+        val javascript = if (inheritSettings) {
+            sessionJavaScriptStates[source] ?: defaultJavaScriptEnabled
+        } else defaultJavaScriptEnabled
+        val trackingProtection = if (inheritSettings) {
+            sessionTrackingProtectionStates[source] ?: defaultTrackingProtectionEnabled
+        } else defaultTrackingProtectionEnabled
+        val created = GeckoSession(
+            GeckoSessionSettings.Builder()
+                .allowJavascript(javascript)
+                .useTrackingProtection(trackingProtection)
+                .usePrivateMode(settings.privateMode)
+                .build()
+        )
+        sessionJavaScriptStates[created] = javascript
+        sessionTrackingProtectionStates[created] = trackingProtection
+        created.setNavigationDelegate(source.navigationDelegate)
+        created.setProgressDelegate(source.progressDelegate)
+        created.setContentDelegate(source.contentDelegate)
+        bridgeExtension?.let { installBridgeForSession(created, it) }
+        created.settings.setUserAgentMode(
+            if (desktopModeEnabled) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        )
+        created.settings.setViewportMode(
+            if (desktopModeEnabled) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        )
+        userAgentOverride?.let { created.settings.setUserAgentOverride(it) }
+        return created
+    }
+
     override fun loadUrl(url: String) {
         ensureOpen()
         virtualUrl = null
+        lastUrl = url
+        sessionUrls[session] = url
         callbacks.onNavigationStarted(url)
         // Browser navigation is independent of bridge readiness.
         session.loadUri(url)
@@ -349,21 +543,25 @@ class GeckoBrowserEngine(
             return
         }
         val id = UUID.randomUUID().toString()
-        if (callback != null) pendingJavaScript[id] = callback
+        if (callback != null) {
+            pendingJavaScript[id] = callback
+            pendingJavaScriptSessions[id] = session
+        }
         val message = JSONObject()
             .put("type", "evaluate")
             .put("id", id)
             .put("code", script)
-        val port = bridgePort
+        val port = bridgePorts[session]
         if (port == null) {
-            pendingBridgeMessages[id] = message
+            pendingBridgeMessages.computeIfAbsent(session) { ConcurrentHashMap() }[id] = message
             return
         }
         try {
             port.postMessage(message)
         } catch (error: Exception) {
             pendingJavaScript.remove(id)
-            pendingBridgeMessages.remove(id)
+            pendingJavaScriptSessions.remove(id)
+            pendingBridgeMessages[session]?.remove(id)
             Log.w(TAG, "Could not dispatch page script through Gecko bridge", error)
             callback?.invoke(null)
         }
@@ -384,6 +582,7 @@ class GeckoBrowserEngine(
     fun loadData(data: String, mimeType: String = "text/html", displayUrl: String? = null) {
         ensureOpen()
         virtualUrl = displayUrl
+        if (!displayUrl.isNullOrBlank()) sessionUrls[session] = displayUrl
         hasLoadedRustiteHome = !displayUrl.isNullOrBlank()
         lastDataContent = data
         lastDataMimeType = mimeType
@@ -415,51 +614,82 @@ class GeckoBrowserEngine(
     }
 
     fun setJavaScriptEnabled(enabled: Boolean) {
-        if (opened) session.settings.setAllowJavascript(enabled)
+        sessionJavaScriptStates[session] = enabled
+        if (opened && session.isOpen) session.settings.setAllowJavascript(enabled)
+    }
+
+    fun setJavaScriptEnabledForAllTabs(enabled: Boolean) {
+        defaultJavaScriptEnabled = enabled
+        managedSessions.forEach { tab ->
+            sessionJavaScriptStates[tab] = enabled
+            if (tab.isOpen) tab.settings.setAllowJavascript(enabled)
+        }
     }
 
     fun setTrackingProtectionEnabled(enabled: Boolean) {
-        if (opened) session.settings.setUseTrackingProtection(enabled)
+        sessionTrackingProtectionStates[session] = enabled
+        if (opened && session.isOpen) session.settings.setUseTrackingProtection(enabled)
+    }
+
+    fun setTrackingProtectionEnabledForAllTabs(enabled: Boolean) {
+        defaultTrackingProtectionEnabled = enabled
+        managedSessions.forEach { tab ->
+            sessionTrackingProtectionStates[tab] = enabled
+            if (tab.isOpen) tab.settings.setUseTrackingProtection(enabled)
+        }
     }
 
     @OptIn(markerClass = [ExperimentalGeckoViewApi::class])
     fun setImagesEnabled(enabled: Boolean) {
-        GeckoPreferenceController.setGeckoPref(
-            "permissions.default.image",
-            if (enabled) 1 else 2,
-            GeckoPreferenceController.PREF_BRANCH_USER
-        ).accept(
-            { },
-            { error -> Log.w(TAG, "Could not update Gecko image policy", error) }
-        )
+        imagesEnabled = enabled
+        preferenceHandler.post {
+            GeckoPreferenceController.setGeckoPref(
+                "permissions.default.image",
+                if (enabled) 1 else 2,
+                GeckoPreferenceController.PREF_BRANCH_USER
+            ).accept(
+                { },
+                { error -> Log.w(TAG, "Could not update Gecko image policy", error) }
+            )
+        }
     }
 
     @OptIn(markerClass = [ExperimentalGeckoViewApi::class])
     fun setThirdPartyCookiesBlocked(blocked: Boolean) {
-        GeckoPreferenceController.setGeckoPref(
-            "network.cookie.cookieBehavior",
-            if (blocked) 1 else 0,
-            GeckoPreferenceController.PREF_BRANCH_USER
-        ).accept(
-            { },
-            { error -> Log.w(TAG, "Could not update Gecko cookie policy", error) }
-        )
+        thirdPartyCookiesBlocked = blocked
+        preferenceHandler.post {
+            GeckoPreferenceController.setGeckoPref(
+                "network.cookie.cookieBehavior",
+                if (blocked) 1 else 0,
+                GeckoPreferenceController.PREF_BRANCH_USER
+            ).accept(
+                { },
+                { error -> Log.w(TAG, "Could not update Gecko cookie policy", error) }
+            )
+        }
     }
 
     fun setDesktopMode(enabled: Boolean) {
-        if (!opened) return
-        session.settings.setUserAgentMode(
-            if (enabled) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
-            else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-        )
-        session.settings.setViewportMode(
-            if (enabled) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
-            else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
-        )
+        desktopModeEnabled = enabled
+        managedSessions.forEach { tab ->
+            if (tab.isOpen) {
+                tab.settings.setUserAgentMode(
+                    if (enabled) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                    else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                )
+                tab.settings.setViewportMode(
+                    if (enabled) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                    else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                )
+            }
+        }
     }
 
     fun setUserAgentOverride(value: String?) {
-        if (opened) session.settings.setUserAgentOverride(value)
+        userAgentOverride = value
+        managedSessions.forEach { tab ->
+            if (tab.isOpen) tab.settings.setUserAgentOverride(value)
+        }
     }
 
     fun findInPage(query: String?, backwards: Boolean = false) {
@@ -537,18 +767,34 @@ class GeckoBrowserEngine(
         activityDelegate = null
         closed = true
         if (opened) {
-            session.setActive(false)
+            managedSessions.forEach { managed ->
+                try { managed.setActive(false) } catch (_: Exception) { }
+            }
             geckoView.releaseSession()
-            session.close()
+            managedSessions.toList().forEach { managed ->
+                try { managed.close() } catch (error: Exception) {
+                    Log.w(TAG, "Could not close Gecko tab session", error)
+                }
+            }
+            managedSessions.clear()
+            sessionUrls.clear()
+            sessionBackStates.clear()
+            sessionForwardStates.clear()
+            sessionJavaScriptStates.clear()
+            sessionTrackingProtectionStates.clear()
         }
         opened = false
         bridgePort = null
         bridgeReady = false
+        bridgeExtension = null
+        bridgePorts.clear()
         pendingNavigation = null
         pendingRestoreState = null
         pendingBridgeMessages.clear()
         pendingJavaScript.values.forEach { it(null) }
         pendingJavaScript.clear()
+        pendingJavaScriptSessions.clear()
+        preferenceThread.quitSafely()
     }
 
     private fun ensureOpen() {
@@ -565,7 +811,9 @@ class GeckoBrowserEngine(
             opened = false
             pendingJavaScript.values.forEach { it(null) }
             pendingJavaScript.clear()
+            pendingJavaScriptSessions.clear()
             pendingBridgeMessages.clear()
+            bridgePorts.clear()
             pendingNavigation = {
                 if (fallback == lastDataDisplayUrl && !lastDataContent.isNullOrBlank()) {
                     allowRustiteDataLoad = true

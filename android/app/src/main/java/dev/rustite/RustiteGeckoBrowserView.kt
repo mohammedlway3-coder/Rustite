@@ -24,6 +24,7 @@ class RustiteGeckoBrowserView(
     val engine = GeckoBrowserEngine(context, callbacks, settings)
     val settings = SessionSettingsFacade(engine)
     val url: String? get() = engine.currentUrl
+    val currentSession: GeckoSession get() = engine.currentSession
     val canGoBack: Boolean get() = engine.canGoBack
     val canGoForward: Boolean get() = engine.canGoForward
 
@@ -34,6 +35,11 @@ class RustiteGeckoBrowserView(
     }
 
     fun loadUrl(url: String) = engine.loadUrl(url)
+    fun setJavaScriptEnabledForAllTabs(enabled: Boolean) = engine.setJavaScriptEnabledForAllTabs(enabled)
+    fun setTrackingProtectionEnabledForAllTabs(enabled: Boolean) = engine.setTrackingProtectionEnabledForAllTabs(enabled)
+    fun attachSession(session: GeckoSession, fallbackUrl: String? = null) = engine.attachSession(session, fallbackUrl)
+    fun createTabSession(): GeckoSession = engine.createTabSession()
+    fun closeTabSession(session: GeckoSession) = engine.closeTabSession(session)
     fun reload() = engine.reload()
     fun stopLoading() = engine.stop()
     fun goBack() = engine.goBack()
@@ -109,27 +115,27 @@ class RustiteGeckoBrowserView(
 
     class SessionSettingsFacade internal constructor(private val engine: GeckoBrowserEngine) {
         var javaScriptEnabled: Boolean
-            get() = true
+            get() = engine.isJavaScriptEnabled
             set(value) = engine.setJavaScriptEnabled(value)
 
         var loadsImagesAutomatically: Boolean
-            get() = true
+            get() = engine.areImagesEnabled
             set(value) = engine.setImagesEnabled(value)
 
         var trackingProtectionEnabled: Boolean
-            get() = true
+            get() = engine.isTrackingProtectionEnabled
             set(value) = engine.setTrackingProtectionEnabled(value)
 
         var thirdPartyCookiesBlocked: Boolean
-            get() = true
+            get() = engine.areThirdPartyCookiesBlocked
             set(value) = engine.setThirdPartyCookiesBlocked(value)
 
         var userAgentString: String?
-            get() = null
+            get() = engine.currentUserAgentOverride
             set(value) = engine.setUserAgentOverride(value)
 
         var desktopMode: Boolean
-            get() = false
+            get() = engine.isDesktopModeEnabled
             set(value) = engine.setDesktopMode(value)
     }
 }
