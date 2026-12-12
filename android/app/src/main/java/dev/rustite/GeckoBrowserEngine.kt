@@ -103,6 +103,10 @@ class GeckoBrowserEngine(
     private val sessionTrackingProtectionStates = ConcurrentHashMap<GeckoSession, Boolean>()
     private var defaultJavaScriptEnabled = settings.javaScriptEnabled
     private var defaultTrackingProtectionEnabled = settings.trackingProtectionEnabled
+    private var imagesEnabled = settings.imagesEnabled
+    private var thirdPartyCookiesBlocked = settings.blockThirdPartyCookies
+    private var desktopModeEnabled = false
+    private var userAgentOverride: String? = null
     private var opened = false
     private var closed = false
     private var lastUrl: String? = null
@@ -130,6 +134,19 @@ class GeckoBrowserEngine(
 
     val currentSession: GeckoSession
         get() = session
+
+    val isJavaScriptEnabled: Boolean
+        get() = sessionJavaScriptStates[session] ?: defaultJavaScriptEnabled
+    val isTrackingProtectionEnabled: Boolean
+        get() = sessionTrackingProtectionStates[session] ?: defaultTrackingProtectionEnabled
+    val areImagesEnabled: Boolean
+        get() = imagesEnabled
+    val areThirdPartyCookiesBlocked: Boolean
+        get() = thirdPartyCookiesBlocked
+    val isDesktopModeEnabled: Boolean
+        get() = desktopModeEnabled
+    val currentUserAgentOverride: String?
+        get() = userAgentOverride
 
     private var backAvailable = false
     private var forwardAvailable = false
@@ -452,6 +469,15 @@ class GeckoBrowserEngine(
         created.setNavigationDelegate(source.navigationDelegate)
         created.setProgressDelegate(source.progressDelegate)
         created.setContentDelegate(source.contentDelegate)
+        created.settings.setUserAgentMode(
+            if (desktopModeEnabled) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        )
+        created.settings.setViewportMode(
+            if (desktopModeEnabled) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        )
+        userAgentOverride?.let { created.settings.setUserAgentOverride(it) }
         return created
     }
 
@@ -570,6 +596,7 @@ class GeckoBrowserEngine(
 
     @OptIn(markerClass = [ExperimentalGeckoViewApi::class])
     fun setImagesEnabled(enabled: Boolean) {
+        imagesEnabled = enabled
         preferenceHandler.post {
             GeckoPreferenceController.setGeckoPref(
                 "permissions.default.image",
@@ -584,6 +611,7 @@ class GeckoBrowserEngine(
 
     @OptIn(markerClass = [ExperimentalGeckoViewApi::class])
     fun setThirdPartyCookiesBlocked(blocked: Boolean) {
+        thirdPartyCookiesBlocked = blocked
         preferenceHandler.post {
             GeckoPreferenceController.setGeckoPref(
                 "network.cookie.cookieBehavior",
@@ -597,19 +625,26 @@ class GeckoBrowserEngine(
     }
 
     fun setDesktopMode(enabled: Boolean) {
-        if (!opened) return
-        session.settings.setUserAgentMode(
-            if (enabled) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
-            else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-        )
-        session.settings.setViewportMode(
-            if (enabled) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
-            else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
-        )
+        desktopModeEnabled = enabled
+        managedSessions.forEach { tab ->
+            if (tab.isOpen) {
+                tab.settings.setUserAgentMode(
+                    if (enabled) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                    else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                )
+                tab.settings.setViewportMode(
+                    if (enabled) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                    else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                )
+            }
+        }
     }
 
     fun setUserAgentOverride(value: String?) {
-        if (opened) session.settings.setUserAgentOverride(value)
+        userAgentOverride = value
+        managedSessions.forEach { tab ->
+            if (tab.isOpen) tab.settings.setUserAgentOverride(value)
+        }
     }
 
     fun findInPage(query: String?, backwards: Boolean = false) {
