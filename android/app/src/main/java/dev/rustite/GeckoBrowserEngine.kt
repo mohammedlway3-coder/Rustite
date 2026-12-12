@@ -3,13 +3,18 @@ package dev.rustite
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.view.View
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Engine boundary for Rustite's browser shell.
@@ -79,6 +84,8 @@ class GeckoBrowserEngine(
     private var closed = false
     private var lastUrl: String? = null
     private var sessionState: GeckoSession.SessionState? = null
+    private var bridgePort: WebExtension.Port? = null
+    private val pendingJavaScript = ConcurrentHashMap<String, (String?) -> Unit>()
 
     override val view: View
         get() = geckoView
@@ -189,16 +196,82 @@ class GeckoBrowserEngine(
     override fun open() {
         check(!closed) { "Cannot open a closed GeckoBrowserEngine" }
         if (opened) return
-        session.open(runtime())
+        val geckoRuntime = runtime()
+        session.open(geckoRuntime)
         geckoView.setSession(session)
         session.setActive(true)
         opened = true
+
+        // GeckoView intentionally exposes page interaction through WebExtensions,
+        // not an unrestricted evaluateJavascript API. Install Rustite's bundled
+        // privileged bridge and scope its native port to this GeckoSession.
+        geckoRuntime.webExtensionController
+            .ensureBuiltIn(BRIDGE_EXTENSION_URI, BRIDGE_EXTENSION_ID)
+            .accept(
+                { extension ->
+                    session.webExtensionController.setMessageDelegate(
+                        extension,
+                        object : WebExtension.MessageDelegate {
+                            override fun onConnect(port: WebExtension.Port) {
+                                bridgePort = port
+                                port.setDelegate(object : WebExtension.PortDelegate {
+                                    override fun onPortMessage(
+                                        message: Any,
+                                        port: WebExtension.Port
+                                    ) {
+                                        val payload = message as? JSONObject ?: return
+                                        val id = payload.optString("id")
+                                        if (id.isBlank()) return
+                                        val callback = pendingJavaScript.remove(id) ?: return
+                                        callback(payload.optString("result").takeIf { payload.has("result") })
+                                    }
+
+                                    override fun onDisconnect(port: WebExtension.Port) {
+                                        if (bridgePort === port) bridgePort = null
+                                    }
+                                })
+                            }
+                        },
+                        BRIDGE_NATIVE_APP
+                    )
+                },
+                { error ->
+                    Log.e(TAG, "Unable to install Rustite Gecko bridge", error)
+                }
+            )
     }
 
     override fun loadUrl(url: String) {
         ensureOpen()
         callbacks.onNavigationStarted(url)
         session.loadUri(url)
+    }
+
+    /**
+     * Evaluate Rustite-owned DOM tooling through the session's built-in
+     * WebExtension. This preserves page-tool features without relying on
+     * WebView's evaluateJavascript API, which GeckoView does not provide.
+     */
+    fun evaluateJavascript(script: String, callback: ((String?) -> Unit)? = null) {
+        val port = bridgePort
+        if (!opened || closed || port == null) {
+            callback?.invoke(null)
+            return
+        }
+        val id = UUID.randomUUID().toString()
+        if (callback != null) pendingJavaScript[id] = callback
+        try {
+            port.postMessage(
+                JSONObject()
+                    .put("type", "evaluate")
+                    .put("id", id)
+                    .put("code", script)
+            )
+        } catch (error: Exception) {
+            pendingJavaScript.remove(id)
+            Log.w(TAG, "Could not dispatch page script through Gecko bridge", error)
+            callback?.invoke(null)
+        }
     }
 
     override fun goBack() {
@@ -243,6 +316,9 @@ class GeckoBrowserEngine(
             session.close()
         }
         opened = false
+        bridgePort = null
+        pendingJavaScript.values.forEach { it(null) }
+        pendingJavaScript.clear()
     }
 
     private fun ensureOpen() {
@@ -254,6 +330,10 @@ class GeckoBrowserEngine(
 
     companion object {
         const val STATE_KEY = "rustite.gecko.session_state"
+        private const val TAG = "RustiteGeckoEngine"
+        private const val BRIDGE_EXTENSION_URI = "resource://android/assets/rustite_gecko_bridge/"
+        private const val BRIDGE_EXTENSION_ID = "rustite-gecko-bridge@rustite"
+        private const val BRIDGE_NATIVE_APP = "rustite"
 
         @Volatile
         private var sharedRuntime: GeckoRuntime? = null
