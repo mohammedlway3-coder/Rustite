@@ -57,7 +57,7 @@ jobs:
           mkdir -p /tmp/rustite-update
           cp android/app/build/outputs/apk/release/app-release.apk /tmp/rustite-update/latest.apk
           VERSION_NAME="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts)"
-          APK_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/updates/latest.apk"
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/app-release.apk"
           jq -n \
             --arg versionName "$VERSION_NAME" \
             --argjson versionCode "$RUSTITE_VERSION_CODE" \
@@ -71,8 +71,17 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch --orphan updates
           git rm -rf . || true
-          cp /tmp/rustite-update/latest.apk ./latest.apk
           cp /tmp/rustite-update/latest.json ./latest.json
-          git add latest.apk latest.json
+          git add latest.json
           git commit -m "Publish latest Rustite build $RUSTITE_VERSION_CODE"
           git push --force origin HEAD:updates
+      - name: Publish APK as a GitHub Release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          target_commitish: ${{ github.sha }}
+          name: Rustite latest update
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          files: android/app/build/outputs/apk/release/app-release.apk
