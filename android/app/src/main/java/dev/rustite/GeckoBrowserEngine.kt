@@ -307,6 +307,7 @@ class GeckoBrowserEngine(
 
             override fun onCrash(session: GeckoSession) {
                 if (session === this@GeckoBrowserEngine.session) {
+                    Log.e(TAG, "Active Gecko content process crashed; url=${currentUrl ?: "(unknown)"}")
                     callbacks.onContentCrash()
                     recoverAfterContentCrash()
                 } else {
@@ -316,6 +317,7 @@ class GeckoBrowserEngine(
 
             override fun onKill(session: GeckoSession) {
                 if (session === this@GeckoBrowserEngine.session) {
+                    Log.e(TAG, "Active Gecko content process was killed; url=${currentUrl ?: "(unknown)"}")
                     callbacks.onContentCrash()
                     recoverAfterContentCrash()
                 } else {
@@ -807,9 +809,13 @@ class GeckoBrowserEngine(
     }
 
     private fun recoverAfterContentCrash() {
-        if (closed || recoveringFromCrash) return
+        if (closed || recoveringFromCrash) {
+            Log.w(TAG, "Ignoring duplicate Gecko crash recovery request; closed=$closed recovering=$recoveringFromCrash")
+            return
+        }
         recoveringFromCrash = true
         val fallback = currentUrl
+        Log.w(TAG, "Starting Gecko content recovery; restoreUrl=${fallback ?: "(none)"}")
         try {
             bridgeReady = false
             bridgePort = null
@@ -829,8 +835,9 @@ class GeckoBrowserEngine(
             }
             geckoView.releaseSession()
             open()
+            Log.i(TAG, "Gecko content session reopened; queued restore navigation=${fallback ?: "(none)"}")
         } catch (error: Exception) {
-            Log.e(TAG, "Could not recover Gecko content session", error)
+            Log.e(TAG, "Could not recover Gecko content session; restoreUrl=${fallback ?: "(none)"}", error)
         } finally {
             recoveringFromCrash = false
         }
