@@ -2370,7 +2370,13 @@ browser = RustiteGeckoBrowserView(
         }
     }
 
-    private fun downloadUpdateFile(url: String, destination: java.io.File) {
+    private fun downloadUpdateFile(
+        url: String,
+        destination: java.io.File,
+        maxBytes: Long = 1_500_000_000L,
+        expectedBytes: Long? = null
+    ) {
+        require(maxBytes > 0L) { "Update download size limit is invalid" }
         val safeUrl = validateReleaseAssetUrl(url)
         val connection = (java.net.URL(safeUrl).openConnection() as java.net.HttpURLConnection).apply {
             connectTimeout = 20000
@@ -2378,26 +2384,52 @@ browser = RustiteGeckoBrowserView(
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Rustite-Android")
         }
+        val partial = java.io.File(destination.parentFile, destination.name + ".part")
+        partial.delete()
         try {
             if (connection.responseCode !in 200..299) {
                 throw java.io.IOException("Update server returned HTTP ${connection.responseCode}")
             }
             val finalUri = Uri.parse(connection.url.toString())
-            if (finalUri.scheme != "https" ||
+            if (finalUri.scheme != "https" || finalUri.userInfo != null ||
                 finalUri.host?.lowercase() !in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) {
                 throw SecurityException("Update download redirected to an untrusted host")
             }
-            destination.parentFile?.mkdirs()
-            connection.inputStream.use { input ->
-                destination.outputStream().buffered().use { output ->
+            val declaredLength = connection.contentLengthLong
+            if (declaredLength > maxBytes || (expectedBytes != null && declaredLength >= 0L && declaredLength != expectedBytes)) {
+                throw SecurityException("Update download size does not match its manifest")
+            }
+            partial.parentFile?.mkdirs()
+            java.io.FileOutputStream(partial).use { fileOutput ->
+                connection.inputStream.use { input ->
+                    val output = fileOutput.buffered()
                     val buffer = ByteArray(64 * 1024)
+                    var total = 0L
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
+                        total += count
+                        if (total > maxBytes || (expectedBytes != null && total > expectedBytes)) {
+                            throw SecurityException("Update download exceeded its permitted size")
+                        }
                         output.write(buffer, 0, count)
+                    }
+                    output.flush()
+                    fileOutput.fd.sync()
+                    if (expectedBytes != null && total != expectedBytes) {
+                        throw java.io.IOException("Update download ended before the expected size")
                     }
                 }
             }
+            if (destination.exists() && !destination.delete()) {
+                throw java.io.IOException("Could not replace the previous update download")
+            }
+            if (!partial.renameTo(destination)) {
+                throw java.io.IOException("Could not finalize the update download")
+            }
+        } catch (error: Exception) {
+            partial.delete()
+            throw error
         } finally {
             connection.disconnect()
         }
@@ -2455,9 +2487,25 @@ browser = RustiteGeckoBrowserView(
                 val connection = java.net.URL(metadataUrl).openConnection() as java.net.HttpURLConnection
                 connection.connectTimeout = 12000
                 connection.readTimeout = 12000
+                connection.instanceFollowRedirects = true
                 connection.setRequestProperty("User-Agent", "Rustite-Android")
-                val metadata = org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                connection.disconnect()
+                val metadata = try {
+                    if (connection.responseCode !in 200..299) {
+                        throw java.io.IOException("Update manifest returned HTTP ${connection.responseCode}")
+                    }
+                    val finalUri = Uri.parse(connection.url.toString())
+                    if (finalUri.scheme != "https" || finalUri.host?.lowercase() != "raw.githubusercontent.com" || finalUri.userInfo != null) {
+                        throw SecurityException("Update manifest redirected to an untrusted host")
+                    }
+                    if (connection.contentLengthLong > 1024L * 1024L) {
+                        throw SecurityException("Update manifest is unexpectedly large")
+                    }
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    if (body.length > 1024 * 1024) throw SecurityException("Update manifest is unexpectedly large")
+                    org.json.JSONObject(body)
+                } finally {
+                    connection.disconnect()
+                }
 
                 val latestCode = metadata.optLong("versionCode", 0L)
                 val latestName = metadata.optString("versionName", "latest build")
@@ -2499,15 +2547,24 @@ browser = RustiteGeckoBrowserView(
                             val patchUrl = validateReleaseAssetUrl(delta.optString("deltaUrl"))
                             val patchHash = delta.optString("deltaSha256")
                             val baseHash = delta.optString("fromSha256")
+                            val baseVersion = delta.optLong("fromVersionCode", -1L)
+                            val targetVersion = delta.optLong("toVersionCode", -1L)
+                            val deltaAbi = delta.optString("abi")
+                            val patchSize = delta.optLong("sizeBytes", -1L)
+                            val apkSize = selectedAbiMetadata?.optLong("sizeBytes", -1L) ?: -1L
                             requireSha256(patchHash, "Update delta")
                             requireSha256(baseHash, "Delta base APK")
-                            if (delta.optLong("fromVersionCode", -1L) <= 0L) {
-                                throw IllegalStateException("Delta base version metadata is invalid")
+                            if (baseVersion != installedCode || targetVersion != latestCode ||
+                                deltaAbi != selectedAbi || patchSize <= 0L || apkSize <= 0L || patchSize >= apkSize) {
+                                throw IllegalStateException("Delta metadata does not match this device and update")
+                            }
+                            if (!installedHash.equals(baseHash, ignoreCase = true)) {
+                                throw SecurityException("Installed APK does not match the delta base checksum")
                             }
                             val updateDir = java.io.File(filesDir, "updates").apply { mkdirs() }
                             val patchFile = java.io.File(updateDir, "rustite-$selectedAbi.rdp")
                             val reconstructedApk = java.io.File(updateDir, "rustite-$selectedAbi-$latestCode.apk")
-                            downloadUpdateFile(patchUrl, patchFile)
+                            downloadUpdateFile(patchUrl, patchFile, maxBytes = patchSize, expectedBytes = patchSize)
                             if (!sha256Of(patchFile).equals(patchHash, ignoreCase = true)) {
                                 throw SecurityException("Downloaded delta failed SHA-256 verification")
                             }

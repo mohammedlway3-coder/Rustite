@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
 import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -50,6 +51,8 @@ class VoidActivity : ComponentActivity() {
     private val webViews = mutableListOf<WebView>()
     private var pendingImageNoteId: String? = null
     private var pendingImageCard = false
+    private var pendingImageX = 2660f
+    private var pendingImageY = 2260f
     private val exportWorkspacePicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.rustite.void")) { uri -> if (uri != null) promptWorkspacePassword(uri, exporting = true) }
     private val importWorkspacePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) promptWorkspacePassword(uri, exporting = false) }
     private val nets = mutableMapOf<String, JSONObject>()
@@ -60,7 +63,7 @@ class VoidActivity : ComponentActivity() {
             uris.forEach { uri ->
                 try {
                     contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addImageCard(uri.toString())
+                    addImageCard(uri.toString(), x = pendingImageX, y = pendingImageY)
                 } catch (_: Exception) { }
             }
             pendingImageCard = false
@@ -134,34 +137,9 @@ class VoidActivity : ComponentActivity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-        }
-        val top = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            setBackgroundColor(Color.rgb(10, 11, 16))
-        }
-        top.addView(TextView(this).apply {
-            text = "◈  RUSTITE VOID"
-            textSize = 15f
-            letterSpacing = .12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(accent)
-        }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        top.addView(toolButton("＋ Website") { promptWebsite() })
-        top.addView(toolButton("＋ Note") { addNote() })
-        top.addView(toolButton("▧ Image") {
-            pendingImageNoteId = null
-            pendingImageCard = true
-            imagePicker.launch(arrayOf("image/*"))
-        })
-        top.addView(toolButton("⌖ Go to") { showTeleportPicker() })
-        top.addView(toolButton("Browser") { openBrowserMode() })
-        top.addView(toolButton("⋮") { showVoidMenu(it) })
-        root.addView(top, LinearLayout.LayoutParams(-1, dp(60)))
+        val root = FrameLayout(this).apply { setBackgroundColor(bg) }
         viewport = FrameLayout(this).apply { setBackgroundColor(bg) }
+        root.addView(viewport, FrameLayout.LayoutParams(-1, -1))
         board = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(7, 8, 13))
             background = GradientDrawable().apply {
@@ -204,7 +182,6 @@ class VoidActivity : ComponentActivity() {
         board.pivotY = 0f
         gestureScaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                // Convert Activity-window gesture coordinates to the viewport camera space.
                 val viewportLocation = IntArray(2)
                 val rootLocation = IntArray(2)
                 viewport.getLocationOnScreen(viewportLocation)
@@ -214,7 +191,6 @@ class VoidActivity : ComponentActivity() {
                 val old = boardScale
                 boardScale = (boardScale * detector.scaleFactor).coerceIn(.35f, 3.0f)
                 val ratio = boardScale / old
-                // Keep the point between the user's fingers anchored while zooming.
                 boardX = focusX - (focusX - boardX) * ratio
                 boardY = focusY - (focusY - boardY) * ratio
                 applyBoardTransform()
@@ -235,9 +211,135 @@ class VoidActivity : ComponentActivity() {
             }
             true
         }
-        root.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            background = rounded(Color.rgb(13, 15, 22), 18)
+            elevation = dp(14).toFloat()
+        }
+        toolbar.addView(TextView(this).apply {
+            text = "◈"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(accent)
+        }, LinearLayout.LayoutParams(-1, dp(42)))
+        toolbar.addView(toolButton("＋") { showSpawnerPalette(it) },
+            LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(5) })
+        toolbar.addView(toolButton("⌖") { showTeleportPicker() },
+            LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(5) })
+        toolbar.addView(toolButton("WEB") { openBrowserMode() },
+            LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(5) })
+        toolbar.addView(toolButton("⋮") { showVoidMenu(it) },
+            LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(5) })
+        root.addView(toolbar, FrameLayout.LayoutParams(dp(68), -2, Gravity.RIGHT or Gravity.CENTER_VERTICAL).apply {
+            rightMargin = dp(10)
+        })
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setContentView(root)
+    }
+
+    private fun showSpawnerPalette(anchor: View) {
+        val palette = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = rounded(Color.rgb(20, 23, 32), 16)
+            elevation = dp(18).toFloat()
+        }
+        val popup = PopupWindow(palette, dp(190), -2, true).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(rounded(Color.TRANSPARENT, 16))
+        }
+        listOf("🌐  Website" to "web", "✎  Note" to "note", "▧  Image" to "image").forEach { (label, kind) ->
+            val row = TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(fg)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), 0, dp(12), 0)
+                minHeight = dp(54)
+                background = rounded(Color.rgb(31, 34, 45), 11)
+            }
+            palette.addView(row, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(6) })
+            var downX = 0f
+            var downY = 0f
+            var dragging = false
+            var preview: TextView? = null
+            row.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX
+                        downY = event.rawY
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val distance = kotlin.math.hypot(
+                            (event.rawX - downX).toDouble(), (event.rawY - downY).toDouble()
+                        )
+                        if (!dragging && distance > android.view.ViewConfiguration.get(this).scaledTouchSlop) {
+                            dragging = true
+                            preview = TextView(this).apply {
+                                text = label
+                                textSize = 13f
+                                gravity = Gravity.CENTER
+                                setTextColor(fg)
+                                setPadding(dp(18), dp(12), dp(18), dp(12))
+                                background = rounded(Color.rgb(75, 29, 42), 14)
+                                elevation = dp(20).toFloat()
+                            }
+                            (window.decorView as ViewGroup).addView(preview, FrameLayout.LayoutParams(dp(170), dp(54)))
+                        }
+                        preview?.let { chip ->
+                            val decorLocation = IntArray(2)
+                            window.decorView.getLocationOnScreen(decorLocation)
+                            chip.x = event.rawX - decorLocation[0] - dp(85)
+                            chip.y = event.rawY - decorLocation[1] - dp(27)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (dragging) {
+                            preview?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                            placeNewCard(kind, event.rawX, event.rawY)
+                        } else {
+                            val location = IntArray(2)
+                            viewport.getLocationOnScreen(location)
+                            placeNewCard(kind, location[0] + viewport.width / 2f, location[1] + viewport.height / 2f)
+                        }
+                        popup.dismiss()
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        preview?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                        popup.dismiss()
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
+        popup.showAsDropDown(anchor, -dp(205), -dp(8), Gravity.LEFT)
+    }
+
+    private fun placeNewCard(kind: String, rawX: Float, rawY: Float) {
+        val location = IntArray(2)
+        viewport.getLocationOnScreen(location)
+        val viewportX = rawX - location[0]
+        val viewportY = rawY - location[1]
+        val cardX = ((viewportX - boardX) / boardScale - dp(180)).coerceAtLeast(0f)
+        val cardY = ((viewportY - boardY) / boardScale - dp(30)).coerceAtLeast(0f)
+        when (kind) {
+            "web" -> promptWebsite(cardX, cardY)
+            "note" -> addNote(x = cardX, y = cardY)
+            "image" -> {
+                pendingImageNoteId = null
+                pendingImageCard = true
+                pendingImageX = cardX
+                pendingImageY = cardY
+                imagePicker.launch(arrayOf("image/*"))
+            }
+        }
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -464,15 +566,6 @@ class VoidActivity : ComponentActivity() {
 
     private fun showVoidMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
-        menu.menu.add("Pin website").setOnMenuItemClickListener { recordVoidEvent("Menu: pin website"); promptWebsite(); true }
-        menu.menu.add("New note").setOnMenuItemClickListener { recordVoidEvent("Menu: new note"); addNote(); true }
-        menu.menu.add("Add image").setOnMenuItemClickListener {
-            recordVoidEvent("Menu: add image")
-            pendingImageNoteId = null
-            pendingImageCard = true
-            imagePicker.launch(arrayOf("image/*"))
-            true
-        }
         menu.menu.add("Go to card").setOnMenuItemClickListener { showTeleportPicker(); true }
         menu.menu.add("Zoom in").setOnMenuItemClickListener { zoomBoard(1.2f); true }
         menu.menu.add("Zoom out").setOnMenuItemClickListener { zoomBoard(1f / 1.2f); true }
@@ -592,7 +685,7 @@ class VoidActivity : ComponentActivity() {
         setOnClickListener { action(it) }
     }
 
-    private fun promptWebsite() {
+    private fun promptWebsite(x: Float = 2260f, y: Float = 2260f) {
         val field = EditText(this).apply {
             hint = "Website address or search"
             setSingleLine(true)
@@ -607,7 +700,7 @@ class VoidActivity : ComponentActivity() {
                 if (raw.isNotBlank()) {
                     val url = if (raw.contains(" ") || !raw.contains(".")) "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
                     else if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                    addWebsite(url)
+                    addWebsite(url, x = x, y = y)
                 }
             }.setNegativeButton("Cancel", null).show()
     }
@@ -616,6 +709,27 @@ class VoidActivity : ComponentActivity() {
     private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540) {
         recordVoidEvent("Website card created: " + android.net.Uri.parse(url).host.orEmpty())
         val card = makeCard(id, "WEB", x, y, w, h)
+        val header = card.first.getChildAt(0) as LinearLayout
+        val addressField = EditText(this).apply {
+            setSingleLine(true)
+            textSize = 11f
+            setTextColor(fg)
+            setHintTextColor(Color.LTGRAY)
+            hint = "Enter address"
+            setPadding(dp(7), 0, dp(7), 0)
+            imeOptions = EditorInfo.IME_ACTION_GO
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setText(url)
+            background = rounded(Color.rgb(20, 22, 30), 7)
+        }
+        (header.getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply {
+            width = dp(24)
+            weight = 0f
+        }
+        (header.getChildAt(0) as TextView).text = "◉"
+        header.addView(addressField, 1, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+            marginEnd = dp(5)
+        })
         val web = WebView(this).apply {
             setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = prefs.getBoolean("javascript", true)
@@ -716,6 +830,7 @@ class VoidActivity : ComponentActivity() {
 
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
+                    if (!addressField.hasFocus() && !pageUrl.isNullOrBlank()) addressField.setText(pageUrl)
                     if (pageUrl?.contains("auth.openai.com", ignoreCase = true) == true) {
                         probeVoidWebAuthnCapabilities(view)
                     }
@@ -811,6 +926,24 @@ class VoidActivity : ComponentActivity() {
                 }
             }
             loadUrl(url)
+        }
+        addressField.setOnEditorActionListener { field, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_GO ||
+                (event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER && event.action == android.view.KeyEvent.ACTION_DOWN)) {
+                val raw = field.text.toString().trim()
+                if (raw.isNotBlank()) {
+                    val target = if (raw.contains(" ") || !raw.contains(".")) {
+                        "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
+                    } else if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+                    cards[id]?.put("url", target)
+                    web.loadUrl(target)
+                    saveBoard()
+                }
+                val manager = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                manager.hideSoftInputFromWindow(field.windowToken, 0)
+                field.clearFocus()
+                true
+            } else false
         }
         web.isFocusable = true
         web.isFocusableInTouchMode = true
