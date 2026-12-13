@@ -1263,3 +1263,12 @@ class VoidActivity : ComponentActivity() {
         cardWebViews.clear()
         super.onDestroy()
     }
+
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+        setStroke(dp(1), Color.rgb(54, 39, 49))
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}
