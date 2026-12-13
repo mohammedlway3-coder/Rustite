@@ -1709,6 +1709,7 @@ browser = RustiteGeckoBrowserView(
                     // Prevent recreate() from treating this internal retry as a new launcher launch.
                     intent.removeCategory(Intent.CATEGORY_LAUNCHER)
                     intent.action = "dev.rustite.UNLOCKED_GATEWAY"
+                    setIntent(intent)
                     recreate()
                 } else Toast.makeText(this@MainActivity, "Password didn't match.", Toast.LENGTH_SHORT).show()
             }
