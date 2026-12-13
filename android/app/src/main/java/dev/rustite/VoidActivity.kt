@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.widget.PopupMenu
@@ -39,6 +41,8 @@ import kotlin.math.min
 /** Infinite-feeling spatial workspace. Website WebViews remain live and interactive on the board. */
 class VoidActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("rustite_settings", MODE_PRIVATE) }
+    private val boardSaveHandler = Handler(Looper.getMainLooper())
+    private val persistBoardRunnable = Runnable { persistBoardNow() }
     private lateinit var viewport: FrameLayout
     private lateinit var board: FrameLayout
     private var boardScale = 1f
@@ -581,28 +585,56 @@ class VoidActivity : ComponentActivity() {
     }
 
     private fun showStorageManager() {
-        val report = RustiteStorageManager.measure(this)
-        android.app.AlertDialog.Builder(this)
+        val measuring = android.app.AlertDialog.Builder(this)
             .setTitle("Void · Storage & cache")
-            .setMessage(
-                "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
-                "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n" +
-                "Rustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}\n" +
-                "Website resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\n\n" +
-                "Cleanup only targets regenerable website resources and Rustite-owned temporary files. " +
-                "Cookies, sign-ins, local storage, IndexedDB, Void cards, notes, images, downloads, bookmarks, and settings are preserved."
-            )
-            .setPositiveButton("Clear website resource cache") { _, _ ->
-                val reclaimed = RustiteStorageManager.clearWebsiteResourceCache(this, webViews.firstOrNull())
-                CookieManager.getInstance().flush()
-                Toast.makeText(this, "Website resource cache cleared (about ${RustiteStorageManager.formatBytes(reclaimed)}). Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
-            }
-            .setNeutralButton("Clean Rustite temporary files") { _, _ ->
-                val removed = RustiteStorageManager.cleanOwnedTemporaryFiles(this)
-                Toast.makeText(this, "Removed ${RustiteStorageManager.formatBytes(removed)} of Rustite temporary files.", Toast.LENGTH_LONG).show()
-            }
+            .setMessage("Measuring cache usage…")
             .setNegativeButton("Close", null)
-            .show()
+            .create()
+        measuring.show()
+        Thread {
+            val report = try {
+                RustiteStorageManager.measure(this)
+            } catch (_: Exception) {
+                null
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !measuring.isShowing) return@runOnUiThread
+                measuring.dismiss()
+                if (report == null) {
+                    Toast.makeText(this, "Could not measure storage right now.", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Void · Storage & cache")
+                    .setMessage(
+                        "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
+                        "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n" +
+                        "Rustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}\n" +
+                        "Website resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\n\n" +
+                        "Cleanup only targets regenerable website resources and Rustite-owned temporary files. " +
+                        "Cookies, sign-ins, local storage, IndexedDB, Void cards, notes, images, downloads, bookmarks, and settings are preserved."
+                    )
+                    .setPositiveButton("Clear website resource cache") { _, _ ->
+                        val reclaimed = RustiteStorageManager.clearWebsiteResourceCache(
+                            this, webViews.firstOrNull(), report.websiteResourceCacheBytes
+                        )
+                        CookieManager.getInstance().flush()
+                        Toast.makeText(this, "Website resource cache cleared (about ${RustiteStorageManager.formatBytes(reclaimed)}). Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
+                    }
+                    .setNeutralButton("Clean Rustite temporary files") { _, _ ->
+                        Thread {
+                            val removed = RustiteStorageManager.cleanOwnedTemporaryFiles(this)
+                            runOnUiThread {
+                                if (!isFinishing && !isDestroyed) {
+                                    Toast.makeText(this, "Removed ${RustiteStorageManager.formatBytes(removed)} of Rustite temporary files.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }.start()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+        }.start()
     }
 
     private fun zoomBoard(factor: Float) {
@@ -1334,16 +1366,30 @@ class VoidActivity : ComponentActivity() {
         saveBoard()
     }
 
+    /**
+     * Coalesce rapid edits (especially note typing) into one preferences write.
+     * Lifecycle boundaries call persistBoardNow() to guarantee the latest state
+     * is committed before Void leaves the foreground.
+     */
     private fun saveBoard() {
+        boardSaveHandler.removeCallbacks(persistBoardRunnable)
+        boardSaveHandler.postDelayed(persistBoardRunnable, 300L)
+    }
+
+    private fun persistBoardNow() {
         val array = JSONArray()
         cards.values.forEach { item -> array.put(item) }
         val netArray = JSONArray()
-        nets.values.forEach { netArray.put(it) }
-        prefs.edit().putString("void_board", array.toString()).putString("void_nets", netArray.toString()).apply()
+        nets.values.forEach { net -> netArray.put(net) }
+        prefs.edit()
+            .putString("void_board", array.toString())
+            .putString("void_nets", netArray.toString())
+            .apply()
     }
 
     override fun onPause() {
-        saveBoard()
+        boardSaveHandler.removeCallbacks(persistBoardRunnable)
+        persistBoardNow()
         CookieManager.getInstance().flush()
         webViews.forEach { it.onPause() }
         super.onPause()
