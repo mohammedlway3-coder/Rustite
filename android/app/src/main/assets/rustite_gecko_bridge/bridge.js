@@ -18,14 +18,10 @@
       return;
     }
 
-    let result;
-    try {
-      // Gecko content scripts have an isolated JS scope but operate on the
-      // document DOM, which is exactly what Rustite's page tools require.
-      result = Function('"use strict"; return (' + message.code + ');')();
+    const sendResult = (value) => {
       let encoded;
       try {
-        encoded = JSON.stringify(result);
+        encoded = JSON.stringify(value);
       } catch (_) {
         encoded = "null";
       }
@@ -33,6 +29,20 @@
         type: "evaluate-result",
         id: message.id,
         result: typeof encoded === "string" ? encoded : "null"
+      });
+    };
+    try {
+      // Gecko content scripts have an isolated JS scope but operate on the
+      // document DOM, which is exactly what Rustite's page tools require.
+      const result = Function('"use strict"; return (' + message.code + ');')();
+      // Support Promise-returning page diagnostics and browser APIs as well as
+      // the synchronous snippets used by existing page tools.
+      Promise.resolve(result).then(sendResult, (error) => {
+        port.postMessage({
+          type: "evaluate-result",
+          id: message.id,
+          error: String(error && error.message ? error.message : error)
+        });
       });
     } catch (error) {
       port.postMessage({

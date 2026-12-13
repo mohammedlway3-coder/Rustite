@@ -116,6 +116,8 @@ class VoidActivity : ComponentActivity() {
         window.statusBarColor = bg
         window.navigationBarColor = bg
         buildUi()
+        val cleanupBytes = RustiteStorageManager.cleanOwnedTemporaryFilesIfOverBudget(this)
+        if (cleanupBytes > 0L) recordVoidEvent("Automatic temporary-cache cleanup reclaimed ${RustiteStorageManager.formatBytes(cleanupBytes)}")
         restoreBoard()
         recordVoidEvent("Void workspace opened")
     }
@@ -145,7 +147,7 @@ class VoidActivity : ComponentActivity() {
             imagePicker.launch(arrayOf("image/*"))
         })
         top.addView(toolButton("⌖ Go to") { showTeleportPicker() })
-        top.addView(toolButton("Browser") { finish() })
+        top.addView(toolButton("Browser") { openBrowserMode() })
         top.addView(toolButton("⋮") { showVoidMenu(it) })
         root.addView(top, LinearLayout.LayoutParams(-1, dp(60)))
         viewport = FrameLayout(this).apply { setBackgroundColor(bg) }
@@ -226,6 +228,65 @@ class VoidActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
+    private fun probeVoidWebAuthnCapabilities(webView: WebView) {
+        // WebView evaluateJavascript does not await Promises. Store the async
+        // authenticator result under a per-probe key, then poll it from Android.
+        val resultKey = "__rustiteWebAuthnProbe_" + UUID.randomUUID().toString().replace("-", "")
+        val script = """
+            (() => {
+              const key = ${JSONObject.quote(resultKey)};
+              const pk = globalThis.PublicKeyCredential;
+              const credentials = navigator.credentials;
+              const report = {
+                secureContext: globalThis.isSecureContext === true,
+                publicKeyCredential: typeof pk === "function",
+                credentialsGet: !!credentials && typeof credentials.get === "function",
+                credentialsCreate: !!credentials && typeof credentials.create === "function",
+                platformAvailabilityMethod: !!pk &&
+                  typeof pk.isUserVerifyingPlatformAuthenticatorAvailable === "function",
+                conditionalMediationMethod: !!pk &&
+                  typeof pk.isConditionalMediationAvailable === "function",
+                platformAuthenticatorAvailable: null,
+                platformAvailabilityError: null
+              };
+              const finish = () => { try { globalThis[key] = JSON.stringify(report); } catch (_) {} };
+              if (!report.platformAvailabilityMethod) { finish(); return true; }
+              Promise.resolve().then(() =>
+                pk.isUserVerifyingPlatformAuthenticatorAvailable()
+              ).then(value => {
+                report.platformAuthenticatorAvailable = value === true;
+                finish();
+              }).catch(error => {
+                report.platformAvailabilityError = error && error.name ? error.name : "UnknownError";
+                finish();
+              });
+              return true;
+            })()
+        """.trimIndent()
+        webView.evaluateJavascript(script) {
+            var attempts = 0
+            fun readResult() {
+                if (!webView.isAttachedToWindow) return
+                webView.evaluateJavascript(
+                    "globalThis[${JSONObject.quote(resultKey)}] || null"
+                ) { encoded ->
+                    val value = try {
+                        if (encoded == null || encoded == "null") null
+                        else org.json.JSONTokener(encoded).nextValue() as? String
+                    } catch (_: Exception) { null }
+                    if (value != null) {
+                        recordVoidEvent("Void WebView WebAuthn async capability probe: " + value)
+                    } else if (++attempts < 30) {
+                        webView.postDelayed({ readResult() }, 150L)
+                    } else {
+                        recordVoidEvent("Void WebView WebAuthn async capability probe: timed out")
+                    }
+                }
+            }
+            webView.postDelayed({ readResult() }, 150L)
+        }
+    }
+
     private fun recordVoidEvent(message: String) {
         try {
             val store = getSharedPreferences("rustite_dev_console", MODE_PRIVATE)
@@ -266,8 +327,46 @@ class VoidActivity : ComponentActivity() {
             Toast.makeText(this, "Void workspace saved", Toast.LENGTH_SHORT).show()
             true
         }
-        menu.menu.add("Open browser").setOnMenuItemClickListener { finish(); true }
+        menu.menu.add("Storage & cache").setOnMenuItemClickListener { showStorageManager(); true }
+        menu.menu.add("Settings & updates").setOnMenuItemClickListener {
+            startActivity(Intent(this, MainActivity::class.java)
+                .putExtra("rustite_open_browser", true)
+                .putExtra("rustite_browser_unlocked", true)
+                .putExtra("rustite_open_settings", true))
+            true
+        }
+        menu.menu.add("Open browser mode").setOnMenuItemClickListener { openBrowserMode(); true }
         menu.show()
+    }
+
+    private fun openBrowserMode() {
+        startActivity(Intent(this, MainActivity::class.java)
+            .putExtra("rustite_open_browser", true)
+            .putExtra("rustite_browser_unlocked", true))
+    }
+
+    private fun showStorageManager() {
+        val report = RustiteStorageManager.measure(this)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Void · Storage & cache")
+            .setMessage(
+                "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
+                "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n" +
+                "Rustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}\n\n" +
+                "Cleanup only targets regenerable website resources and Rustite-owned temporary files. " +
+                "Cookies, sign-ins, local storage, IndexedDB, Void cards, notes, images, downloads, bookmarks, and settings are preserved."
+            )
+            .setPositiveButton("Clear website resource cache") { _, _ ->
+                webViews.forEach { web -> try { web.clearCache(true) } catch (_: Exception) { } }
+                CookieManager.getInstance().flush()
+                Toast.makeText(this, "Temporary website resources cleared. Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton("Clean Rustite temporary files") { _, _ ->
+                val removed = RustiteStorageManager.cleanOwnedTemporaryFiles(this)
+                Toast.makeText(this, "Removed ${RustiteStorageManager.formatBytes(removed)} of Rustite temporary files.", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun zoomBoard(factor: Float) {
@@ -361,7 +460,8 @@ class VoidActivity : ComponentActivity() {
             settings.userAgentString = if (prefs.getBoolean("desktop", false)) defaultAgent.replace(" Mobile", "") else defaultAgent
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            RustiteWebAuth.enable(this)
+            val webAuthnSupportEnabled = RustiteWebAuth.enable(this)
+            recordVoidEvent("Android WebView WebAuthn app-domain support enabled: $webAuthnSupportEnabled")
             // Rustite WebViews share Android's app-wide CookieManager.
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(
@@ -396,6 +496,9 @@ class VoidActivity : ComponentActivity() {
 
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
+                    if (pageUrl?.contains("auth.openai.com", ignoreCase = true) == true) {
+                        probeVoidWebAuthnCapabilities(view)
+                    }
                     // Restore focus after navigation so forms remain usable on later pages.
                     view.post {
                         view.isFocusable = true
@@ -923,6 +1026,17 @@ class VoidActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         webViews.forEach { it.onResume() }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            // Let WebView discard regenerable in-memory resources under pressure.
+            webViews.forEach { web -> try { web.clearCache(false) } catch (_: Exception) { } }
+        }
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            saveBoard()
+        }
     }
 
     override fun onDestroy() {

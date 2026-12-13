@@ -182,6 +182,13 @@ class MainActivity : ComponentActivity() {
             showBrowserUnlockScreen()
             return
         }
+        // MainActivity is the launcher gateway. Void is the default mode;
+        // the traditional GeckoView browser is entered only through an explicit mode action.
+        if (!intent.getBooleanExtra("rustite_open_browser", false)) {
+            startActivity(Intent(this, VoidActivity::class.java))
+            finish()
+            return
+        }
         cloudSyncEnabled = prefs.getBoolean("cloud_sync_enabled", false)
         // WebView debugging is process-global; restore the explicit developer preference on launch.
         WebView.setWebContentsDebuggingEnabled(
@@ -261,7 +268,10 @@ class MainActivity : ComponentActivity() {
         toolbar.addView(makeButton("VOID", panelColor, accentColor, 48).apply {
             contentDescription = "Open Rustite Void workspace"
             textSize = 10f
-            setOnClickListener { startActivity(Intent(this@MainActivity, VoidActivity::class.java)) }
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, VoidActivity::class.java))
+                finish()
+            }
         })
         toolbar.addView(makeButton("⌂", accentColor, Color.WHITE, 42).apply {
             contentDescription = "Home"
@@ -369,6 +379,9 @@ browser = RustiteGeckoBrowserView(
                         }
                         if (url?.startsWith("http") == true) {
                             applyCosmeticAdCleanup()
+                            if (url.contains("auth.openai.com", ignoreCase = true)) {
+                                probeWebAuthnCapabilities()
+                            }
                             if (!prefs.getBoolean("reader_mode_active", false)) checkAccountmarkForPage(url)
                         }
                     }
@@ -561,6 +574,9 @@ browser = RustiteGeckoBrowserView(
                 if (tabs[activeTab].url == "rustite://home") loadHome()
             }
         } else loadTabAt(activeTab)
+        if (intent.getBooleanExtra("rustite_open_settings", false)) {
+            root.post { showSettings() }
+        }
     }
 
     private fun showTabActionPopup() {
@@ -781,33 +797,64 @@ browser = RustiteGeckoBrowserView(
     }
 
 
-    /** Hides common ad-slot wrappers after network blocking, reclaiming the blank layout space. */
+    /** Hides common ad-slot wrappers without rescanning the whole document on every mutation. */
     private fun applyCosmeticAdCleanup() {
         if (!prefs.getBoolean("javascript", true) || !::browser.isInitialized) return
         val script = """
             (function(){
-              if(window.__rustiteCosmeticAds) return; window.__rustiteCosmeticAds=true;
+              if(window.__rustiteCosmeticAds) return;
+              window.__rustiteCosmeticAds=true;
               const selectors=[
                 '[id^="google_ads_"]','[id^="div-gpt-ad"]','[id*="ad-slot"]','[id*="ad_slot"]',
                 '[class*="ad-slot"]','[class*="ad_slot"]','[class^="advert"]','[class*="advertisement"]',
                 '[class*="banner-ad"]','[class*="sponsored-ad"]','[data-ad-slot]','[data-ad-unit]','[aria-label="Advertisement"]'
-              ];
-              const hide=()=>{ document.querySelectorAll(selectors.join(',')).forEach(el=>{
-                let node=el; for(let i=0;i<3 && node && node!==document.body;i++){
+              ].join(',');
+              const hiddenPattern=/(^|[ _-])(ad|ads|advert|advertisement|adslot|ad-slot)([ _-]|$)/i;
+              const hideMatch=(element)=>{
+                let node=element;
+                for(let depth=0;depth<3 && node && node!==document.body;depth++){
                   const key=((node.id||'')+' '+(typeof node.className==='string'?node.className:'')).toLowerCase();
-                  if(/(^|[ _-])(ad|ads|advert|advertisement|adslot|ad-slot)([ _-]|$)/.test(key) || node===el){
-                    node.style.setProperty('display','none','important'); node.style.setProperty('min-height','0','important');
-                    node.style.setProperty('height','0','important'); node.style.setProperty('margin','0','important');
-                    node.style.setProperty('padding','0','important'); node.style.setProperty('border','0','important');
+                  if(depth===0 || hiddenPattern.test(key)){
+                    node.style.setProperty('display','none','important');
+                    node.style.setProperty('min-height','0','important');
+                    node.style.setProperty('height','0','important');
+                    node.style.setProperty('margin','0','important');
+                    node.style.setProperty('padding','0','important');
+                    node.style.setProperty('border','0','important');
                   } else break;
                   node=node.parentElement;
                 }
-              });};
-              hide(); new MutationObserver(hide).observe(document.documentElement,{childList:true,subtree:true});
+              };
+              const scan=(root)=>{
+                if(!root || root.nodeType!==1) return;
+                if(root.matches(selectors)) hideMatch(root);
+                root.querySelectorAll(selectors).forEach(hideMatch);
+              };
+              // One initial scan, then only scan newly inserted subtrees.
+              scan(document.documentElement);
+              let scheduled=false;
+              const pendingRoots=new Set();
+              const observer=new MutationObserver(records=>{
+                for(const record of records){
+                  for(const node of record.addedNodes){
+                    if(node.nodeType===1) pendingRoots.add(node);
+                  }
+                }
+                if(scheduled || pendingRoots.size===0) return;
+                scheduled=true;
+                requestAnimationFrame(()=>{
+                  scheduled=false;
+                  const roots=Array.from(pendingRoots);
+                  pendingRoots.clear();
+                  roots.forEach(scan);
+                });
+              });
+              observer.observe(document.documentElement,{childList:true,subtree:true});
             })();
         """.trimIndent()
         browser.evaluateJavascript(script, null)
     }
+
     private fun shouldBlockTracker(hostValue: String): Boolean {
         if (!prefs.getBoolean("ad_block_enabled", true)) return false
         val host = hostValue.trimEnd('.').lowercase()
@@ -1124,6 +1171,9 @@ browser = RustiteGeckoBrowserView(
             setOnClickListener { if (::browser.isInitialized) browser.loadUrl(browser.url ?: HOME_URL) }
         }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(5) })
         screen.addView(devControls, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+        screen.addView(makeButton("Inspect app storage (no data changed)", panelColor, textColor, 44).apply {
+            setOnClickListener { showStorageReport() }
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
         screen.addView(TextView(this).apply {
             text = "ACTION SIMULATOR · SAFE DRY RUNS"
             textSize = 12f; setTextColor(accentColor); typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -1715,6 +1765,106 @@ browser = RustiteGeckoBrowserView(
                 Toast.makeText(this, "Launcher name updated. It may take a moment to refresh.", Toast.LENGTH_LONG).show()
                 dialog.dismiss()
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun probeWebAuthnCapabilities() {
+        if (!::browser.isInitialized) return
+        val script = """
+            (async () => {
+              const pk = globalThis.PublicKeyCredential;
+              const credentials = navigator.credentials;
+              const result = {
+                secureContext: globalThis.isSecureContext === true,
+                publicKeyCredential: typeof pk === "function",
+                credentialsGet: !!credentials && typeof credentials.get === "function",
+                credentialsCreate: !!credentials && typeof credentials.create === "function",
+                platformAvailabilityMethod: !!pk && typeof pk.isUserVerifyingPlatformAuthenticatorAvailable === "function",
+                platformAuthenticatorAvailable: null,
+                platformAvailabilityError: null
+              };
+              if (result.platformAvailabilityMethod) {
+                try {
+                  result.platformAuthenticatorAvailable =
+                    await pk.isUserVerifyingPlatformAuthenticatorAvailable();
+                } catch (error) {
+                  result.platformAvailabilityError = error && error.name ? error.name : "Error";
+                }
+              }
+              return result;
+            })()
+        """.trimIndent()
+        browser.evaluateJavascript(script) { result ->
+            runOnUiThread {
+                recordDevEvent(
+                    "WebAuthn",
+                    "OpenAI page capability probe: " + (result ?: "no response from page bridge")
+                )
+            }
+        }
+    }
+
+    private fun formatStorageBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val units = arrayOf("KB", "MB", "GB", "TB")
+        var value = bytes.toDouble()
+        var unit = -1
+        do {
+            value /= 1024.0
+            unit++
+        } while (value >= 1024.0 && unit < units.lastIndex)
+        return String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
+    }
+
+    private fun directoryBytes(directory: java.io.File): Long {
+        if (!directory.exists()) return 0L
+        if (directory.isFile) return directory.length()
+        return directory.listFiles()?.sumOf { child -> directoryBytes(child) } ?: 0L
+    }
+
+    private fun directoryBytesExcept(directory: java.io.File, excludedNames: Set<String>): Long {
+        if (!directory.exists() || !directory.isDirectory) return 0L
+        return directory.listFiles()
+            ?.filterNot { it.name in excludedNames }
+            ?.sumOf { child -> directoryBytes(child) } ?: 0L
+    }
+
+    private fun showStorageReport() {
+        val root = java.io.File(applicationInfo.dataDir)
+        val files = filesDir
+        val geckoProfile = java.io.File(files, "mozilla")
+        val knownTopLevel = setOf(
+            "files", "app_webview", "databases", "shared_prefs",
+            "cache", "code_cache", "no_backup"
+        )
+        val rows = listOf(
+            "Gecko profile (site data, engine cache)" to directoryBytes(geckoProfile),
+            "Other app files" to directoryBytesExcept(files, setOf("mozilla")),
+            "Android WebView data" to directoryBytes(java.io.File(root, "app_webview")),
+            "App databases" to directoryBytes(java.io.File(root, "databases")),
+            "Shared preferences" to directoryBytes(java.io.File(root, "shared_prefs")),
+            "App cache" to directoryBytes(cacheDir),
+            "Code cache" to directoryBytes(codeCacheDir),
+            "No-backup files" to directoryBytes(noBackupFilesDir),
+            "Other app data" to directoryBytesExcept(root, knownTopLevel),
+            "TOTAL app data directory" to directoryBytes(root)
+        )
+        val message = buildString {
+            rows.forEach { (label, size) ->
+                append(label).append(": ").append(formatStorageBytes(size)).append('\n')
+            }
+            append("\nThis report only measures folder sizes. It does not open, upload, or delete your data.")
+        }
+        recordDevEvent(
+            "Storage",
+            "Measured app data: total=" + formatStorageBytes(directoryBytes(root)) +
+                ", Gecko=" + formatStorageBytes(directoryBytes(geckoProfile)) +
+                ", WebView=" + formatStorageBytes(directoryBytes(java.io.File(root, "app_webview")))
+        )
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Rustite storage breakdown")
+            .setMessage(message)
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun requestWebAuthnActivity(pendingIntent: PendingIntent): GeckoResult<Intent> {
@@ -2855,13 +3005,14 @@ browser = RustiteGeckoBrowserView(
         if (::browser.isInitialized) {
             if (activeWebAuthnResult == null) {
                 browser.onPause()
+                browser.pauseTimers()
             } else {
                 // The FIDO/credential activity temporarily covers Rustite. Keep the
-                // originating Gecko session active until Android returns its result,
-                // otherwise Gecko may cancel the pending navigator.credentials call.
-                recordDevEvent("WebAuthn", "Keeping the Gecko session active while Android passkey UI is open")
+                // originating Gecko session and its JS timers active until Android
+                // returns the result, otherwise the pending navigator.credentials
+                // operation may be interrupted while the system UI is in front.
+                recordDevEvent("WebAuthn", "Keeping the Gecko session and JavaScript timers active while Android passkey UI is open")
             }
-            browser.pauseTimers()
         }
         loadingAnimator?.pause()
         super.onPause()

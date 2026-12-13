@@ -1,0 +1,94 @@
+package dev.rustite
+
+import android.content.Context
+import java.io.File
+import java.nio.file.Files
+
+/**
+ * Conservative cache accounting for Rustite.
+ *
+ * Only files under the Rustite-owned "rustite_tmp" cache subdirectory are eligible
+ * for automatic deletion. Website databases, cookies, app files, downloads, and
+ * workspace state are deliberately outside this cleaner's deletion scope.
+ */
+object RustiteStorageManager {
+    data class Report(
+        val internalCacheBytes: Long,
+        val externalCacheBytes: Long,
+        val ownedTemporaryBytes: Long
+    )
+
+    private const val TEMP_DIRECTORY = "rustite_tmp"
+    private const val OWNED_TEMP_SOFT_LIMIT_BYTES = 32L * 1024L * 1024L
+
+    fun measure(context: Context): Report {
+        val internal = context.cacheDir
+        val external = context.externalCacheDir
+        val internalBytes = directoryBytes(internal)
+        val externalBytes = directoryBytes(external)
+        val ownedBytes = directoryBytes(File(internal, TEMP_DIRECTORY)) +
+            directoryBytes(external?.let { File(it, TEMP_DIRECTORY) })
+        return Report(internalBytes, externalBytes, ownedBytes)
+    }
+
+    fun cleanOwnedTemporaryFilesIfOverBudget(context: Context): Long {
+        val report = measure(context)
+        if (report.ownedTemporaryBytes <= OWNED_TEMP_SOFT_LIMIT_BYTES) return 0L
+        return cleanOwnedTemporaryFiles(context)
+    }
+
+    fun cleanOwnedTemporaryFiles(context: Context): Long {
+        val internal = File(context.cacheDir, TEMP_DIRECTORY)
+        val external = context.externalCacheDir?.let { File(it, TEMP_DIRECTORY) }
+        val before = directoryBytes(internal) + directoryBytes(external)
+        deleteChildrenWithoutFollowingLinks(internal)
+        if (external != null) deleteChildrenWithoutFollowingLinks(external)
+        return before - (directoryBytes(internal) + directoryBytes(external))
+    }
+
+    fun formatBytes(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(java.util.Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format(java.util.Locale.US, "%.1f MB", mb)
+        return String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+    }
+
+    private fun directoryBytes(file: File?): Long {
+        if (file == null || !file.exists() || Files.isSymbolicLink(file.toPath())) return 0L
+        if (RustiteNative.available) {
+            try {
+                return RustiteNative.directoryBytesNative(file.absolutePath).coerceAtLeast(0L)
+            } catch (_: UnsatisfiedLinkError) {
+                // Keep the app functional if a device cannot load the optional native library.
+            } catch (_: SecurityException) {
+                // Fall through to the conservative Kotlin implementation.
+            }
+        }
+        return directoryBytesFallback(file)
+    }
+
+    private fun directoryBytesFallback(file: File): Long {
+        if (!file.exists() || Files.isSymbolicLink(file.toPath())) return 0L
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { child ->
+            if (Files.isSymbolicLink(child.toPath())) 0L else directoryBytesFallback(child)
+        } ?: 0L
+    }
+
+    private fun deleteChildrenWithoutFollowingLinks(directory: File) {
+        if (Files.isSymbolicLink(directory.toPath()) || !directory.isDirectory) return
+        directory.listFiles()?.forEach { child ->
+            if (Files.isSymbolicLink(child.toPath())) {
+                // Delete the link itself, never traverse its target.
+                child.delete()
+            } else if (child.isDirectory) {
+                deleteChildrenWithoutFollowingLinks(child)
+                child.delete()
+            } else {
+                child.delete()
+            }
+        }
+    }
+}
