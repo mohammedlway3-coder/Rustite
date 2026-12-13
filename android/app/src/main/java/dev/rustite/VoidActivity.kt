@@ -331,7 +331,6 @@ class VoidActivity : ComponentActivity() {
         menu.menu.add("Settings & updates").setOnMenuItemClickListener {
             startActivity(Intent(this, MainActivity::class.java)
                 .putExtra("rustite_open_browser", true)
-                .putExtra("rustite_browser_unlocked", true)
                 .putExtra("rustite_open_settings", true))
             true
         }
@@ -341,8 +340,7 @@ class VoidActivity : ComponentActivity() {
 
     private fun openBrowserMode() {
         startActivity(Intent(this, MainActivity::class.java)
-            .putExtra("rustite_open_browser", true)
-            .putExtra("rustite_browser_unlocked", true))
+            .putExtra("rustite_open_browser", true))
     }
 
     private fun showStorageManager() {
