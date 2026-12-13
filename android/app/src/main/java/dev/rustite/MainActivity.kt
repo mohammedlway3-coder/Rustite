@@ -269,7 +269,10 @@ class MainActivity : ComponentActivity() {
             contentDescription = "Open Rustite Void workspace"
             textSize = 10f
             setOnClickListener {
-                startActivity(Intent(this@MainActivity, VoidActivity::class.java))
+                startActivity(
+                    Intent(this@MainActivity, VoidActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
                 finish()
             }
         })
