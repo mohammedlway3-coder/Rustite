@@ -60,6 +60,12 @@ internal object VoidWorkspaceArchive {
                         card.put("assetId", assetId)
                     }
                     "note" -> {
+                        val noteAssetId = addBytesAsset(
+                            zip,
+                            card.optString("text").toByteArray(Charsets.UTF_8)
+                        )
+                        card.remove("text")
+                        card.put("noteAssetId", noteAssetId)
                         val oldImages = card.optJSONArray("images") ?: JSONArray()
                         val newImages = JSONArray()
                         for (i in 0 until oldImages.length()) {
@@ -189,6 +195,13 @@ internal object VoidWorkspaceArchive {
                         card.put("uri", Uri.fromFile(finalFile).toString())
                     }
                     "note" -> {
+                        val noteAssetId = card.optString("noteAssetId")
+                        require(idPattern.matches(noteAssetId)) { "A note identifier is invalid." }
+                        val noteFile = java.io.File(staged, "$noteAssetId.bin")
+                        require(noteFile.isFile) { "A note's content asset is missing from the workspace." }
+                        card.put("text", String(noteFile.readBytes(), Charsets.UTF_8))
+                        noteFile.delete()
+                        card.remove("noteAssetId")
                         val refs = card.optJSONArray("images") ?: JSONArray()
                         val localUris = JSONArray()
                         for (j in 0 until refs.length()) {
@@ -218,6 +231,17 @@ internal object VoidWorkspaceArchive {
         } finally {
             staged.deleteRecursively()
         }
+    }
+
+    private fun addBytesAsset(zip: ZipOutputStream, bytes: ByteArray): String {
+        val id = MessageDigest.getInstance("SHA-256")
+            .digest(ByteArray(32).also { SecureRandom().nextBytes(it) })
+            .joinToString("") { "%02x".format(it) }
+        zip.putNextEntry(ZipEntry("assets/$id.bin"))
+        zip.write(bytes)
+        zip.closeEntry()
+        bytes.fill(0)
+        return id
     }
 
     private fun addAsset(

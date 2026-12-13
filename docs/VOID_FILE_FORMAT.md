@@ -15,8 +15,8 @@ A file contains the following binary framing:
 
 The ciphertext is a ZIP archive containing:
 
-- `manifest.json`: versioned workspace JSON, card coordinates and dimensions, website URLs, note text, card connections, and camera position/zoom.
-- `assets/<64-lowercase-hex-id>.bin`: image and note-image data referenced by the manifest.
+- `manifest.json`: versioned workspace JSON, card coordinates and dimensions, website URLs, note/image references, card connections, and camera position/zoom. Note text is stored as its own encrypted asset.
+- `assets/<64-lowercase-hex-id>.bin`: note text, pinned images, and note-image data referenced by the manifest. Every note and image asset receives a 64-character lowercase hexadecimal identifier.
 
 ## Security
 
