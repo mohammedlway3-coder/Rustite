@@ -119,6 +119,8 @@ class VoidActivity : ComponentActivity() {
         val cleanupBytes = RustiteStorageManager.cleanOwnedTemporaryFilesIfOverBudget(this)
         if (cleanupBytes > 0L) recordVoidEvent("Automatic temporary-cache cleanup reclaimed ${RustiteStorageManager.formatBytes(cleanupBytes)}")
         restoreBoard()
+        val websiteCacheBytes = RustiteStorageManager.cleanWebsiteResourceCacheIfOverBudget(this, webViews.firstOrNull())
+        if (websiteCacheBytes > 0L) recordVoidEvent("Automatic website-resource cache cleanup reclaimed approximately ${RustiteStorageManager.formatBytes(websiteCacheBytes)}; website data was preserved")
         recordVoidEvent("Void workspace opened")
     }
 
@@ -350,14 +352,15 @@ class VoidActivity : ComponentActivity() {
             .setMessage(
                 "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
                 "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n" +
-                "Rustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}\n\n" +
+                "Rustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}\n" +
+                "Website resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\n\n" +
                 "Cleanup only targets regenerable website resources and Rustite-owned temporary files. " +
                 "Cookies, sign-ins, local storage, IndexedDB, Void cards, notes, images, downloads, bookmarks, and settings are preserved."
             )
             .setPositiveButton("Clear website resource cache") { _, _ ->
-                webViews.forEach { web -> try { web.clearCache(true) } catch (_: Exception) { } }
+                val reclaimed = RustiteStorageManager.clearWebsiteResourceCache(this, webViews.firstOrNull())
                 CookieManager.getInstance().flush()
-                Toast.makeText(this, "Temporary website resources cleared. Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Website resource cache cleared (about ${RustiteStorageManager.formatBytes(reclaimed)}). Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
             }
             .setNeutralButton("Clean Rustite temporary files") { _, _ ->
                 val removed = RustiteStorageManager.cleanOwnedTemporaryFiles(this)
