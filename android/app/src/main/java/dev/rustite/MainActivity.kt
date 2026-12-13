@@ -182,6 +182,13 @@ class MainActivity : ComponentActivity() {
             showBrowserUnlockScreen()
             return
         }
+        // MainActivity is the launcher gateway. Void is the default mode;
+        // the traditional GeckoView browser is entered only through an explicit mode action.
+        if (!intent.getBooleanExtra("rustite_open_browser", false)) {
+            startActivity(Intent(this, VoidActivity::class.java))
+            finish()
+            return
+        }
         cloudSyncEnabled = prefs.getBoolean("cloud_sync_enabled", false)
         // WebView debugging is process-global; restore the explicit developer preference on launch.
         WebView.setWebContentsDebuggingEnabled(
@@ -261,7 +268,10 @@ class MainActivity : ComponentActivity() {
         toolbar.addView(makeButton("VOID", panelColor, accentColor, 48).apply {
             contentDescription = "Open Rustite Void workspace"
             textSize = 10f
-            setOnClickListener { startActivity(Intent(this@MainActivity, VoidActivity::class.java)) }
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, VoidActivity::class.java))
+                finish()
+            }
         })
         toolbar.addView(makeButton("⌂", accentColor, Color.WHITE, 42).apply {
             contentDescription = "Home"
@@ -564,6 +574,9 @@ browser = RustiteGeckoBrowserView(
                 if (tabs[activeTab].url == "rustite://home") loadHome()
             }
         } else loadTabAt(activeTab)
+        if (intent.getBooleanExtra("rustite_open_settings", false)) {
+            root.post { showSettings() }
+        }
     }
 
     private fun showTabActionPopup() {
