@@ -50,6 +50,8 @@ class VoidActivity : ComponentActivity() {
     private val webViews = mutableListOf<WebView>()
     private var pendingImageNoteId: String? = null
     private var pendingImageCard = false
+    private val exportWorkspacePicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.rustite.void")) { uri -> if (uri != null) promptWorkspacePassword(uri, exporting = true) }
+    private val importWorkspacePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) promptWorkspacePassword(uri, exporting = false) }
     private val nets = mutableMapOf<String, JSONObject>()
     private lateinit var connectorLayer: View
     private val imagePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -123,6 +125,12 @@ class VoidActivity : ComponentActivity() {
         if (websiteCacheBytes > 0L) recordVoidEvent("Automatic website-resource cache cleanup reclaimed approximately ${RustiteStorageManager.formatBytes(websiteCacheBytes)}; website data was preserved")
         restoreBoard()
         recordVoidEvent("Void workspace opened")
+        val pendingPath = getSharedPreferences("rustite_void", MODE_PRIVATE).getString("pending_open_path", null)
+        if (!pendingPath.isNullOrBlank()) {
+            val pendingFile = java.io.File(pendingPath)
+            if (pendingFile.isFile) promptWorkspacePassword(android.net.Uri.fromFile(pendingFile), exporting = false)
+            else getSharedPreferences("rustite_void", MODE_PRIVATE).edit().remove("pending_open_path").apply()
+        }
     }
 
     private fun buildUi() {
@@ -192,10 +200,17 @@ class VoidActivity : ComponentActivity() {
                 applyBoardTransform()
             }
         }
+        board.pivotX = 0f
+        board.pivotY = 0f
         gestureScaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val focusX = detector.focusX
-                val focusY = detector.focusY
+                // Convert Activity-window gesture coordinates to the viewport camera space.
+                val viewportLocation = IntArray(2)
+                val rootLocation = IntArray(2)
+                viewport.getLocationOnScreen(viewportLocation)
+                window.decorView.getLocationOnScreen(rootLocation)
+                val focusX = detector.focusX + rootLocation[0] - viewportLocation[0]
+                val focusY = detector.focusY + rootLocation[1] - viewportLocation[1]
                 val old = boardScale
                 boardScale = (boardScale * detector.scaleFactor).coerceIn(.35f, 3.0f)
                 val ratio = boardScale / old
@@ -304,6 +319,149 @@ class VoidActivity : ComponentActivity() {
         } catch (_: Exception) { }
     }
 
+
+    private fun promptWorkspacePassword(uri: android.net.Uri, exporting: Boolean) {
+        val password = EditText(this).apply {
+            hint = "Workspace password (8+ characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val confirmation = EditText(this).apply {
+            hint = "Confirm password"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            visibility = if (exporting) View.VISIBLE else View.GONE
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(password)
+            addView(confirmation)
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(if (exporting) "Encrypt Void workspace" else "Unlock Void workspace")
+            .setMessage(if (exporting) "Choose a password. Rustite cannot recover it if you lose it." else "Enter the password used when this .void file was exported.")
+            .setView(fields)
+            .setPositiveButton(if (exporting) "Encrypt & save" else "Decrypt & import", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val secret = password.text.toString().toCharArray()
+                if (secret.size < 8 || (exporting && password.text.toString() != confirmation.text.toString())) {
+                    Toast.makeText(this, if (secret.size < 8) "Use at least 8 characters." else "Passwords do not match.", Toast.LENGTH_SHORT).show()
+                    secret.fill('\u0000')
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                if (exporting) exportWorkspace(uri, secret) else importWorkspace(uri, secret)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun exportWorkspace(uri: android.net.Uri, password: CharArray) {
+        // Snapshot mutable UI state on the main thread, then perform archive IO in the background.
+        val snapshot = JSONArray()
+        cards.values.forEach { item ->
+            val copy = JSONObject(item.toString())
+            if (copy.optString("type") == "web") {
+                cardWebViews[copy.optString("id")]?.url?.let { copy.put("url", it) }
+            }
+            snapshot.put(copy)
+        }
+        val netSnapshot = JSONArray().apply { nets.values.forEach { put(JSONObject(it.toString())) } }
+        val camera = JSONObject()
+            .put("scale", boardScale.toDouble())
+            .put("x", boardX.toDouble())
+            .put("y", boardY.toDouble())
+        Thread {
+            try {
+                contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                    VoidWorkspaceArchive.write(this, output, password, snapshot, netSnapshot, camera)
+                } ?: throw IllegalStateException("Could not create the selected .void file.")
+                runOnUiThread { Toast.makeText(this, "Encrypted .void workspace exported.", Toast.LENGTH_LONG).show() }
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, "Export failed: ${error.message ?: "unknown error"}", Toast.LENGTH_LONG).show() }
+            } finally {
+                password.fill('\u0000')
+            }
+        }.start()
+    }
+
+    private fun importWorkspace(uri: android.net.Uri, password: CharArray) {
+        Thread {
+            try {
+                val input = contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Could not read the selected file.")
+                val workspace = VoidWorkspaceArchive.read(this, input, password)
+                runOnUiThread {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Replace current Void board?")
+                        .setMessage("The imported workspace contains ${workspace.cards.length()} cards. Your current board will be replaced only after confirmation. Website sign-ins are not included in the file.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Replace board") { _, _ -> applyImportedWorkspace(workspace) }
+                        .show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread { Toast.makeText(this, "Import failed: ${error.message ?: "unknown error"}", Toast.LENGTH_LONG).show() }
+            } finally {
+                password.fill('\u0000')
+            }
+        }.start()
+    }
+
+    private fun applyImportedWorkspace(workspace: VoidWorkspaceArchive.Workspace) {
+        webViews.forEach { web -> try { web.stopLoading(); web.destroy() } catch (_: Exception) { } }
+        webViews.clear()
+        cardWebViews.clear()
+        cards.clear()
+        cardViews.clear()
+        nets.clear()
+        board.removeAllViews()
+        board.addView(connectorLayer, FrameLayout.LayoutParams(-1, -1))
+        for (i in 0 until workspace.cards.length()) {
+            val item = workspace.cards.optJSONObject(i) ?: continue
+            val id = item.optString("id").ifBlank { UUID.randomUUID().toString() }
+            val x = item.optDouble("x", 2260.0).toFloat()
+            val y = item.optDouble("y", 2260.0).toFloat()
+            val w = item.optInt("w", 420).coerceAtLeast(240)
+            val h = item.optInt("h", 540).coerceAtLeast(180)
+            when (item.optString("type")) {
+                "web" -> addWebsite(item.optString("url"), id, x, y, w, h)
+                "note" -> {
+                    val images = item.optJSONArray("images")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                    addNote(id, x, y, w, h, item.optString("text"), images)
+                }
+                "image" -> addImageCard(item.optString("uri"), id, x, y, w, h)
+            }
+            item.optString("netId").takeIf { it.isNotBlank() }?.let { cards[id]?.put("netId", it) }
+            if (item.has("rigid")) cards[id]?.put("rigid", item.optBoolean("rigid"))
+        }
+        for (i in 0 until workspace.nets.length()) {
+            val net = workspace.nets.optJSONObject(i) ?: continue
+            val members = net.optJSONArray("members") ?: JSONArray()
+            val valid = JSONArray()
+            for (j in 0 until members.length()) if (cards.containsKey(members.optString(j))) valid.put(members.optString(j))
+            if (valid.length() > 1) {
+                val copy = JSONObject(net.toString()).put("members", valid)
+                nets[copy.optString("id")] = copy
+                for (j in 0 until valid.length()) cards[valid.optString(j)]?.put("netId", copy.optString("id"))
+            }
+        }
+        boardScale = workspace.camera.optDouble("scale", 1.0).toFloat().coerceIn(.35f, 3f)
+        boardX = workspace.camera.optDouble("x", viewport.width / 2f - dp(2500).toDouble()).toFloat()
+        boardY = workspace.camera.optDouble("y", viewport.height / 2f - dp(2500).toDouble()).toFloat()
+        centered = true
+        applyBoardTransform()
+        connectorLayer.invalidate()
+        saveBoard()
+        val pendingStore = getSharedPreferences("rustite_void", MODE_PRIVATE)
+        pendingStore.getString("pending_open_path", null)?.let { java.io.File(it).delete() }
+        pendingStore.edit().remove("pending_open_path").apply()
+        Toast.makeText(this, "Void workspace imported.", Toast.LENGTH_LONG).show()
+    }
+
     private fun showVoidMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
         menu.menu.add("Pin website").setOnMenuItemClickListener { recordVoidEvent("Menu: pin website"); promptWebsite(); true }
@@ -328,6 +486,14 @@ class VoidActivity : ComponentActivity() {
         menu.menu.add("Save workspace").setOnMenuItemClickListener {
             saveBoard()
             Toast.makeText(this, "Void workspace saved", Toast.LENGTH_SHORT).show()
+            true
+        }
+        menu.menu.add("Export .void workspace").setOnMenuItemClickListener {
+            exportWorkspacePicker.launch("Void-Workspace.void")
+            true
+        }
+        menu.menu.add("Import .void workspace").setOnMenuItemClickListener {
+            importWorkspacePicker.launch(arrayOf("application/vnd.rustite.void", "application/octet-stream", "*/*"))
             true
         }
         menu.menu.add("Storage & cache").setOnMenuItemClickListener { showStorageManager(); true }
@@ -397,8 +563,7 @@ class VoidActivity : ComponentActivity() {
         }.toTypedArray()
         android.app.AlertDialog.Builder(this).setTitle("Teleport to…")
             .setItems(labels) { _, which -> teleportTo(entries[which].optString("id")) }
-            .setNegativeButton("Cancel", null).show()
-    }
+            .setNegativeButton("Cancel", null).show()    }
 
     private fun teleportTo(id: String) {
         val target = cardViews[id] ?: return
@@ -407,6 +572,9 @@ class VoidActivity : ComponentActivity() {
         applyBoardTransform()
     }
     private fun applyBoardTransform() {
+        // Camera coordinates are measured from the board origin, not its default center pivot.
+        board.pivotX = 0f
+        board.pivotY = 0f
         board.translationX = boardX
         board.translationY = boardY
         board.scaleX = boardScale
@@ -597,8 +765,7 @@ class VoidActivity : ComponentActivity() {
                                 request.grant(request.resources.filter {
                                     it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
                                         it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                                }.toTypedArray())
-                            } else {
+                                }.toTypedArray())                            } else {
                                 pendingWebPermission?.deny()
                                 pendingWebPermission = request
                                 webPermissionLauncher.launch(missing.toTypedArray())
@@ -797,8 +964,7 @@ class VoidActivity : ComponentActivity() {
                 true
             }
         } else if (kind == "NOTE") {
-            menu.menu.add("Duplicate note").setOnMenuItemClickListener {
-                val text = cards[id]?.optString("text").orEmpty()
+            menu.menu.add("Duplicate note").setOnMenuItemClickListener {                val text = cards[id]?.optString("text").orEmpty()
                 val images = cards[id]?.optJSONArray("images")?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
                 addNote(x = shell.x + dp(36), y = shell.y + dp(36), content = text, imageUris = images)
                 true
@@ -1097,12 +1263,3 @@ class VoidActivity : ComponentActivity() {
         cardWebViews.clear()
         super.onDestroy()
     }
-
-    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = dp(radius).toFloat()
-        setStroke(dp(1), Color.rgb(54, 39, 49))
-    }
-
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-}

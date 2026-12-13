@@ -1,0 +1,36 @@
+# Rustite Void workspace format
+
+The `.void` extension is Rustite's portable, encrypted Void-board format.
+
+## Container version 1
+
+A file contains the following binary framing:
+
+| Field | Size |
+| --- | ---: |
+| Magic `RVOID001` | 8 bytes |
+| PBKDF2 salt | 16 bytes |
+| AES-GCM nonce | 12 bytes |
+| Authenticated ciphertext | Remaining bytes |
+
+The ciphertext is a ZIP archive containing:
+
+- `manifest.json`: versioned workspace JSON, card coordinates and dimensions, website URLs, note text, card connections, and camera position/zoom.
+- `assets/<64-lowercase-hex-id>.bin`: image and note-image data referenced by the manifest.
+
+## Security
+
+- The ZIP and manifest are encrypted together with AES-256-GCM.
+- The encryption key is derived from the user's export password with PBKDF2-HMAC-SHA256 (210,000 iterations) and a per-file random salt.
+- The GCM tag authenticates the header and ciphertext. Incorrect passwords and modified files fail before the archive is parsed.
+- The password is never stored in the file. Rustite cannot recover a lost export password.
+- Imports enforce a 256 MiB expanded-size limit and accept only the manifest and correctly named asset entries.
+- The importer validates the format version, card types, website schemes, and referenced asset identifiers before replacing the visible board.
+
+## Portability and scope
+
+Website URLs are restored, but website cookies, signed-in sessions, browser history, and downloaded files are not exported. Image and note-image bytes are embedded so they do not depend on another app's temporary content URI permissions. A workspace import replaces the current Void board only after the user confirms.
+
+## Compatibility
+
+Version 1 readers must reject unknown format versions rather than guessing. Future format changes should increment `version` and preserve an explicit migration path.

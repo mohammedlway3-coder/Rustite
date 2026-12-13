@@ -21,6 +21,20 @@
         </provider>
         <activity android:name=".MainActivity" android:exported="false" android:resizeableActivity="true" android:documentLaunchMode="always" />
         <activity android:name=".VoidActivity" android:exported="false" android:resizeableActivity="true" />
+        <activity android:name=".VoidWorkspaceOpenActivity" android:exported="true" android:resizeableActivity="false">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/vnd.rustite.void" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/octet-stream" android:pathPattern=".*\\.void" />
+            </intent-filter>
+        </activity>
         <activity-alias android:name=".LauncherN0I0" android:targetActivity=".MainActivity" android:label="Rustite Browser" android:icon="@drawable/ic_launcher" android:enabled="true" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity-alias>
