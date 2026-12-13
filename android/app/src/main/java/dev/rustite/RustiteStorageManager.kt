@@ -32,8 +32,10 @@ object RustiteStorageManager {
     }
 
     fun cleanOwnedTemporaryFilesIfOverBudget(context: Context): Long {
-        val report = measure(context)
-        if (report.ownedTemporaryBytes <= OWNED_TEMP_SOFT_LIMIT_BYTES) return 0L
+        // Startup only scans Rustite's own temp namespace, not the entire WebView cache.
+        val internal = directoryBytes(File(context.cacheDir, TEMP_DIRECTORY))
+        val external = directoryBytes(context.externalCacheDir?.let { File(it, TEMP_DIRECTORY) })
+        if (internal + external <= OWNED_TEMP_SOFT_LIMIT_BYTES) return 0L
         return cleanOwnedTemporaryFiles(context)
     }
 
