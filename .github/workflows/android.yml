@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "android/**"
+      - "native/**"
       - "scripts/**"
       - ".github/workflows/android.yml"
       - ".github/workflows/release.yml"
@@ -24,6 +25,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, i686-linux-android, x86_64-linux-android
+      - name: Test Rust native core
+        run: cargo test --manifest-path native/rustite_core/Cargo.toml
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -37,7 +43,13 @@ jobs:
       - name: Install Android SDK platform and build tools
         run: |
           yes | sdkmanager --licenses
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Build Rust JNI libraries for supported Android ABIs
+        run: |
+          set -euo pipefail
+          cargo install cargo-ndk --locked
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o android/app/src/main/jniLibs build --release --manifest-path native/rustite_core/Cargo.toml
       - name: Restore private release signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
