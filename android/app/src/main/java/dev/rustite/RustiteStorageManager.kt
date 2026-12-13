@@ -57,9 +57,23 @@ object RustiteStorageManager {
 
     private fun directoryBytes(file: File?): Long {
         if (file == null || !file.exists() || Files.isSymbolicLink(file.toPath())) return 0L
+        if (RustiteNative.available) {
+            try {
+                return RustiteNative.directoryBytesNative(file.absolutePath).coerceAtLeast(0L)
+            } catch (_: UnsatisfiedLinkError) {
+                // Keep the app functional if a device cannot load the optional native library.
+            } catch (_: SecurityException) {
+                // Fall through to the conservative Kotlin implementation.
+            }
+        }
+        return directoryBytesFallback(file)
+    }
+
+    private fun directoryBytesFallback(file: File): Long {
+        if (!file.exists() || Files.isSymbolicLink(file.toPath())) return 0L
         if (file.isFile) return file.length()
         return file.listFiles()?.sumOf { child ->
-            if (Files.isSymbolicLink(child.toPath())) 0L else directoryBytes(child)
+            if (Files.isSymbolicLink(child.toPath())) 0L else directoryBytesFallback(child)
         } ?: 0L
     }
 
