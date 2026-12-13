@@ -116,6 +116,8 @@ class VoidActivity : ComponentActivity() {
         window.statusBarColor = bg
         window.navigationBarColor = bg
         buildUi()
+        val cleanupBytes = RustiteStorageManager.cleanOwnedTemporaryFilesIfOverBudget(this)
+        if (cleanupBytes > 0L) recordVoidEvent("Automatic temporary-cache cleanup reclaimed ${RustiteStorageManager.formatBytes(cleanupBytes)}")
         restoreBoard()
         recordVoidEvent("Void workspace opened")
     }
@@ -145,7 +147,7 @@ class VoidActivity : ComponentActivity() {
             imagePicker.launch(arrayOf("image/*"))
         })
         top.addView(toolButton("⌖ Go to") { showTeleportPicker() })
-        top.addView(toolButton("Browser") { finish() })
+        top.addView(toolButton("Browser") { openBrowserMode() })
         top.addView(toolButton("⋮") { showVoidMenu(it) })
         root.addView(top, LinearLayout.LayoutParams(-1, dp(60)))
         viewport = FrameLayout(this).apply { setBackgroundColor(bg) }
@@ -325,8 +327,69 @@ class VoidActivity : ComponentActivity() {
             Toast.makeText(this, "Void workspace saved", Toast.LENGTH_SHORT).show()
             true
         }
-        menu.menu.add("Open browser").setOnMenuItemClickListener { finish(); true }
+        menu.menu.add("Storage & cache").setOnMenuItemClickListener { showStorageManager(); true }
+        menu.menu.add("Settings & updates").setOnMenuItemClickListener {
+            startActivity(Intent(this, MainActivity::class.java)
+                .putExtra("rustite_open_browser", true)
+                .putExtra("rustite_browser_unlocked", true)
+                .putExtra("rustite_open_settings", true))
+            true
+        }
+        menu.menu.add("Open browser mode").setOnMenuItemClickListener { openBrowserMode(); true }
         menu.show()
+    }
+
+    private fun openBrowserMode() {
+        startActivity(Intent(this, MainActivity::class.java)
+            .putExtra("rustite_open_browser", true)
+            .putExtra("rustite_browser_unlocked", true))
+    }
+
+    private fun showStorageManager() {
+        val report = RustiteStorageManager.measure(this)
+        val screen = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(18))
+            setBackgroundColor(bg)
+        }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        header.addView(toolButton("‹") { buildUi(); restoreBoard() })
+        header.addView(TextView(this).apply {
+            text = "  STORAGE & CACHE"
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(fg)
+        })
+        screen.addView(header)
+        screen.addView(TextView(this).apply {
+            text = "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\nExternal cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\nRustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}"
+            textSize = 14f
+            setTextColor(fg)
+            setLineSpacing(dp(5).toFloat(), 1f)
+            setPadding(0, dp(18), 0, dp(18))
+        })
+        screen.addView(TextView(this).apply {
+            text = "Automatic cleanup only targets Rustite-owned temporary files. Website cookies, sign-ins, local storage, IndexedDB, Void cards, notes, images, downloads, bookmarks, and settings are kept."
+            textSize = 12f
+            setTextColor(Color.LTGRAY)
+            setLineSpacing(dp(4).toFloat(), 1f)
+        })
+        screen.addView(toolButton("Clear website resource cache") {
+            webViews.forEach { web ->
+                try { web.clearCache(true) } catch (_: Exception) { }
+            }
+            CookieManager.getInstance().flush()
+            Toast.makeText(this, "Temporary website resources cleared. Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
+            showStorageManager()
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(18) })
+        screen.addView(toolButton("Clean Rustite temporary files") {
+            val removed = RustiteStorageManager.cleanOwnedTemporaryFiles(this)
+            Toast.makeText(this, "Removed ${RustiteStorageManager.formatBytes(removed)} of Rustite temporary files.", Toast.LENGTH_LONG).show()
+            showStorageManager()
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        screen.addView(toolButton("Back to Void") { buildUi(); restoreBoard() },
+            LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
+        setContentView(screen)
     }
 
     private fun zoomBoard(factor: Float) {
@@ -986,6 +1049,17 @@ class VoidActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         webViews.forEach { it.onResume() }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            // Let WebView discard regenerable in-memory resources under pressure.
+            webViews.forEach { web -> try { web.clearCache(false) } catch (_: Exception) { } }
+        }
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            saveBoard()
+        }
     }
 
     override fun onDestroy() {
