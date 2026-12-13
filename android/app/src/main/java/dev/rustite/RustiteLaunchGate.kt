@@ -13,4 +13,8 @@ internal object RustiteLaunchGate {
     fun grant() {
         granted = true
     }
+
+    fun revoke() {
+        granted = false
+    }
 }
