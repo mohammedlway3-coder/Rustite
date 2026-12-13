@@ -118,9 +118,10 @@ class VoidActivity : ComponentActivity() {
         buildUi()
         val cleanupBytes = RustiteStorageManager.cleanOwnedTemporaryFilesIfOverBudget(this)
         if (cleanupBytes > 0L) recordVoidEvent("Automatic temporary-cache cleanup reclaimed ${RustiteStorageManager.formatBytes(cleanupBytes)}")
-        restoreBoard()
-        val websiteCacheBytes = RustiteStorageManager.cleanWebsiteResourceCacheIfOverBudget(this, webViews.firstOrNull())
+        // Clear oversized disk cache before restoring cards so no active page is disrupted.
+        val websiteCacheBytes = RustiteStorageManager.cleanWebsiteResourceCacheIfOverBudget(this)
         if (websiteCacheBytes > 0L) recordVoidEvent("Automatic website-resource cache cleanup reclaimed approximately ${RustiteStorageManager.formatBytes(websiteCacheBytes)}; website data was preserved")
+        restoreBoard()
         recordVoidEvent("Void workspace opened")
     }
 
