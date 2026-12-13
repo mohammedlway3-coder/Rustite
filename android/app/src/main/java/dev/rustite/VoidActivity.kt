@@ -118,6 +118,9 @@ class VoidActivity : ComponentActivity() {
         buildUi()
         val cleanupBytes = RustiteStorageManager.cleanOwnedTemporaryFilesIfOverBudget(this)
         if (cleanupBytes > 0L) recordVoidEvent("Automatic temporary-cache cleanup reclaimed ${RustiteStorageManager.formatBytes(cleanupBytes)}")
+        // Clear oversized disk cache before restoring cards so no active page is disrupted.
+        val websiteCacheBytes = RustiteStorageManager.cleanWebsiteResourceCacheIfOverBudget(this)
+        if (websiteCacheBytes > 0L) recordVoidEvent("Automatic website-resource cache cleanup reclaimed approximately ${RustiteStorageManager.formatBytes(websiteCacheBytes)}; website data was preserved")
         restoreBoard()
         recordVoidEvent("Void workspace opened")
     }
@@ -331,7 +334,6 @@ class VoidActivity : ComponentActivity() {
         menu.menu.add("Settings & updates").setOnMenuItemClickListener {
             startActivity(Intent(this, MainActivity::class.java)
                 .putExtra("rustite_open_browser", true)
-                .putExtra("rustite_browser_unlocked", true)
                 .putExtra("rustite_open_settings", true))
             true
         }
@@ -341,8 +343,7 @@ class VoidActivity : ComponentActivity() {
 
     private fun openBrowserMode() {
         startActivity(Intent(this, MainActivity::class.java)
-            .putExtra("rustite_open_browser", true)
-            .putExtra("rustite_browser_unlocked", true))
+            .putExtra("rustite_open_browser", true))
     }
 
     private fun showStorageManager() {
@@ -352,14 +353,15 @@ class VoidActivity : ComponentActivity() {
             .setMessage(
                 "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
                 "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n" +
-                "Rustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}\n\n" +
+                "Rustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}\n" +
+                "Website resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\n\n" +
                 "Cleanup only targets regenerable website resources and Rustite-owned temporary files. " +
                 "Cookies, sign-ins, local storage, IndexedDB, Void cards, notes, images, downloads, bookmarks, and settings are preserved."
             )
             .setPositiveButton("Clear website resource cache") { _, _ ->
-                webViews.forEach { web -> try { web.clearCache(true) } catch (_: Exception) { } }
+                val reclaimed = RustiteStorageManager.clearWebsiteResourceCache(this, webViews.firstOrNull())
                 CookieManager.getInstance().flush()
-                Toast.makeText(this, "Temporary website resources cleared. Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Website resource cache cleared (about ${RustiteStorageManager.formatBytes(reclaimed)}). Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
             }
             .setNeutralButton("Clean Rustite temporary files") { _, _ ->
                 val removed = RustiteStorageManager.cleanOwnedTemporaryFiles(this)
@@ -493,6 +495,56 @@ class VoidActivity : ComponentActivity() {
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean =
                     handleExternalUri(request?.url?.toString())
+
+                override fun onRenderProcessGone(
+                    view: WebView,
+                    detail: android.webkit.RenderProcessGoneDetail
+                ): Boolean {
+                    val failedUrl = view.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: url
+                    val previous = cards[id]
+                    val savedX = previous?.optDouble("x", x.toDouble())?.toFloat() ?: x
+                    val savedY = previous?.optDouble("y", y.toDouble())?.toFloat() ?: y
+                    val savedWidth = previous?.optInt("w", w) ?: w
+                    val savedHeight = previous?.optInt("h", h) ?: h
+                    val savedNetId = previous?.optString("netId").orEmpty()
+                    val hadRigidSetting = previous?.has("rigid") == true
+                    val savedRigid = previous?.optBoolean("rigid", true) ?: true
+
+                    webViews.remove(view)
+                    cardWebViews.remove(id)
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    try { view.stopLoading() } catch (_: Exception) { }
+                    view.destroy()
+
+                    card.second.removeAllViews()
+                    card.second.addView(TextView(this@VoidActivity).apply {
+                        text = if (detail.didCrash()) {
+                            "This website stopped responding. Your Void card and its saved position are preserved."
+                        } else {
+                            "This website renderer was reclaimed by Android. Your Void card is preserved."
+                        }
+                        textSize = 12f
+                        setTextColor(Color.LTGRAY)
+                        gravity = Gravity.CENTER
+                        setPadding(dp(14), dp(14), dp(14), dp(14))
+                    }, LinearLayout.LayoutParams(-1, 0, 1f))
+                    card.second.addView(toolButton("Restore website") {
+                        val oldShell = cardViews[id]
+                        (oldShell?.parent as? ViewGroup)?.removeView(oldShell)
+                        cardViews.remove(id)
+                        addWebsite(failedUrl, id, savedX, savedY, savedWidth, savedHeight)
+                        cards[id]?.let { restored ->
+                            if (savedNetId.isNotBlank()) restored.put("netId", savedNetId)
+                            if (hadRigidSetting) restored.put("rigid", savedRigid)
+                        }
+                        connectorLayer.invalidate()
+                        saveBoard()
+                    }, LinearLayout.LayoutParams(-1, dp(44)).apply {
+                        setMargins(dp(10), dp(8), dp(10), dp(10))
+                    })
+                    recordVoidEvent("Website renderer stopped for card $id; recovery control displayed")
+                    return true
+                }
 
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
