@@ -347,49 +347,26 @@ class VoidActivity : ComponentActivity() {
 
     private fun showStorageManager() {
         val report = RustiteStorageManager.measure(this)
-        val screen = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(14), dp(18), dp(18))
-            setBackgroundColor(bg)
-        }
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(toolButton("‹") { buildUi(); restoreBoard() })
-        header.addView(TextView(this).apply {
-            text = "  STORAGE & CACHE"
-            textSize = 17f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(fg)
-        })
-        screen.addView(header)
-        screen.addView(TextView(this).apply {
-            text = "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\nExternal cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\nRustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}"
-            textSize = 14f
-            setTextColor(fg)
-            setLineSpacing(dp(5).toFloat(), 1f)
-            setPadding(0, dp(18), 0, dp(18))
-        })
-        screen.addView(TextView(this).apply {
-            text = "Automatic cleanup only targets Rustite-owned temporary files. Website cookies, sign-ins, local storage, IndexedDB, Void cards, notes, images, downloads, bookmarks, and settings are kept."
-            textSize = 12f
-            setTextColor(Color.LTGRAY)
-            setLineSpacing(dp(4).toFloat(), 1f)
-        })
-        screen.addView(toolButton("Clear website resource cache") {
-            webViews.forEach { web ->
-                try { web.clearCache(true) } catch (_: Exception) { }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Void · Storage & cache")
+            .setMessage(
+                "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
+                "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n" +
+                "Rustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}\n\n" +
+                "Cleanup only targets regenerable website resources and Rustite-owned temporary files. " +
+                "Cookies, sign-ins, local storage, IndexedDB, Void cards, notes, images, downloads, bookmarks, and settings are preserved."
+            )
+            .setPositiveButton("Clear website resource cache") { _, _ ->
+                webViews.forEach { web -> try { web.clearCache(true) } catch (_: Exception) { } }
+                CookieManager.getInstance().flush()
+                Toast.makeText(this, "Temporary website resources cleared. Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
             }
-            CookieManager.getInstance().flush()
-            Toast.makeText(this, "Temporary website resources cleared. Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
-            showStorageManager()
-        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(18) })
-        screen.addView(toolButton("Clean Rustite temporary files") {
-            val removed = RustiteStorageManager.cleanOwnedTemporaryFiles(this)
-            Toast.makeText(this, "Removed ${RustiteStorageManager.formatBytes(removed)} of Rustite temporary files.", Toast.LENGTH_LONG).show()
-            showStorageManager()
-        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
-        screen.addView(toolButton("Back to Void") { buildUi(); restoreBoard() },
-            LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
-        setContentView(screen)
+            .setNeutralButton("Clean Rustite temporary files") { _, _ ->
+                val removed = RustiteStorageManager.cleanOwnedTemporaryFiles(this)
+                Toast.makeText(this, "Removed ${RustiteStorageManager.formatBytes(removed)} of Rustite temporary files.", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun zoomBoard(factor: Float) {
