@@ -496,6 +496,56 @@ class VoidActivity : ComponentActivity() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean =
                     handleExternalUri(request?.url?.toString())
 
+                override fun onRenderProcessGone(
+                    view: WebView,
+                    detail: android.webkit.RenderProcessGoneDetail
+                ): Boolean {
+                    val failedUrl = view.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: url
+                    val previous = cards[id]
+                    val savedX = previous?.optDouble("x", x.toDouble())?.toFloat() ?: x
+                    val savedY = previous?.optDouble("y", y.toDouble())?.toFloat() ?: y
+                    val savedWidth = previous?.optInt("w", w) ?: w
+                    val savedHeight = previous?.optInt("h", h) ?: h
+                    val savedNetId = previous?.optString("netId").orEmpty()
+                    val hadRigidSetting = previous?.has("rigid") == true
+                    val savedRigid = previous?.optBoolean("rigid", true) ?: true
+
+                    webViews.remove(view)
+                    cardWebViews.remove(id)
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    try { view.stopLoading() } catch (_: Exception) { }
+                    view.destroy()
+
+                    card.second.removeAllViews()
+                    card.second.addView(TextView(this@VoidActivity).apply {
+                        text = if (detail.didCrash()) {
+                            "This website stopped responding. Your Void card and its saved position are preserved."
+                        } else {
+                            "This website renderer was reclaimed by Android. Your Void card is preserved."
+                        }
+                        textSize = 12f
+                        setTextColor(Color.LTGRAY)
+                        gravity = Gravity.CENTER
+                        setPadding(dp(14), dp(14), dp(14), dp(14))
+                    }, LinearLayout.LayoutParams(-1, 0, 1f))
+                    card.second.addView(toolButton("Restore website") {
+                        val oldShell = cardViews[id]
+                        (oldShell?.parent as? ViewGroup)?.removeView(oldShell)
+                        cardViews.remove(id)
+                        addWebsite(failedUrl, id, savedX, savedY, savedWidth, savedHeight)
+                        cards[id]?.let { restored ->
+                            if (savedNetId.isNotBlank()) restored.put("netId", savedNetId)
+                            if (hadRigidSetting) restored.put("rigid", savedRigid)
+                        }
+                        connectorLayer.invalidate()
+                        saveBoard()
+                    }, LinearLayout.LayoutParams(-1, dp(44)).apply {
+                        setMargins(dp(10), dp(8), dp(10), dp(10))
+                    })
+                    recordVoidEvent("Website renderer stopped for card $id; recovery control displayed")
+                    return true
+                }
+
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
                     if (pageUrl?.contains("auth.openai.com", ignoreCase = true) == true) {
