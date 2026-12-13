@@ -176,8 +176,8 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // recreate() creates a fresh Activity. Carry unlock only in its launch Intent.
-        unlockedThisLaunch = intent.getBooleanExtra("rustite_browser_unlocked", false)
+        // Unlock authority stays in process memory, never in caller-controlled Intent extras.
+        unlockedThisLaunch = RustiteLaunchGate.isGranted()
         if (!unlockedThisLaunch && prefs.getString("browser_lock_hash", null) != null) {
             showBrowserUnlockScreen()
             return
@@ -928,7 +928,7 @@ browser = RustiteGeckoBrowserView(
         val launch = Intent(this, MainActivity::class.java).apply {
             action = "dev.rustite.OPEN_SECOND_BROWSER"
             addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            putExtra("rustite_browser_unlocked", unlockedThisLaunch)
+            putExtra("rustite_open_browser", true)
         }
         try {
             startActivity(launch)
@@ -1695,8 +1695,8 @@ browser = RustiteGeckoBrowserView(
                 val savedHash = prefs.getString("browser_lock_hash", "").orEmpty()
                 if (savedSalt.isNotBlank() && savedHash.isNotBlank() &&
                     securePasswordHash(field.text.toString(), savedSalt) == savedHash) {
+                    RustiteLaunchGate.grant()
                     unlockedThisLaunch = true
-                    intent.putExtra("rustite_browser_unlocked", true)
                     recreate()
                 } else Toast.makeText(this@MainActivity, "Password didn't match.", Toast.LENGTH_SHORT).show()
             }
