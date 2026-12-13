@@ -176,6 +176,12 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A fresh launcher-icon launch starts a new lock session. Internal Void/browser
+        // navigation does not carry CATEGORY_LAUNCHER and keeps the current grant.
+        if (intent.action == Intent.ACTION_MAIN &&
+            intent.categories?.contains(Intent.CATEGORY_LAUNCHER) == true) {
+            RustiteLaunchGate.revoke()
+        }
         // Unlock authority stays in process memory, never in caller-controlled Intent extras.
         unlockedThisLaunch = RustiteLaunchGate.isGranted()
         if (!unlockedThisLaunch && prefs.getString("browser_lock_hash", null) != null) {
@@ -1700,6 +1706,9 @@ browser = RustiteGeckoBrowserView(
                     securePasswordHash(field.text.toString(), savedSalt) == savedHash) {
                     RustiteLaunchGate.grant()
                     unlockedThisLaunch = true
+                    // Prevent recreate() from treating this internal retry as a new launcher launch.
+                    intent.removeCategory(Intent.CATEGORY_LAUNCHER)
+                    intent.action = "dev.rustite.UNLOCKED_GATEWAY"
                     recreate()
                 } else Toast.makeText(this@MainActivity, "Password didn't match.", Toast.LENGTH_SHORT).show()
             }
