@@ -3,6 +3,7 @@ package dev.rustite
 import android.content.Context
 import java.io.File
 import java.nio.file.Files
+import android.webkit.WebView
 
 /**
  * Conservative cache accounting for Rustite.
@@ -15,11 +16,13 @@ object RustiteStorageManager {
     data class Report(
         val internalCacheBytes: Long,
         val externalCacheBytes: Long,
-        val ownedTemporaryBytes: Long
+        val ownedTemporaryBytes: Long,
+        val websiteResourceCacheBytes: Long
     )
 
     private const val TEMP_DIRECTORY = "rustite_tmp"
     private const val OWNED_TEMP_SOFT_LIMIT_BYTES = 32L * 1024L * 1024L
+    private const val WEBSITE_CACHE_SOFT_LIMIT_BYTES = 128L * 1024L * 1024L
 
     fun measure(context: Context): Report {
         val internal = context.cacheDir
@@ -28,7 +31,7 @@ object RustiteStorageManager {
         val externalBytes = directoryBytes(external)
         val ownedBytes = directoryBytes(File(internal, TEMP_DIRECTORY)) +
             directoryBytes(external?.let { File(it, TEMP_DIRECTORY) })
-        return Report(internalBytes, externalBytes, ownedBytes)
+        return Report(internalBytes, externalBytes, ownedBytes, websiteResourceCacheBytes(context))
     }
 
     fun cleanOwnedTemporaryFilesIfOverBudget(context: Context): Long {
@@ -37,6 +40,30 @@ object RustiteStorageManager {
         val external = directoryBytes(context.externalCacheDir?.let { File(it, TEMP_DIRECTORY) })
         if (internal + external <= OWNED_TEMP_SOFT_LIMIT_BYTES) return 0L
         return cleanOwnedTemporaryFiles(context)
+    }
+
+    private fun websiteCacheDirectory(context: Context): File =
+        File(File(context.applicationInfo.dataDir, "app_webview/Default"), "Cache")
+
+    fun websiteResourceCacheBytes(context: Context): Long =
+        directoryBytes(websiteCacheDirectory(context))
+
+    fun cleanWebsiteResourceCacheIfOverBudget(context: Context, activeWebView: WebView? = null): Long {
+        val bytes = websiteResourceCacheBytes(context)
+        if (bytes <= WEBSITE_CACHE_SOFT_LIMIT_BYTES) return 0L
+        clearWebsiteResourceCache(context, activeWebView)
+        return bytes
+    }
+
+    fun clearWebsiteResourceCache(context: Context, activeWebView: WebView? = null): Long {
+        val bytesBefore = websiteResourceCacheBytes(context)
+        val cleaner = activeWebView ?: WebView(context)
+        try {
+            cleaner.clearCache(true)
+        } finally {
+            if (activeWebView == null) cleaner.destroy()
+        }
+        return bytesBefore
     }
 
     fun cleanOwnedTemporaryFiles(context: Context): Long {
