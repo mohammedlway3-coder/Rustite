@@ -138,7 +138,26 @@ class VoidActivity : ComponentActivity() {
 
     private fun buildUi() {
         val root = FrameLayout(this).apply { setBackgroundColor(bg) }
-        viewport = FrameLayout(this).apply { setBackgroundColor(bg) }
+        viewport = FrameLayout(this).apply {
+            setBackgroundColor(bg)
+            setOnDragListener { target, event ->
+                when (event.action) {
+                    android.view.DragEvent.ACTION_DRAG_STARTED ->
+                        event.clipDescription?.hasMimeType("text/plain") == true
+                    android.view.DragEvent.ACTION_DROP -> {
+                        val kind = event.localState as? String
+                            ?: event.clipData?.getItemAt(0)?.text?.toString().orEmpty()
+                        val location = IntArray(2)
+                        getLocationOnScreen(location)
+                        if (kind in setOf("web", "note", "image")) {
+                            placeNewCard(kind, location[0] + event.x, location[1] + event.y)
+                            true
+                        } else false
+                    }
+                    else -> true
+                }
+            }
+        }
         root.addView(viewport, FrameLayout.LayoutParams(-1, -1))
         board = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(7, 8, 13))
@@ -260,64 +279,20 @@ class VoidActivity : ComponentActivity() {
                 setPadding(dp(14), 0, dp(12), 0)
                 minHeight = dp(54)
                 background = rounded(Color.rgb(31, 34, 45), 11)
-            }
-            palette.addView(row, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(6) })
-            var downX = 0f
-            var downY = 0f
-            var dragging = false
-            var preview: TextView? = null
-            row.setOnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.rawX
-                        downY = event.rawY
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val distance = kotlin.math.hypot(
-                            (event.rawX - downX).toDouble(), (event.rawY - downY).toDouble()
-                        )
-                        if (!dragging && distance > android.view.ViewConfiguration.get(this).scaledTouchSlop) {
-                            dragging = true
-                            preview = TextView(this).apply {
-                                text = label
-                                textSize = 13f
-                                gravity = Gravity.CENTER
-                                setTextColor(fg)
-                                setPadding(dp(18), dp(12), dp(18), dp(12))
-                                background = rounded(Color.rgb(75, 29, 42), 14)
-                                elevation = dp(20).toFloat()
-                            }
-                            (window.decorView as ViewGroup).addView(preview, FrameLayout.LayoutParams(dp(170), dp(54)))
-                        }
-                        preview?.let { chip ->
-                            val decorLocation = IntArray(2)
-                            window.decorView.getLocationOnScreen(decorLocation)
-                            chip.x = event.rawX - decorLocation[0] - dp(85)
-                            chip.y = event.rawY - decorLocation[1] - dp(27)
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (dragging) {
-                            preview?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                            placeNewCard(kind, event.rawX, event.rawY)
-                        } else {
-                            val location = IntArray(2)
-                            viewport.getLocationOnScreen(location)
-                            placeNewCard(kind, location[0] + viewport.width / 2f, location[1] + viewport.height / 2f)
-                        }
-                        popup.dismiss()
-                        true
-                    }
-                    MotionEvent.ACTION_CANCEL -> {
-                        preview?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                        popup.dismiss()
-                        true
-                    }
-                    else -> true
+                setOnClickListener {
+                    val location = IntArray(2)
+                    viewport.getLocationOnScreen(location)
+                    placeNewCard(kind, location[0] + viewport.width / 2f, location[1] + viewport.height / 2f)
+                    popup.dismiss()
+                }
+                setOnLongClickListener { source ->
+                    val clip = ClipData.newPlainText("rustite-void-card", kind)
+                    val started = source.startDragAndDrop(clip, View.DragShadowBuilder(source), kind, 0)
+                    if (started) popup.dismiss()
+                    started
                 }
             }
+            palette.addView(row, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(6) })
         }
         popup.showAsDropDown(anchor, -dp(205), -dp(8), Gravity.LEFT)
     }

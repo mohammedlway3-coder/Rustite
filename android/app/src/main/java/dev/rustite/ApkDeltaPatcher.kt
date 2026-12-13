@@ -44,7 +44,8 @@ object ApkDeltaPatcher {
                 require(operationCount in 1..MAX_OPERATIONS) { "Invalid delta operation count" }
                 RandomAccessFile(baseApk, "r").use { base ->
                     FileOutputStream(staging).use { fileOutput ->
-                        BufferedOutputStream(fileOutput).use { output ->
+                        val output = BufferedOutputStream(fileOutput)
+                        run {
                             val buffer = ByteArray(64 * 1024)
                             var written = 0L
                             repeat(operationCount) {
@@ -91,8 +92,9 @@ object ApkDeltaPatcher {
                             }
                             require(input.read() == -1) { "Delta contains unexpected trailing records" }
                             output.flush()
+                            fileOutput.fd.sync()
+                            output.close()
                         }
-                        fileOutput.fd.sync()
                     }
                 }
             }
