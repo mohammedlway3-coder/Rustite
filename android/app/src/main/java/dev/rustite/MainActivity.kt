@@ -2352,8 +2352,27 @@ browser = RustiteGeckoBrowserView(
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
+    private fun validateReleaseAssetUrl(raw: String): String {
+        val uri = Uri.parse(raw)
+        val path = uri.encodedPath.orEmpty()
+        if (uri.scheme != "https" ||
+            !uri.host.equals("github.com", ignoreCase = true) ||
+            uri.userInfo != null ||
+            !path.startsWith("/mohammedlway3-coder/Rustite/releases/download/")) {
+            throw SecurityException("Update asset URL is not an official Rustite HTTPS release asset")
+        }
+        return uri.toString()
+    }
+
+    private fun requireSha256(value: String, label: String) {
+        if (!value.matches(Regex("^[0-9a-fA-F]{64}$"))) {
+            throw SecurityException("$label is missing or is not a valid SHA-256 checksum")
+        }
+    }
+
     private fun downloadUpdateFile(url: String, destination: java.io.File) {
-        val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+        val safeUrl = validateReleaseAssetUrl(url)
+        val connection = (java.net.URL(safeUrl).openConnection() as java.net.HttpURLConnection).apply {
             connectTimeout = 20000
             readTimeout = 60000
             instanceFollowRedirects = true
@@ -2362,6 +2381,11 @@ browser = RustiteGeckoBrowserView(
         try {
             if (connection.responseCode !in 200..299) {
                 throw java.io.IOException("Update server returned HTTP ${connection.responseCode}")
+            }
+            val finalUri = Uri.parse(connection.url.toString())
+            if (finalUri.scheme != "https" ||
+                finalUri.host?.lowercase() !in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) {
+                throw SecurityException("Update download redirected to an untrusted host")
             }
             destination.parentFile?.mkdirs()
             connection.inputStream.use { input ->
@@ -2453,6 +2477,8 @@ browser = RustiteGeckoBrowserView(
                     if (expectedSha256.isBlank()) throw IllegalStateException("The selected APK has no checksum")
                 }
 
+                apkUrl = validateReleaseAssetUrl(apkUrl)
+                requireSha256(expectedSha256, "Update APK")
                 val packageInfo = packageManager.getPackageInfo(packageName, 0)
                 val installedCode = if (Build.VERSION.SDK_INT >= 28) packageInfo.longVersionCode else packageInfo.versionCode.toLong()
                 if (latestCode <= 0L || apkUrl.isBlank()) throw IllegalStateException("Latest build metadata is incomplete")
@@ -2470,10 +2496,13 @@ browser = RustiteGeckoBrowserView(
                         val installedApk = java.io.File(applicationInfo.sourceDir)
                         val installedHash = sha256Of(installedApk)
                         if (installedHash.equals(delta.optString("fromSha256"), ignoreCase = true)) {
-                            val patchUrl = delta.optString("deltaUrl")
+                            val patchUrl = validateReleaseAssetUrl(delta.optString("deltaUrl"))
                             val patchHash = delta.optString("deltaSha256")
-                            if (patchUrl.isBlank() || patchHash.isBlank()) {
-                                throw IllegalStateException("Delta metadata is incomplete")
+                            val baseHash = delta.optString("fromSha256")
+                            requireSha256(patchHash, "Update delta")
+                            requireSha256(baseHash, "Delta base APK")
+                            if (delta.optLong("fromVersionCode", -1L) <= 0L) {
+                                throw IllegalStateException("Delta base version metadata is invalid")
                             }
                             val updateDir = java.io.File(filesDir, "updates").apply { mkdirs() }
                             val patchFile = java.io.File(updateDir, "rustite-$selectedAbi.rdp")
