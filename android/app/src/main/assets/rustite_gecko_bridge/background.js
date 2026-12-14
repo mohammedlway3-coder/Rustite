@@ -105,7 +105,7 @@ browser.storage.onChanged.addListener((changes, area) => {
 });
 
 browser.webRequest.onBeforeRequest.addListener(details => {
-  if (!enabled || details.type === "main_frame") return {};
+  if (!enabled) return {};
   const requestHost = hostname(details.url);
   const pageHost = hostname(details.documentUrl || details.originUrl || details.initiator || "");
   if (!requestHost || !pageHost || isExempt(pageHost, requestHost)) return {};
