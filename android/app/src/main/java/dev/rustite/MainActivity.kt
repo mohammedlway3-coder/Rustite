@@ -169,9 +169,6 @@ class MainActivity : ComponentActivity() {
     private val textColor = Color.rgb(237, 245, 248)
     private val mutedColor = Color.rgb(160, 145, 150)
     @Volatile private var activePageHost: String = ""
-    private val blockedRequestsThisPage = AtomicInteger(0)
-    private val blockedDomainsThisPage = Collections.synchronizedSet(mutableSetOf<String>())
-    private val trackerDomains = setOf("doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagmanager.com", "google-analytics.com", "analytics.google.com", "adservice.google.com", "adnxs.com", "adsrvr.org", "adform.net", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "scorecardresearch.com", "quantserve.com", "hotjar.com", "clarity.ms", "segment.io", "segment.com", "mixpanel.com", "amplitude.com", "branch.io", "appsflyer.com", "adjust.com", "facebook.net", "connect.facebook.net", "pixel.facebook.com", "analytics.twitter.com", "ads-twitter.com", "analytics.tiktok.com", "snap.licdn.com", "ads.linkedin.com", "amazon-adsystem.com", "advertising.com", "pubmatic.com", "openx.net", "rubiconproject.com", "casalemedia.com", "yieldmo.com", "smartadserver.com", "lijit.com", "sharethrough.com", "media.net", "moatads.com", "eyeota.net", "bluekai.com", "demdex.net", "everesttech.net", "rlcdn.com", "bidswitch.net", "contextweb.com", "adroll.com", "track.hubspot.com", "pixel.wp.com", "stats.wp.com", "sentry.io")
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -350,8 +347,7 @@ browser = RustiteGeckoBrowserView(
                         recordDevEvent("GeckoView", "Navigation started: $url")
                         pageLoadFailed = false
                         activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
-                        blockedRequestsThisPage.set(0)
-                        blockedDomainsThisPage.clear()
+                        syncProtectionSettings()
                         resetCraneOverlay()
                         pageOverlay.visibility = View.GONE
                         loadingAnimator?.cancel()
@@ -864,41 +860,105 @@ browser = RustiteGeckoBrowserView(
         browser.evaluateJavascript(script, null)
     }
 
-    private fun shouldBlockTracker(hostValue: String): Boolean {
-        if (!prefs.getBoolean("ad_block_enabled", true)) return false
-        val host = hostValue.trimEnd('.').lowercase()
-        val page = activePageHost
-        if (host.isBlank() || page.isBlank() || host == page || host.endsWith("." + page)) return false
+    /** Synchronize Rustite's local filter preferences with the bundled GeckoView extension. */
+    private fun syncProtectionSettings() {
+        if (!::browser.isInitialized) return
         val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet()) ?: emptySet()
-        if (page in exceptions) return false
-        return trackerDomains.any { host == it || host.endsWith("." + it) }
+        val payload = org.json.JSONObject()
+            .put("type", "rustite-protection-config")
+            .put("enabled", prefs.getBoolean("ad_block_enabled", true))
+            .put("exceptions", org.json.JSONArray().apply { exceptions.forEach { put(it) } })
+        browser.evaluateJavascript("browser.runtime.sendMessage($payload)", null)
+    }
+
+    private fun clearProtectionReport() {
+        if (!::browser.isInitialized) return
+        val payload = org.json.JSONObject().put("type", "rustite-protection-clear")
+        browser.evaluateJavascript("browser.runtime.sendMessage($payload)", null)
+    }
+
+    private fun showProtectionReport() {
+        if (!::browser.isInitialized) return
+        val host = activePageHost
+        val payload = org.json.JSONObject()
+            .put("type", "rustite-protection-report")
+            .put("pageHost", host)
+        browser.evaluateJavascript("browser.runtime.sendMessage($payload)") { raw ->
+            runOnUiThread {
+                val reportText = try {
+                    val decoded = try {
+                        org.json.JSONObject(raw ?: "{}")
+                    } catch (_: Exception) {
+                        val unwrapped = org.json.JSONTokener(raw ?: "{}").nextValue() as? String ?: "{}"
+                        org.json.JSONObject(unwrapped)
+                    }
+                    val total = decoded.optInt("total", 0)
+                    val ads = decoded.optInt("ads", 0)
+                    val trackers = decoded.optInt("trackers", 0)
+                    val events = decoded.optJSONArray("events") ?: org.json.JSONArray()
+                    val scope = host.ifBlank { "all sites" }
+                    buildString {
+                        append("Scope: ").append(scope).append("\n")
+                        append("Blocked requests: ").append(total).append("\n")
+                        append("Ads: ").append(ads).append("  ·  Trackers: ").append(trackers).append("\n\n")
+                        if (total == 0) {
+                            append("No requests matched Rustite's bundled filter rules in this scope yet. GeckoView's built-in Enhanced Tracking Protection may also block trackers independently; those engine-level events are not included in this counter.")
+                        } else {
+                            append("RECENT BLOCKS\n")
+                            for (i in 0 until minOf(events.length(), 30)) {
+                                val item = events.optJSONObject(i) ?: continue
+                                append("• ").append(item.optString("requestHost", "unknown"))
+                                    .append("  ·  ").append(item.optString("category", "blocked").uppercase())
+                                    .append("  ·  ").append(item.optString("type", "request"))
+                                    .append("\n")
+                            }
+                            append("\nOnly the request host, page host, resource type and time are stored. URL paths, search terms and query strings are not recorded.")
+                        }
+                    }
+                } catch (_: Exception) {
+                    "The protection extension is still starting, or its report is temporarily unavailable. Reload the page and try again."
+                }
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Rustite protection report")
+                    .setMessage(reportText)
+                    .setNeutralButton("Clear report") { _, _ -> clearProtectionReport(); Toast.makeText(this, "Local protection report cleared.", Toast.LENGTH_SHORT).show() }
+                    .setPositiveButton("Close", null)
+                    .show()
+            }
+        }
     }
 
     private fun showSiteProtectionDialog() {
         val host = activePageHost
-        if (host.isBlank()) { Toast.makeText(this, "Open a website to manage its protection.", Toast.LENGTH_SHORT).show(); return }
+        if (host.isBlank()) {
+            Toast.makeText(this, "Open a website to manage its protection.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet())?.toMutableSet() ?: mutableSetOf()
         val excepted = host in exceptions
         val enabled = prefs.getBoolean("ad_block_enabled", true)
-        val blockedCount = blockedRequestsThisPage.get()
         val choices = arrayOf(
-            if (enabled) "Turn off blocking" else "Turn on blocking",
-            if (excepted) "Enable protection on this site" else "Disable protection on this site",
-            "Privacy settings",
-            "Blocked this page: $blockedCount requests · View domains"
+            if (enabled) "Turn off blocking for all sites" else "Turn on blocking for all sites",
+            if (excepted) "Re-enable protection on this site" else "Pause protection on this site",
+            "Protection report",
+            "Privacy settings"
         )
         android.app.AlertDialog.Builder(this).setTitle("Site protection · $host").setItems(choices) { _, choice ->
             when (choice) {
-                0 -> { prefs.edit().putBoolean("ad_block_enabled", !enabled).apply(); browser.reload() }
-                1 -> { if (excepted) exceptions.remove(host) else exceptions.add(host); prefs.edit().putStringSet("ad_block_site_exceptions", exceptions.toSet()).apply(); browser.reload() }
-                2 -> showSettings()
-                3 -> {
-                    val domains = synchronized(blockedDomainsThisPage) { blockedDomainsThisPage.toList().sorted() }
-                    val report = if (domains.isEmpty()) "No known ad/tracker domains have been blocked on this page during this load." else
-                        "Blocked $blockedCount requests from ${domains.size} domain(s):\n\n" + domains.joinToString("\n")
-                    android.app.AlertDialog.Builder(this).setTitle("Rustite protection report").setMessage(report)
-                        .setPositiveButton("Close", null).show()
+                0 -> {
+                    prefs.edit().putBoolean("ad_block_enabled", !enabled).apply()
+                    browser.setTrackingProtectionEnabledForAllTabs(!enabled)
+                    syncProtectionSettings()
+                    browser.reload()
                 }
+                1 -> {
+                    if (excepted) exceptions.remove(host) else exceptions.add(host)
+                    prefs.edit().putStringSet("ad_block_site_exceptions", exceptions.toSet()).apply()
+                    syncProtectionSettings()
+                    browser.reload()
+                }
+                2 -> showProtectionReport()
+                3 -> showSettings()
             }
         }.show()
     }
@@ -1077,7 +1137,7 @@ browser = RustiteGeckoBrowserView(
         entries.add("Home" to { loadHome() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
         entries.add("Site controls" to { showSiteControls() })
-        entries.add("Protection report" to { showSiteProtectionDialog() })
+        entries.add("Protection report" to { showProtectionReport() })
         entries.add("Settings" to { showSettings() })
         entries.add("Accountmark · saved logins" to { showAccountmarkManager() })
         entries.add((if (prefs.getBoolean("reader_mode_active", false)) "Exit reader mode" else "Reader mode") to { toggleReaderMode() })
