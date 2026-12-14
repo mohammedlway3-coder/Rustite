@@ -124,8 +124,10 @@ jobs:
               --arg deltaSha256 "$patch_sha" \
               --arg fromSha256 "$old_sha" \
               --argjson fromVersionCode "$OLD_CODE" \
+              --argjson toVersionCode "$RUSTITE_VERSION_CODE" \
+              --arg abi "$abi" \
               --argjson sizeBytes "$patch_size" \
-              '{deltaUrl:$deltaUrl,deltaSha256:$deltaSha256,fromVersionCode:$fromVersionCode,fromSha256:$fromSha256,sizeBytes:$sizeBytes}' \
+              '{deltaUrl:$deltaUrl,deltaSha256:$deltaSha256,fromVersionCode:$fromVersionCode,toVersionCode:$toVersionCode,abi:$abi,fromSha256:$fromSha256,sizeBytes:$sizeBytes}' \
               > "/tmp/rustite-update/$abi.delta.json"
             echo "Prepared $abi delta: $patch_size bytes (full APK: $apk_size bytes)."
           done

@@ -55,8 +55,14 @@ object RustiteStorageManager {
         return bytes
     }
 
-    fun clearWebsiteResourceCache(context: Context, activeWebView: WebView? = null): Long {
-        val bytesBefore = websiteResourceCacheBytes(context)
+    fun clearWebsiteResourceCache(
+        context: Context,
+        activeWebView: WebView? = null,
+        measuredBytesBefore: Long? = null
+    ): Long {
+        // The optional measurement lets callers perform recursive directory
+        // accounting on a worker thread while keeping WebView.clearCache on main.
+        val bytesBefore = measuredBytesBefore ?: websiteResourceCacheBytes(context)
         val cleaner = activeWebView ?: WebView(context)
         try {
             cleaner.clearCache(true)

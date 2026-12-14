@@ -119,6 +119,8 @@ class GeckoBrowserEngine(
     private var bridgePort: WebExtension.Port? = null
     private var bridgeReady = false
     private var bridgeExtension: WebExtension? = null
+    private var protectionExtensionReady = false
+    private val deferredNavigation = mutableListOf<() -> Unit>()
     private val bridgePorts = ConcurrentHashMap<GeckoSession, WebExtension.Port>()
     private var allowRustiteDataLoad = false
     private var pendingNavigation: (() -> Unit)? = null
@@ -366,8 +368,37 @@ class GeckoBrowserEngine(
         setImagesEnabled(settings.imagesEnabled)
         setThirdPartyCookiesBlocked(settings.blockThirdPartyCookies)
 
-        // Browser navigation must never depend on the optional page-tools bridge.
-        // Restore queued native session work as soon as GeckoSession is open.
+        // Install the bundled protection and page-tools extension before the first
+        // navigation so the initial document cannot race past request filtering.
+        geckoRuntime.webExtensionController
+            .ensureBuiltIn(BRIDGE_EXTENSION_URI, BRIDGE_EXTENSION_ID)
+            .accept(
+                { extension ->
+                    if (extension == null) {
+                        Log.e(TAG, "Rustite Gecko bridge installation returned no extension")
+                        finishProtectionExtensionSetup()
+                        return@accept
+                    }
+                    bridgeExtension = extension
+                    managedSessions.forEach { tab -> installBridgeForSession(tab, extension) }
+                    bridgeReady = bridgePorts[session] != null
+                    finishProtectionExtensionSetup()
+                },
+                { error ->
+                    Log.e(TAG, "Unable to install Rustite Gecko bridge; Gecko's built-in protection remains available", error)
+                    finishProtectionExtensionSetup()
+                }
+            )
+    }
+
+    private fun finishProtectionExtensionSetup() {
+        if (closed) {
+            deferredNavigation.clear()
+            pendingNavigation = null
+            pendingRestoreState = null
+            return
+        }
+        protectionExtensionReady = true
         val restore = pendingRestoreState
         if (restore != null) {
             pendingRestoreState = null
@@ -378,25 +409,17 @@ class GeckoBrowserEngine(
             pendingNavigation = null
             navigation?.invoke()
         }
+        val queued = deferredNavigation.toList()
+        deferredNavigation.clear()
+        queued.forEach { action ->
+            try { action() } catch (error: Exception) {
+                Log.w(TAG, "Deferred Gecko navigation failed", error)
+            }
+        }
+    }
 
-        // Install the page-tools bridge independently. If it fails, websites and
-        // Rustite Home still load; only bridge-dependent tools remain unavailable.
-        geckoRuntime.webExtensionController
-            .ensureBuiltIn(BRIDGE_EXTENSION_URI, BRIDGE_EXTENSION_ID)
-            .accept(
-                { extension ->
-                    if (extension == null) {
-                        Log.e(TAG, "Rustite Gecko bridge installation returned no extension")
-                        return@accept
-                    }
-                    bridgeExtension = extension
-                    managedSessions.forEach { tab -> installBridgeForSession(tab, extension) }
-                    bridgeReady = bridgePorts[session] != null
-                },
-                { error ->
-                    Log.e(TAG, "Unable to install Rustite Gecko bridge; navigation remains available", error)
-                }
-            )
+    private fun runAfterProtectionSetup(action: () -> Unit) {
+        if (protectionExtensionReady) action() else deferredNavigation.add(action)
     }
 
     private fun installBridgeForSession(target: GeckoSession, extension: WebExtension) {
@@ -535,8 +558,10 @@ class GeckoBrowserEngine(
         lastUrl = url
         sessionUrls[session] = url
         callbacks.onNavigationStarted(url)
-        // Browser navigation is independent of bridge readiness.
-        session.loadUri(url)
+        val targetSession = session
+        runAfterProtectionSetup {
+            if (!closed && targetSession.isOpen) targetSession.loadUri(url)
+        }
     }
 
     /**
@@ -613,11 +638,16 @@ class GeckoBrowserEngine(
         } else data
         // Loader.data creates a top-level data: URI. Explicitly allow this app-owned
         // document and preserve WebView loadDataWithBaseURL semantics with a base tag.
-        session.load(
-            GeckoSession.Loader()
-                .data(html, mimeType)
-                .flags(GeckoSession.LOAD_FLAGS_FORCE_ALLOW_DATA_URI)
-        )
+        val targetSession = session
+        runAfterProtectionSetup {
+            if (!closed && targetSession.isOpen) {
+                targetSession.load(
+                    GeckoSession.Loader()
+                        .data(html, mimeType)
+                        .flags(GeckoSession.LOAD_FLAGS_FORCE_ALLOW_DATA_URI)
+                )
+            }
+        }
     }
 
     fun setJavaScriptEnabled(enabled: Boolean) {
@@ -759,8 +789,11 @@ class GeckoBrowserEngine(
         } ?: return false
         ensureOpen()
         sessionState = restored
-        // Session restoration does not depend on the optional JavaScript bridge.
-        session.restoreState(restored)
+        if (protectionExtensionReady) {
+            session.restoreState(restored)
+        } else {
+            pendingRestoreState = restored
+        }
         return true
     }
 
@@ -797,6 +830,7 @@ class GeckoBrowserEngine(
         bridgePorts.clear()
         pendingNavigation = null
         pendingRestoreState = null
+        deferredNavigation.clear()
         pendingBridgeMessages.clear()
         pendingJavaScript.values.forEach { it(null) }
         pendingJavaScript.clear()

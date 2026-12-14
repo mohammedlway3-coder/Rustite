@@ -169,9 +169,6 @@ class MainActivity : ComponentActivity() {
     private val textColor = Color.rgb(237, 245, 248)
     private val mutedColor = Color.rgb(160, 145, 150)
     @Volatile private var activePageHost: String = ""
-    private val blockedRequestsThisPage = AtomicInteger(0)
-    private val blockedDomainsThisPage = Collections.synchronizedSet(mutableSetOf<String>())
-    private val trackerDomains = setOf("doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagmanager.com", "google-analytics.com", "analytics.google.com", "adservice.google.com", "adnxs.com", "adsrvr.org", "adform.net", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "scorecardresearch.com", "quantserve.com", "hotjar.com", "clarity.ms", "segment.io", "segment.com", "mixpanel.com", "amplitude.com", "branch.io", "appsflyer.com", "adjust.com", "facebook.net", "connect.facebook.net", "pixel.facebook.com", "analytics.twitter.com", "ads-twitter.com", "analytics.tiktok.com", "snap.licdn.com", "ads.linkedin.com", "amazon-adsystem.com", "advertising.com", "pubmatic.com", "openx.net", "rubiconproject.com", "casalemedia.com", "yieldmo.com", "smartadserver.com", "lijit.com", "sharethrough.com", "media.net", "moatads.com", "eyeota.net", "bluekai.com", "demdex.net", "everesttech.net", "rlcdn.com", "bidswitch.net", "contextweb.com", "adroll.com", "track.hubspot.com", "pixel.wp.com", "stats.wp.com", "sentry.io")
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -350,8 +347,7 @@ browser = RustiteGeckoBrowserView(
                         recordDevEvent("GeckoView", "Navigation started: $url")
                         pageLoadFailed = false
                         activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
-                        blockedRequestsThisPage.set(0)
-                        blockedDomainsThisPage.clear()
+                        syncProtectionSettings()
                         resetCraneOverlay()
                         pageOverlay.visibility = View.GONE
                         loadingAnimator?.cancel()
@@ -864,41 +860,115 @@ browser = RustiteGeckoBrowserView(
         browser.evaluateJavascript(script, null)
     }
 
-    private fun shouldBlockTracker(hostValue: String): Boolean {
-        if (!prefs.getBoolean("ad_block_enabled", true)) return false
-        val host = hostValue.trimEnd('.').lowercase()
-        val page = activePageHost
-        if (host.isBlank() || page.isBlank() || host == page || host.endsWith("." + page)) return false
+    /** Synchronize Rustite's local filter preferences with the bundled GeckoView extension. */
+    private fun syncProtectionSettings() {
+        if (!::browser.isInitialized) return
         val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet()) ?: emptySet()
-        if (page in exceptions) return false
-        return trackerDomains.any { host == it || host.endsWith("." + it) }
+        val payload = org.json.JSONObject()
+            .put("type", "rustite-protection-config")
+            .put("enabled", prefs.getBoolean("ad_block_enabled", true))
+            .put("exceptions", org.json.JSONArray().apply { exceptions.forEach { put(it) } })
+        browser.evaluateJavascript("browser.runtime.sendMessage($payload)", null)
+    }
+
+    private fun clearProtectionReport() {
+        if (!::browser.isInitialized) return
+        val payload = org.json.JSONObject().put("type", "rustite-protection-clear")
+        browser.evaluateJavascript("browser.runtime.sendMessage($payload)", null)
+    }
+
+    private fun showProtectionReport() {
+        if (!::browser.isInitialized) return
+        val host = activePageHost
+        if (host.isBlank()) {
+            Toast.makeText(this, "Open a website to view its protection report.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val payload = org.json.JSONObject()
+            .put("type", "rustite-protection-report")
+            .put("pageHost", host)
+        browser.evaluateJavascript("browser.runtime.sendMessage($payload)") { raw ->
+            runOnUiThread {
+                val reportText = try {
+                    val decoded = try {
+                        org.json.JSONObject(raw ?: "{}")
+                    } catch (_: Exception) {
+                        val unwrapped = org.json.JSONTokener(raw ?: "{}").nextValue() as? String ?: "{}"
+                        org.json.JSONObject(unwrapped)
+                    }
+                    val total = decoded.optInt("total", 0)
+                    val ads = decoded.optInt("ads", 0)
+                    val trackers = decoded.optInt("trackers", 0)
+                    val events = decoded.optJSONArray("events") ?: org.json.JSONArray()
+                    val scope = host.ifBlank { "all sites" }
+                    buildString {
+                        append("Scope: ").append(scope).append("\n")
+                        append("Protection: ").append(if (decoded.optBoolean("enabled", true)) "ON" else "OFF").append("\n")
+                        val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet()) ?: emptySet()
+                        append("Site exception: ").append(if (host in exceptions) "ACTIVE" else "none").append("\n")
+                        append("Ruleset: ").append(decoded.optString("ruleVersion", "bundled")).append(" · ").append(decoded.optInt("ruleCount", 0)).append(" rules\n")
+                        append("Blocked requests: ").append(total).append("\n")
+                        append("Ads: ").append(ads).append("  ·  Trackers: ").append(trackers).append("\n\n")
+                        if (total == 0) {
+                            append("No requests matched Rustite's bundled filter rules in this scope yet. The rules are shipped with Rustite and updated through app releases. GeckoView's built-in Enhanced Tracking Protection may also block trackers independently; those engine-level events are not included in this counter.")
+                        } else {
+                            append("RECENT BLOCKS\n")
+                            for (i in 0 until minOf(events.length(), 30)) {
+                                val item = events.optJSONObject(i) ?: continue
+                                val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                                    .format(java.util.Date(item.optLong("time")))
+                                append(time).append("  ·  ").append(item.optString("requestHost", "unknown"))
+                                    .append("  ·  ").append(item.optString("category", "blocked").uppercase())
+                                    .append("  ·  ").append(item.optString("type", "request"))
+                                    .append("\n")
+                            }
+                            append("\nOnly the request host, page host, resource type and time are stored. URL paths, search terms and query strings are not recorded.")
+                        }
+                    }
+                } catch (_: Exception) {
+                    "The protection extension is still starting, or its report is temporarily unavailable. Reload the page and try again."
+                }
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Rustite protection report")
+                    .setMessage(reportText)
+                    .setNeutralButton("Clear report") { _, _ -> clearProtectionReport(); Toast.makeText(this, "Local protection report cleared.", Toast.LENGTH_SHORT).show() }
+                    .setPositiveButton("Close", null)
+                    .show()
+            }
+        }
     }
 
     private fun showSiteProtectionDialog() {
         val host = activePageHost
-        if (host.isBlank()) { Toast.makeText(this, "Open a website to manage its protection.", Toast.LENGTH_SHORT).show(); return }
+        if (host.isBlank()) {
+            Toast.makeText(this, "Open a website to manage its protection.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet())?.toMutableSet() ?: mutableSetOf()
         val excepted = host in exceptions
         val enabled = prefs.getBoolean("ad_block_enabled", true)
-        val blockedCount = blockedRequestsThisPage.get()
         val choices = arrayOf(
-            if (enabled) "Turn off blocking" else "Turn on blocking",
-            if (excepted) "Enable protection on this site" else "Disable protection on this site",
-            "Privacy settings",
-            "Blocked this page: $blockedCount requests · View domains"
+            if (enabled) "Turn off blocking for all sites" else "Turn on blocking for all sites",
+            if (excepted) "Resume Rustite filters on this site" else "Pause Rustite filters on this site",
+            "Protection report",
+            "Privacy settings"
         )
         android.app.AlertDialog.Builder(this).setTitle("Site protection · $host").setItems(choices) { _, choice ->
             when (choice) {
-                0 -> { prefs.edit().putBoolean("ad_block_enabled", !enabled).apply(); browser.reload() }
-                1 -> { if (excepted) exceptions.remove(host) else exceptions.add(host); prefs.edit().putStringSet("ad_block_site_exceptions", exceptions.toSet()).apply(); browser.reload() }
-                2 -> showSettings()
-                3 -> {
-                    val domains = synchronized(blockedDomainsThisPage) { blockedDomainsThisPage.toList().sorted() }
-                    val report = if (domains.isEmpty()) "No known ad/tracker domains have been blocked on this page during this load." else
-                        "Blocked $blockedCount requests from ${domains.size} domain(s):\n\n" + domains.joinToString("\n")
-                    android.app.AlertDialog.Builder(this).setTitle("Rustite protection report").setMessage(report)
-                        .setPositiveButton("Close", null).show()
+                0 -> {
+                    prefs.edit().putBoolean("ad_block_enabled", !enabled).apply()
+                    browser.setTrackingProtectionEnabledForAllTabs(!enabled)
+                    syncProtectionSettings()
+                    browser.reload()
                 }
+                1 -> {
+                    if (excepted) exceptions.remove(host) else exceptions.add(host)
+                    prefs.edit().putStringSet("ad_block_site_exceptions", exceptions.toSet()).apply()
+                    syncProtectionSettings()
+                    browser.reload()
+                }
+                2 -> showProtectionReport()
+                3 -> showSettings()
             }
         }.show()
     }
@@ -1061,6 +1131,60 @@ browser = RustiteGeckoBrowserView(
         popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.START, posX, posY)
     }
 
+    private fun duplicateCurrentTab() {
+        if (tabs.isEmpty()) return
+        val source = tabs.getOrNull(activeTab)
+        val url = normalizedTabUrl(browser.url)
+        val session = browser.createTabSession()
+        val insertAt = (activeTab + 1).coerceIn(0, tabs.size)
+        tabs.add(insertAt, TabState(
+            url = url,
+            title = source?.title ?: url,
+            group = source?.group.orEmpty(),
+            engineSession = session
+        ))
+        activeTab = insertAt
+        selectionMode = false
+        selectedTabs.clear()
+        refreshTabRail()
+        if (url == "rustite://home") loadHome() else {
+            showWebsiteSurface()
+            browser.loadUrl(url)
+        }
+        saveBrowserSession()
+    }
+
+    private fun copyCurrentUrl() {
+        val url = normalizedTabUrl(browser.url)
+        if (url == "rustite://home") {
+            Toast.makeText(this, "There is no website URL to copy yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Page URL", url))
+        Toast.makeText(this, "Page URL copied.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showKeyboardShortcuts() {
+        val shortcuts = """
+            Ctrl + L     Focus address bar
+            Ctrl + T     New tab
+            Ctrl + Shift + T     Reopen closed tab
+            Ctrl + W     Close current tab (when multiple tabs are open)
+            Ctrl + Tab     Next tab
+            Ctrl + Shift + Tab     Previous tab
+            Ctrl + R     Reload page
+            Ctrl + F     Find in page
+            Ctrl + D     Bookmark page
+            Ctrl + Shift + J     Developer console
+        """.trimIndent()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Keyboard shortcuts")
+            .setMessage(shortcuts)
+            .setPositiveButton("Got it", null)
+            .show()
+    }
+
     private fun showBrowserMenu(anchor: View) {
         // Keep this menu focused on actions used while browsing. App-wide and
         // maintenance controls live in Settings.
@@ -1069,6 +1193,9 @@ browser = RustiteGeckoBrowserView(
         entries.add("Saved bookmarks" to { showBookmarks() })
         entries.add("Homepage shortcuts" to { showHomeShortcutsManager() })
         entries.add("Tab management popup" to { showTabActionPopup() })
+        entries.add("Duplicate current tab" to { duplicateCurrentTab() })
+        entries.add("Copy current URL" to { copyCurrentUrl() })
+        entries.add("Keyboard shortcuts" to { showKeyboardShortcuts() })
         entries.add("Browser windows" to { showWindowManager() })
         entries.add("Open split-screen browser" to { openSplitScreenBrowser() })
         entries.add("Floating pop-up browser" to { showFloatingBrowser() })
@@ -1077,7 +1204,7 @@ browser = RustiteGeckoBrowserView(
         entries.add("Home" to { loadHome() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
         entries.add("Site controls" to { showSiteControls() })
-        entries.add("Protection report" to { showSiteProtectionDialog() })
+        entries.add("Protection report" to { showProtectionReport() })
         entries.add("Settings" to { showSettings() })
         entries.add("Accountmark · saved logins" to { showAccountmarkManager() })
         entries.add((if (prefs.getBoolean("reader_mode_active", false)) "Exit reader mode" else "Reader mode") to { toggleReaderMode() })
@@ -2370,7 +2497,13 @@ browser = RustiteGeckoBrowserView(
         }
     }
 
-    private fun downloadUpdateFile(url: String, destination: java.io.File) {
+    private fun downloadUpdateFile(
+        url: String,
+        destination: java.io.File,
+        maxBytes: Long = 1_500_000_000L,
+        expectedBytes: Long? = null
+    ) {
+        require(maxBytes > 0L) { "Update download size limit is invalid" }
         val safeUrl = validateReleaseAssetUrl(url)
         val connection = (java.net.URL(safeUrl).openConnection() as java.net.HttpURLConnection).apply {
             connectTimeout = 20000
@@ -2378,26 +2511,52 @@ browser = RustiteGeckoBrowserView(
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Rustite-Android")
         }
+        val partial = java.io.File(destination.parentFile, destination.name + ".part")
+        partial.delete()
         try {
             if (connection.responseCode !in 200..299) {
                 throw java.io.IOException("Update server returned HTTP ${connection.responseCode}")
             }
             val finalUri = Uri.parse(connection.url.toString())
-            if (finalUri.scheme != "https" ||
+            if (finalUri.scheme != "https" || finalUri.userInfo != null ||
                 finalUri.host?.lowercase() !in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) {
                 throw SecurityException("Update download redirected to an untrusted host")
             }
-            destination.parentFile?.mkdirs()
-            connection.inputStream.use { input ->
-                destination.outputStream().buffered().use { output ->
+            val declaredLength = connection.contentLengthLong
+            if (declaredLength > maxBytes || (expectedBytes != null && declaredLength >= 0L && declaredLength != expectedBytes)) {
+                throw SecurityException("Update download size does not match its manifest")
+            }
+            partial.parentFile?.mkdirs()
+            java.io.FileOutputStream(partial).use { fileOutput ->
+                connection.inputStream.use { input ->
+                    val output = fileOutput.buffered()
                     val buffer = ByteArray(64 * 1024)
+                    var total = 0L
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
+                        total += count
+                        if (total > maxBytes || (expectedBytes != null && total > expectedBytes)) {
+                            throw SecurityException("Update download exceeded its permitted size")
+                        }
                         output.write(buffer, 0, count)
+                    }
+                    output.flush()
+                    fileOutput.fd.sync()
+                    if (expectedBytes != null && total != expectedBytes) {
+                        throw java.io.IOException("Update download ended before the expected size")
                     }
                 }
             }
+            if (destination.exists() && !destination.delete()) {
+                throw java.io.IOException("Could not replace the previous update download")
+            }
+            if (!partial.renameTo(destination)) {
+                throw java.io.IOException("Could not finalize the update download")
+            }
+        } catch (error: Exception) {
+            partial.delete()
+            throw error
         } finally {
             connection.disconnect()
         }
@@ -2455,9 +2614,25 @@ browser = RustiteGeckoBrowserView(
                 val connection = java.net.URL(metadataUrl).openConnection() as java.net.HttpURLConnection
                 connection.connectTimeout = 12000
                 connection.readTimeout = 12000
+                connection.instanceFollowRedirects = true
                 connection.setRequestProperty("User-Agent", "Rustite-Android")
-                val metadata = org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                connection.disconnect()
+                val metadata = try {
+                    if (connection.responseCode !in 200..299) {
+                        throw java.io.IOException("Update manifest returned HTTP ${connection.responseCode}")
+                    }
+                    val finalUri = Uri.parse(connection.url.toString())
+                    if (finalUri.scheme != "https" || finalUri.host?.lowercase() != "raw.githubusercontent.com" || finalUri.userInfo != null) {
+                        throw SecurityException("Update manifest redirected to an untrusted host")
+                    }
+                    if (connection.contentLengthLong > 1024L * 1024L) {
+                        throw SecurityException("Update manifest is unexpectedly large")
+                    }
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    if (body.length > 1024 * 1024) throw SecurityException("Update manifest is unexpectedly large")
+                    org.json.JSONObject(body)
+                } finally {
+                    connection.disconnect()
+                }
 
                 val latestCode = metadata.optLong("versionCode", 0L)
                 val latestName = metadata.optString("versionName", "latest build")
@@ -2499,15 +2674,24 @@ browser = RustiteGeckoBrowserView(
                             val patchUrl = validateReleaseAssetUrl(delta.optString("deltaUrl"))
                             val patchHash = delta.optString("deltaSha256")
                             val baseHash = delta.optString("fromSha256")
+                            val baseVersion = delta.optLong("fromVersionCode", -1L)
+                            val targetVersion = delta.optLong("toVersionCode", -1L)
+                            val deltaAbi = delta.optString("abi")
+                            val patchSize = delta.optLong("sizeBytes", -1L)
+                            val apkSize = selectedAbiMetadata?.optLong("sizeBytes", -1L) ?: -1L
                             requireSha256(patchHash, "Update delta")
                             requireSha256(baseHash, "Delta base APK")
-                            if (delta.optLong("fromVersionCode", -1L) <= 0L) {
-                                throw IllegalStateException("Delta base version metadata is invalid")
+                            if (baseVersion != installedCode || targetVersion != latestCode ||
+                                deltaAbi != selectedAbi || patchSize <= 0L || apkSize <= 0L || patchSize >= apkSize) {
+                                throw IllegalStateException("Delta metadata does not match this device and update")
+                            }
+                            if (!installedHash.equals(baseHash, ignoreCase = true)) {
+                                throw SecurityException("Installed APK does not match the delta base checksum")
                             }
                             val updateDir = java.io.File(filesDir, "updates").apply { mkdirs() }
                             val patchFile = java.io.File(updateDir, "rustite-$selectedAbi.rdp")
                             val reconstructedApk = java.io.File(updateDir, "rustite-$selectedAbi-$latestCode.apk")
-                            downloadUpdateFile(patchUrl, patchFile)
+                            downloadUpdateFile(patchUrl, patchFile, maxBytes = patchSize, expectedBytes = patchSize)
                             if (!sha256Of(patchFile).equals(patchHash, ignoreCase = true)) {
                                 throw SecurityException("Downloaded delta failed SHA-256 verification")
                             }
@@ -3081,6 +3265,42 @@ browser = RustiteGeckoBrowserView(
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && ::browser.isInitialized) {
             browser.clearFocus()
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.isCtrlPressed) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_L -> {
+                    address.requestFocus()
+                    address.selectAll()
+                    val input = getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                    input?.showSoftInput(address, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                    return true
+                }
+                KeyEvent.KEYCODE_T -> {
+                    if (event.isShiftPressed) restoreLastClosedTab() else addTab()
+                    return true
+                }
+                KeyEvent.KEYCODE_W -> {
+                    if (tabs.size > 1) closeTab(activeTab) else loadHome()
+                    return true
+                }
+                KeyEvent.KEYCODE_TAB -> {
+                    if (tabs.size > 1) {
+                        val direction = if (event.isShiftPressed) -1 else 1
+                        loadTabAt((activeTab + direction + tabs.size) % tabs.size)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_R -> { browser.reload(); return true }
+                KeyEvent.KEYCODE_F -> { browser.showFindDialog(null, true); return true }
+                KeyEvent.KEYCODE_D -> { addCurrentBookmark(); return true }
+                KeyEvent.KEYCODE_J -> {
+                    if (event.isShiftPressed) { showDeveloperConsole(); return true }
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     @Deprecated("Deprecated in Android API, retained for broad device compatibility")
