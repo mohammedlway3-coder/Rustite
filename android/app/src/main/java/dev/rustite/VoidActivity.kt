@@ -976,6 +976,7 @@ class VoidActivity : ComponentActivity() {
             false
         }
         card.second.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        installCardDropTargets(card.first)
         board.addView(card.first)
         cardViews[id] = card.first
         cards[id] = JSONObject().put("id", id).put("type", "web").put("url", url)
@@ -1024,6 +1025,7 @@ class VoidActivity : ComponentActivity() {
             })
         }
         card.second.addView(editor, LinearLayout.LayoutParams(-1, 0, 1f))
+        installCardDropTargets(card.first)
         board.addView(card.first)
         cardViews[id] = card.first
         cards[id] = JSONObject().put("id", id).put("type", "note").put("text", content)
@@ -1044,6 +1046,7 @@ class VoidActivity : ComponentActivity() {
             contentDescription = "Pinned image"
         }
         card.second.addView(image, LinearLayout.LayoutParams(-1, -1))
+        installCardDropTargets(card.first)
         board.addView(card.first)
         cardViews[id] = card.first
         cards[id] = JSONObject().put("id", id).put("type", "image").put("uri", uri)
@@ -1233,6 +1236,15 @@ class VoidActivity : ComponentActivity() {
         shell.layoutParams = FrameLayout.LayoutParams(dp(width), dp(height))
         shell.tag = id
         return Pair(shell, body)
+    }
+
+    private fun installCardDropTargets(view: View) {
+        view.setOnDragListener { target, event -> handleSpawnerDrag(target, event) }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                installCardDropTargets(view.getChildAt(index))
+            }
+        }
     }
 
     private fun showConnectPicker(sourceId: String) {
