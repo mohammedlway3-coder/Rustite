@@ -880,6 +880,10 @@ browser = RustiteGeckoBrowserView(
     private fun showProtectionReport() {
         if (!::browser.isInitialized) return
         val host = activePageHost
+        if (host.isBlank()) {
+            Toast.makeText(this, "Open a website to view its protection report.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val payload = org.json.JSONObject()
             .put("type", "rustite-protection-report")
             .put("pageHost", host)
@@ -899,6 +903,8 @@ browser = RustiteGeckoBrowserView(
                     val scope = host.ifBlank { "all sites" }
                     buildString {
                         append("Scope: ").append(scope).append("\n")
+                        append("Protection: ").append(if (decoded.optBoolean("enabled", true)) "ON" else "OFF").append("\n")
+                        append("Ruleset: ").append(decoded.optString("ruleVersion", "bundled")).append(" · ").append(decoded.optInt("ruleCount", 0)).append(" rules\n")
                         append("Blocked requests: ").append(total).append("\n")
                         append("Ads: ").append(ads).append("  ·  Trackers: ").append(trackers).append("\n\n")
                         if (total == 0) {
@@ -907,7 +913,9 @@ browser = RustiteGeckoBrowserView(
                             append("RECENT BLOCKS\n")
                             for (i in 0 until minOf(events.length(), 30)) {
                                 val item = events.optJSONObject(i) ?: continue
-                                append("• ").append(item.optString("requestHost", "unknown"))
+                                val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                                    .format(java.util.Date(item.optLong("time")))
+                                append(time).append("  ·  ").append(item.optString("requestHost", "unknown"))
                                     .append("  ·  ").append(item.optString("category", "blocked").uppercase())
                                     .append("  ·  ").append(item.optString("type", "request"))
                                     .append("\n")
@@ -939,7 +947,7 @@ browser = RustiteGeckoBrowserView(
         val enabled = prefs.getBoolean("ad_block_enabled", true)
         val choices = arrayOf(
             if (enabled) "Turn off blocking for all sites" else "Turn on blocking for all sites",
-            if (excepted) "Re-enable protection on this site" else "Pause protection on this site",
+            if (excepted) "Resume Rustite filters on this site" else "Pause Rustite filters on this site",
             "Protection report",
             "Privacy settings"
         )
