@@ -1121,6 +1121,60 @@ browser = RustiteGeckoBrowserView(
         popup.showAtLocation(window.decorView, Gravity.TOP or Gravity.START, posX, posY)
     }
 
+    private fun duplicateCurrentTab() {
+        if (tabs.isEmpty()) return
+        val source = tabs.getOrNull(activeTab)
+        val url = normalizedTabUrl(browser.url)
+        val session = browser.createTabSession()
+        val insertAt = (activeTab + 1).coerceIn(0, tabs.size)
+        tabs.add(insertAt, TabState(
+            url = url,
+            title = source?.title ?: url,
+            group = source?.group.orEmpty(),
+            engineSession = session
+        ))
+        activeTab = insertAt
+        selectionMode = false
+        selectedTabs.clear()
+        refreshTabRail()
+        if (url == "rustite://home") loadHome() else {
+            showWebsiteSurface()
+            browser.loadUrl(url)
+        }
+        saveBrowserSession()
+    }
+
+    private fun copyCurrentUrl() {
+        val url = normalizedTabUrl(browser.url)
+        if (url == "rustite://home") {
+            Toast.makeText(this, "There is no website URL to copy yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Page URL", url))
+        Toast.makeText(this, "Page URL copied.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showKeyboardShortcuts() {
+        val shortcuts = """
+            Ctrl + L     Focus address bar
+            Ctrl + T     New tab
+            Ctrl + Shift + T     Reopen closed tab
+            Ctrl + W     Close current tab
+            Ctrl + Tab     Next tab
+            Ctrl + Shift + Tab     Previous tab
+            Ctrl + R     Reload page
+            Ctrl + F     Find in page
+            Ctrl + D     Bookmark page
+            Ctrl + Shift + J     Developer console
+        """.trimIndent()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Keyboard shortcuts")
+            .setMessage(shortcuts)
+            .setPositiveButton("Got it", null)
+            .show()
+    }
+
     private fun showBrowserMenu(anchor: View) {
         // Keep this menu focused on actions used while browsing. App-wide and
         // maintenance controls live in Settings.
@@ -1129,6 +1183,9 @@ browser = RustiteGeckoBrowserView(
         entries.add("Saved bookmarks" to { showBookmarks() })
         entries.add("Homepage shortcuts" to { showHomeShortcutsManager() })
         entries.add("Tab management popup" to { showTabActionPopup() })
+        entries.add("Duplicate current tab" to { duplicateCurrentTab() })
+        entries.add("Copy current URL" to { copyCurrentUrl() })
+        entries.add("Keyboard shortcuts" to { showKeyboardShortcuts() })
         entries.add("Browser windows" to { showWindowManager() })
         entries.add("Open split-screen browser" to { openSplitScreenBrowser() })
         entries.add("Floating pop-up browser" to { showFloatingBrowser() })
@@ -3198,6 +3255,42 @@ browser = RustiteGeckoBrowserView(
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && ::browser.isInitialized) {
             browser.clearFocus()
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.isCtrlPressed) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_L -> {
+                    address.requestFocus()
+                    address.selectAll()
+                    val input = getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                    input?.showSoftInput(address, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                    return true
+                }
+                KeyEvent.KEYCODE_T -> {
+                    if (event.isShiftPressed) restoreLastClosedTab() else addTab()
+                    return true
+                }
+                KeyEvent.KEYCODE_W -> {
+                    if (tabs.size > 1) closeTab(activeTab) else loadHome()
+                    return true
+                }
+                KeyEvent.KEYCODE_TAB -> {
+                    if (tabs.size > 1) {
+                        val direction = if (event.isShiftPressed) -1 else 1
+                        loadTabAt((activeTab + direction + tabs.size) % tabs.size)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_R -> { browser.reload(); return true }
+                KeyEvent.KEYCODE_F -> { browser.showFindDialog(null, true); return true }
+                KeyEvent.KEYCODE_D -> { addCurrentBookmark(); return true }
+                KeyEvent.KEYCODE_J -> {
+                    if (event.isShiftPressed) { showDeveloperConsole(); return true }
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     @Deprecated("Deprecated in Android API, retained for broad device compatibility")
