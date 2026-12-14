@@ -49,6 +49,7 @@ class VoidActivity : ComponentActivity() {
     private var boardX = 0f
     private var boardY = 0f
     private var centered = false
+    private var activeSpawnerPopup: PopupWindow? = null
     private var gestureScaleDetector: ScaleGestureDetector? = null
     private val cardViews = mutableMapOf<String, View>()
     private val cards = mutableMapOf<String, JSONObject>()
@@ -144,23 +145,7 @@ class VoidActivity : ComponentActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(bg) }
         viewport = FrameLayout(this).apply {
             setBackgroundColor(bg)
-            setOnDragListener { target, event ->
-                when (event.action) {
-                    android.view.DragEvent.ACTION_DRAG_STARTED ->
-                        event.clipDescription?.hasMimeType("text/plain") == true
-                    android.view.DragEvent.ACTION_DROP -> {
-                        val kind = event.localState as? String
-                            ?: event.clipData?.getItemAt(0)?.text?.toString().orEmpty()
-                        val location = IntArray(2)
-                        getLocationOnScreen(location)
-                        if (kind in setOf("web", "note", "image")) {
-                            placeNewCard(kind, location[0] + event.x, location[1] + event.y)
-                            true
-                        } else false
-                    }
-                    else -> true
-                }
-            }
+            setOnDragListener { target, event -> handleSpawnerDrag(target, event) }
         }
         root.addView(viewport, FrameLayout.LayoutParams(-1, -1))
         board = FrameLayout(this).apply {
@@ -193,6 +178,7 @@ class VoidActivity : ComponentActivity() {
             }
         }
         board.addView(connectorLayer, FrameLayout.LayoutParams(-1, -1))
+        installCardDropTargets(board)
         viewport.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (!centered) {
                 boardX = viewport.width / 2f - dp(2500)
@@ -273,7 +259,9 @@ class VoidActivity : ComponentActivity() {
         val popup = PopupWindow(palette, dp(190), -2, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(rounded(Color.TRANSPARENT, 16))
+            setOnDismissListener { if (activeSpawnerPopup === this) activeSpawnerPopup = null }
         }
+        activeSpawnerPopup = popup
         listOf("🌐  Website" to "web", "✎  Note" to "note", "▧  Image" to "image").forEach { (label, kind) ->
             val row = TextView(this).apply {
                 text = label
@@ -291,9 +279,7 @@ class VoidActivity : ComponentActivity() {
                 }
                 setOnLongClickListener { source ->
                     val clip = ClipData.newPlainText("rustite-void-card", kind)
-                    val started = source.startDragAndDrop(clip, View.DragShadowBuilder(source), kind, 0)
-                    if (started) popup.dismiss()
-                    started
+                    source.startDragAndDrop(clip, View.DragShadowBuilder(source), kind, 0)
                 }
             }
             palette.addView(row, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(6) })
@@ -306,8 +292,8 @@ class VoidActivity : ComponentActivity() {
         viewport.getLocationOnScreen(location)
         val viewportX = rawX - location[0]
         val viewportY = rawY - location[1]
-        val cardX = ((viewportX - boardX) / boardScale - dp(180)).coerceAtLeast(0f)
-        val cardY = ((viewportY - boardY) / boardScale - dp(30)).coerceAtLeast(0f)
+        val cardX = (viewportX - boardX) / boardScale - dp(180)
+        val cardY = (viewportY - boardY) / boardScale - dp(30)
         when (kind) {
             "web" -> promptWebsite(cardX, cardY)
             "note" -> addNote(x = cardX, y = cardY)
@@ -1236,6 +1222,35 @@ class VoidActivity : ComponentActivity() {
         shell.layoutParams = FrameLayout.LayoutParams(dp(width), dp(height))
         shell.tag = id
         return Pair(shell, body)
+    }
+
+    private fun handleSpawnerDrag(target: View, event: android.view.DragEvent): Boolean {
+        when (event.action) {
+            android.view.DragEvent.ACTION_DRAG_STARTED ->
+                return event.clipDescription?.hasMimeType("text/plain") == true
+            android.view.DragEvent.ACTION_DROP -> {
+                val kind = event.localState as? String
+                    ?: event.clipData?.getItemAt(0)?.text?.toString().orEmpty()
+                if (kind !in setOf("web", "note", "image")) return false
+                val location = IntArray(2)
+                if (target === board) {
+                    viewport.getLocationOnScreen(location)
+                    val rawX = location[0] + boardX + event.x * boardScale
+                    val rawY = location[1] + boardY + event.y * boardScale
+                    placeNewCard(kind, rawX, rawY)
+                } else {
+                    target.getLocationOnScreen(location)
+                    placeNewCard(kind, location[0] + event.x, location[1] + event.y)
+                }
+                return true
+            }
+            android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                activeSpawnerPopup?.dismiss()
+                activeSpawnerPopup = null
+                return true
+            }
+            else -> return true
+        }
     }
 
     private fun installCardDropTargets(view: View) {
