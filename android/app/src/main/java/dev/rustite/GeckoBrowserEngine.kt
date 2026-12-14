@@ -392,6 +392,12 @@ class GeckoBrowserEngine(
     }
 
     private fun finishProtectionExtensionSetup() {
+        if (closed) {
+            deferredNavigation.clear()
+            pendingNavigation = null
+            pendingRestoreState = null
+            return
+        }
         protectionExtensionReady = true
         val restore = pendingRestoreState
         if (restore != null) {
