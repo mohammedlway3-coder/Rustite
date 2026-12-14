@@ -904,11 +904,13 @@ browser = RustiteGeckoBrowserView(
                     buildString {
                         append("Scope: ").append(scope).append("\n")
                         append("Protection: ").append(if (decoded.optBoolean("enabled", true)) "ON" else "OFF").append("\n")
+                        val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet()) ?: emptySet()
+                        append("Site exception: ").append(if (host in exceptions) "ACTIVE" else "none").append("\n")
                         append("Ruleset: ").append(decoded.optString("ruleVersion", "bundled")).append(" · ").append(decoded.optInt("ruleCount", 0)).append(" rules\n")
                         append("Blocked requests: ").append(total).append("\n")
                         append("Ads: ").append(ads).append("  ·  Trackers: ").append(trackers).append("\n\n")
                         if (total == 0) {
-                            append("No requests matched Rustite's bundled filter rules in this scope yet. GeckoView's built-in Enhanced Tracking Protection may also block trackers independently; those engine-level events are not included in this counter.")
+                            append("No requests matched Rustite's bundled filter rules in this scope yet. The rules are shipped with Rustite and updated through app releases. GeckoView's built-in Enhanced Tracking Protection may also block trackers independently; those engine-level events are not included in this counter.")
                         } else {
                             append("RECENT BLOCKS\n")
                             for (i in 0 until minOf(events.length(), 30)) {
@@ -1168,7 +1170,7 @@ browser = RustiteGeckoBrowserView(
             Ctrl + L     Focus address bar
             Ctrl + T     New tab
             Ctrl + Shift + T     Reopen closed tab
-            Ctrl + W     Close current tab
+            Ctrl + W     Close current tab (when multiple tabs are open)
             Ctrl + Tab     Next tab
             Ctrl + Shift + Tab     Previous tab
             Ctrl + R     Reload page
