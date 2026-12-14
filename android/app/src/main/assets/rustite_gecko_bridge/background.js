@@ -18,7 +18,7 @@ const RULES = [
   ["adroll.com", "ads"], ["bidswitch.net", "ads"], ["contextweb.com", "ads"],
   ["33across.com", "ads"], ["undertone.com", "ads"], ["inmobi.com", "ads"],
   ["applovin.com", "ads"], ["unityads.unity3d.com", "ads"],
-  ["chartboost.com", "ads"], [" ironsrc.com", "ads"],
+  ["chartboost.com", "ads"], ["ironsrc.com", "ads"],
   ["google-analytics.com", "trackers"], ["analytics.google.com", "trackers"],
   ["googletagmanager.com", "trackers"], ["scorecardresearch.com", "trackers"],
   ["quantserve.com", "trackers"], ["hotjar.com", "trackers"],
@@ -158,6 +158,8 @@ browser.runtime.onMessage.addListener(message => {
 
   if (message.type === "rustite-protection-clear") {
     events = [];
+    if (persistTimer !== null) clearTimeout(persistTimer);
+    persistTimer = null;
     return browser.storage.local.set({ protectionEvents: [] }).then(() => ({ ok: true }));
   }
   return undefined;
