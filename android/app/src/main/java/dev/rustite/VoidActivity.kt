@@ -1008,8 +1008,10 @@ class VoidActivity : ComponentActivity() {
     private fun addDocker(id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f,
                           name: String = "Docker", w: Int = 260, h: Int = 176) {
         val card = makeCard(id, "DOCKER", x, y, w, h)
+        ((card.first.getChildAt(0) as? LinearLayout)?.getChildAt(0) as? TextView)?.text = "▣  $name"
         val connected = cards.values.count { it.optString("dockerId") == id }
         card.second.addView(TextView(this).apply {
+            tag = "docker_summary_$id"
             text = "ISOLATED WEBSITE SPACE\n$connected website card(s) connected"
             textSize = 11f
             gravity = Gravity.CENTER
@@ -1212,6 +1214,11 @@ class VoidActivity : ComponentActivity() {
             true
         }
         menu.menu.add("Delete").setOnMenuItemClickListener {
+            if (cards[id]?.optString("type") == "docker" &&
+                cards.values.any { it.optString("dockerId") == id }) {
+                Toast.makeText(this, "Disconnect all website cards before deleting this Docker.", Toast.LENGTH_LONG).show()
+                return@setOnMenuItemClickListener true
+            }
             removeFromNet(id)
             cards.remove(id)
             cardWebViews.remove(id)?.let { web ->
@@ -1394,10 +1401,17 @@ class VoidActivity : ComponentActivity() {
                 val oldDockerId = cards[member]?.optString("dockerId").orEmpty().ifBlank { null }
                 if (oldDockerId != targetDockerId) rebuildWebsiteForDocker(member, targetDockerId)
             }
+            updateDockerSummary(targetDockerId)
         }
         connectorLayer.invalidate()
         saveBoard()
         Toast.makeText(this, if (targetDockerId != null) "Connected to Docker" else "Connected into ${net.optString("name")}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateDockerSummary(dockerId: String) {
+        val count = cards.values.count { it.optString("dockerId") == dockerId }
+        cardViews[dockerId]?.findViewWithTag<TextView>("docker_summary_$dockerId")?.text =
+            "ISOLATED WEBSITE SPACE\n$count website card(s) connected"
     }
 
     private fun dockerIdsForCard(cardId: String): Set<String> {
@@ -1447,8 +1461,10 @@ class VoidActivity : ComponentActivity() {
     }
 
     private fun disconnectWebsiteFromDocker(id: String) {
+        val dockerId = cards[id]?.optString("dockerId").orEmpty()
         removeFromNet(id)
         rebuildWebsiteForDocker(id, null)
+        if (dockerId.isNotBlank()) updateDockerSummary(dockerId)
         connectorLayer.invalidate()
         saveBoard()
         Toast.makeText(this, "Website moved to the default browser profile.", Toast.LENGTH_SHORT).show()
