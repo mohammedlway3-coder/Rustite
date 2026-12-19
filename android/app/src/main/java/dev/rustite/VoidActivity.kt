@@ -726,7 +726,7 @@ class VoidActivity : ComponentActivity() {
             width = dp(24)
             weight = 0f
         }
-        (header.getChildAt(0) as TextView).text = "◉"
+        (header.getChildAt(0) as TextView).text = if (dockerId != null) "▣" else "◉"
         header.addView(addressField, 1, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
             marginEnd = dp(5)
         })
@@ -1154,7 +1154,10 @@ class VoidActivity : ComponentActivity() {
             menu.menu.add("Connected websites: $attached").isEnabled = false
         } else if (kind == "WEB") {
             val web = cardWebViews[id]
-            if (cards[id]?.optString("dockerId").orEmpty().isNotBlank()) {
+            val dockerId = cards[id]?.optString("dockerId").orEmpty()
+            if (dockerId.isNotBlank()) {
+                val dockerName = cards[dockerId]?.optString("name", "Docker") ?: "Docker"
+                menu.menu.add("Docker: $dockerName").isEnabled = false
                 menu.menu.add("Disconnect from Docker").setOnMenuItemClickListener {
                     disconnectWebsiteFromDocker(id)
                     true
