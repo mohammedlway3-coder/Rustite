@@ -698,7 +698,9 @@ class VoidActivity : ComponentActivity() {
                 if (raw.isNotBlank()) {
                     val url = if (raw.contains(" ") || !raw.contains(".")) "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
                     else if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                    addWebsite(url, x = x, y = y, dockerId = dockerId)
+                    val websiteId = UUID.randomUUID().toString()
+                    addWebsite(url, id = websiteId, x = x, y = y, dockerId = dockerId)
+                    if (dockerId != null && cards.containsKey(dockerId)) connectItems(websiteId, dockerId)
                 }
             }.setNegativeButton("Cancel", null).show()
     }
