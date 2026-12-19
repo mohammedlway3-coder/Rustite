@@ -498,7 +498,9 @@ class VoidActivity : ComponentActivity() {
             val w = item.optInt("w", 420).coerceAtLeast(240)
             val h = item.optInt("h", 540).coerceAtLeast(180)
             when (item.optString("type")) {
-                "web" -> addWebsite(item.optString("url"), id, x, y, w, h)
+                "web" -> addWebsite(item.optString("url"), id, x, y, w, h,
+                    item.optString("dockerId").takeIf { it.isNotBlank() })
+                "docker" -> addDocker(id, x, y, item.optString("name", "Docker"), w, h)
                 "note" -> {
                     val images = item.optJSONArray("images")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
                     addNote(id, x, y, w, h, item.optString("text"), images)
@@ -805,6 +807,7 @@ class VoidActivity : ComponentActivity() {
                     val savedWidth = previous?.optInt("w", w) ?: w
                     val savedHeight = previous?.optInt("h", h) ?: h
                     val savedNetId = previous?.optString("netId").orEmpty()
+                    val savedDockerId = previous?.optString("dockerId")?.takeIf { it.isNotBlank() }
                     val hadRigidSetting = previous?.has("rigid") == true
                     val savedRigid = previous?.optBoolean("rigid", true) ?: true
 
@@ -830,7 +833,7 @@ class VoidActivity : ComponentActivity() {
                         val oldShell = cardViews[id]
                         (oldShell?.parent as? ViewGroup)?.removeView(oldShell)
                         cardViews.remove(id)
-                        addWebsite(failedUrl, id, savedX, savedY, savedWidth, savedHeight)
+                        addWebsite(failedUrl, id, savedX, savedY, savedWidth, savedHeight, savedDockerId)
                         cards[id]?.let { restored ->
                             if (savedNetId.isNotBlank()) restored.put("netId", savedNetId)
                             if (hadRigidSetting) restored.put("rigid", savedRigid)
@@ -920,6 +923,7 @@ class VoidActivity : ComponentActivity() {
                     // Route popup-window links into this card's existing page instead
                     // of silently dropping window.open()/target=_blank navigation.
                     val popup = WebView(this@VoidActivity)
+                    if (dockerId != null) WebViewCompat.setProfile(popup, dockerProfileName(dockerId))
                     RustiteWebAuth.enable(popup)
                     popup.settings.javaScriptEnabled = parentWeb.settings.javaScriptEnabled
                     popup.settings.domStorageEnabled = true
@@ -1133,8 +1137,25 @@ class VoidActivity : ComponentActivity() {
 
     private fun showCardMenu(anchor: View, id: String, kind: String, shell: View) {
         val menu = PopupMenu(this, anchor)
-        if (kind == "WEB") {
+        if (kind == "DOCKER") {
+            menu.menu.add("Add website to this Docker").setOnMenuItemClickListener {
+                promptWebsite(shell.x + dp(280), shell.y, id)
+                true
+            }
+            menu.menu.add("Rename Docker").setOnMenuItemClickListener {
+                renameDocker(id)
+                true
+            }
+            val attached = cards.values.count { it.optString("dockerId") == id }
+            menu.menu.add("Connected websites: $attached").isEnabled = false
+        } else if (kind == "WEB") {
             val web = cardWebViews[id]
+            if (cards[id]?.optString("dockerId").orEmpty().isNotBlank()) {
+                menu.menu.add("Disconnect from Docker").setOnMenuItemClickListener {
+                    disconnectWebsiteFromDocker(id)
+                    true
+                }
+            }
             menu.menu.add("Back").setOnMenuItemClickListener { if (web?.canGoBack() == true) web.goBack(); true }
             menu.menu.add("Forward").setOnMenuItemClickListener { if (web?.canGoForward() == true) web.goForward(); true }
             menu.menu.add("Reload").setOnMenuItemClickListener { web?.reload(); true }
@@ -1223,7 +1244,7 @@ class VoidActivity : ComponentActivity() {
             setBackgroundColor(Color.rgb(34, 25, 33))
         }
         val title = TextView(this).apply {
-            text = when (kind) { "WEB" -> "◉  LIVE WEBSITE"; "IMAGE" -> "▧  IMAGE"; else -> "✎  NOTE" }
+            text = when (kind) { "WEB" -> "◉  LIVE WEBSITE"; "DOCKER" -> "▣  DOCKER"; "IMAGE" -> "▧  IMAGE"; else -> "✎  NOTE" }
             textSize = 10f
             letterSpacing = .08f
             typeface = Typeface.DEFAULT_BOLD
@@ -1327,10 +1348,11 @@ class VoidActivity : ComponentActivity() {
             val kind = item.optString("type")
             val label = when (kind) {
                 "web" -> android.net.Uri.parse(item.optString("url")).host ?: item.optString("url")
+                "docker" -> item.optString("name", "Docker")
                 "image" -> "Image"
                 else -> item.optString("text").lineSequence().firstOrNull()?.take(32)?.ifBlank { "Note" } ?: "Note"
             }
-            (when (kind) { "web" -> "🌐 "; "image" -> "▧ "; else -> "✎ " }) + label
+            (when (kind) { "web" -> "🌐 "; "docker" -> "▣ "; "image" -> "▧ "; else -> "✎ " }) + label
         }.toTypedArray()
         android.app.AlertDialog.Builder(this).setTitle("Connect to…")
             .setItems(labels) { _, which -> connectItems(sourceId, candidates[which].optString("id")) }
@@ -1427,8 +1449,11 @@ class VoidActivity : ComponentActivity() {
             when (item.optString("type")) {
                 "web" -> {
                     val url = item.optString("url")
-                    if (url.startsWith("https://") || url.startsWith("http://")) addWebsite(url, id, x, y, w, h)
+                    if (url.startsWith("https://") || url.startsWith("http://")) {
+                        addWebsite(url, id, x, y, w, h, item.optString("dockerId").takeIf { it.isNotBlank() })
+                    }
                 }
+                "docker" -> addDocker(id, x, y, item.optString("name", "Docker"), w, h)
                 "note" -> {
                     val images = item.optJSONArray("images")?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
                     addNote(id, x, y, w, h, item.optString("text"), images)
@@ -1476,7 +1501,10 @@ class VoidActivity : ComponentActivity() {
         boardSaveHandler.removeCallbacks(persistBoardRunnable)
         persistBoardNow()
         CookieManager.getInstance().flush()
-        webViews.forEach { it.onPause() }
+        webViews.forEach {
+            it.onPause()
+            try { WebViewCompat.getProfile(it).cookieManager.flush() } catch (_: Exception) { }
+        }
         super.onPause()
     }
 
