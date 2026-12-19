@@ -224,6 +224,10 @@ internal object VoidWorkspaceArchive {
                             "A website card has an invalid address."
                         }
                     }
+                    "docker" -> {
+                        require(card.optString("id").isNotBlank()) { "A Docker card has an invalid identifier." }
+                        card.put("name", card.optString("name", "Docker").take(32))
+                    }
                     else -> throw IllegalArgumentException("The workspace contains an unknown card type.")
                 }
             }
