@@ -1362,6 +1362,12 @@ class VoidActivity : ComponentActivity() {
     private fun connectItems(firstId: String, secondId: String) {
         val first = cards[firstId] ?: return
         val second = cards[secondId] ?: return
+        val dockerIds = (dockerIdsForCard(firstId) + dockerIdsForCard(secondId)).toSet()
+        if (dockerIds.size > 1) {
+            Toast.makeText(this, "A website card cannot belong to two Dockers. Disconnect it from the old Docker first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val targetDockerId = dockerIds.firstOrNull()
         var netId = first.optString("netId").takeIf { it.isNotBlank() }
         val otherNetId = second.optString("netId").takeIf { it.isNotBlank() }
         if (netId != null && netId == otherNetId) return
@@ -1383,9 +1389,89 @@ class VoidActivity : ComponentActivity() {
         val merged = JSONArray()
         all.forEach { member -> merged.put(member); cards[member]?.put("netId", targetId) }
         net.put("members", merged)
+        if (targetDockerId != null) {
+            all.filter { cards[it]?.optString("type") == "web" }.forEach { member ->
+                val oldDockerId = cards[member]?.optString("dockerId").orEmpty().ifBlank { null }
+                if (oldDockerId != targetDockerId) rebuildWebsiteForDocker(member, targetDockerId)
+            }
+        }
         connectorLayer.invalidate()
         saveBoard()
-        Toast.makeText(this, "Connected into ${net.optString("name")}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (targetDockerId != null) "Connected to Docker" else "Connected into ${net.optString("name")}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun dockerIdsForCard(cardId: String): Set<String> {
+        val result = linkedSetOf<String>()
+        val direct = cards[cardId] ?: return result
+        if (direct.optString("type") == "docker") result.add(cardId)
+        direct.optString("dockerId").takeIf { it.isNotBlank() }?.let { result.add(it) }
+        val netId = direct.optString("netId")
+        val members = nets[netId]?.optJSONArray("members") ?: return result
+        for (i in 0 until members.length()) {
+            val memberId = members.optString(i)
+            val member = cards[memberId] ?: continue
+            if (member.optString("type") == "docker") result.add(memberId)
+            member.optString("dockerId").takeIf { it.isNotBlank() }?.let { result.add(it) }
+        }
+        return result
+    }
+
+    private fun rebuildWebsiteForDocker(id: String, dockerId: String?) {
+        val item = cards[id] ?: return
+        val web = cardWebViews[id]
+        val url = web?.url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: item.optString("url")
+        val shell = cardViews[id]
+        val x = shell?.x ?: item.optDouble("x", 2260.0).toFloat()
+        val y = shell?.y ?: item.optDouble("y", 2260.0).toFloat()
+        val w = shell?.width?.takeIf { it > 0 }?.let { (it / resources.displayMetrics.density).toInt() }
+            ?: item.optInt("w", 420)
+        val h = shell?.height?.takeIf { it > 0 }?.let { (it / resources.displayMetrics.density).toInt() }
+            ?: item.optInt("h", 540)
+        val netId = item.optString("netId").takeIf { it.isNotBlank() }
+        val rigid = item.optBoolean("rigid", true)
+        web?.let {
+            try { it.stopLoading() } catch (_: Exception) { }
+            webViews.remove(it)
+            cardWebViews.remove(id)
+            try { it.destroy() } catch (_: Exception) { }
+        }
+        (shell?.parent as? ViewGroup)?.removeView(shell)
+        cardViews.remove(id)
+        cards.remove(id)
+        addWebsite(url, id, x, y, w, h, dockerId)
+        cards[id]?.apply {
+            if (netId != null) put("netId", netId)
+            put("rigid", rigid)
+        }
+    }
+
+    private fun disconnectWebsiteFromDocker(id: String) {
+        removeFromNet(id)
+        rebuildWebsiteForDocker(id, null)
+        connectorLayer.invalidate()
+        saveBoard()
+        Toast.makeText(this, "Website moved to the default browser profile.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun renameDocker(id: String) {
+        val field = EditText(this).apply {
+            setText(cards[id]?.optString("name", "Docker") ?: "Docker")
+            setTextColor(fg)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setSingleLine(true)
+        }
+        android.app.AlertDialog.Builder(this).setTitle("Rename Docker").setView(field)
+            .setPositiveButton("Save") { _, _ ->
+                val name = field.text.toString().trim().take(32)
+                if (name.isNotEmpty()) {
+                    cards[id]?.put("name", name)
+                    (cardViews[id] as? LinearLayout)?.let { shell ->
+                        ((shell.getChildAt(0) as? LinearLayout)?.getChildAt(0) as? TextView)?.text = "▣  $name"
+                    }
+                    saveBoard()
+                }
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun moveNetWithCard(id: String, dx: Float, dy: Float) {
