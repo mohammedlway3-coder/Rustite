@@ -1221,6 +1221,7 @@ class VoidActivity : ComponentActivity() {
                 Toast.makeText(this, "Disconnect all website cards before deleting this Docker.", Toast.LENGTH_LONG).show()
                 return@setOnMenuItemClickListener true
             }
+            val attachedDockerId = cards[id]?.optString("dockerId").orEmpty()
             removeFromNet(id)
             cards.remove(id)
             cardWebViews.remove(id)?.let { web ->
@@ -1231,6 +1232,7 @@ class VoidActivity : ComponentActivity() {
             }
             (shell.parent as? ViewGroup)?.removeView(shell)
             cardViews.remove(id)
+            if (attachedDockerId.isNotBlank()) updateDockerSummary(attachedDockerId)
             connectorLayer.invalidate()
             saveBoard()
             true
@@ -1321,6 +1323,16 @@ class VoidActivity : ComponentActivity() {
                     ?: event.clipData?.getItemAt(0)?.text?.toString().orEmpty()
                 if (kind !in setOf("web", "note", "image", "docker")) return false
                 val location = IntArray(2)
+                var dockerTarget: String? = null
+                var ancestor: View? = target
+                while (ancestor != null && ancestor !== board) {
+                    val candidateId = ancestor.tag as? String
+                    if (candidateId != null && cards[candidateId]?.optString("type") == "docker") {
+                        dockerTarget = candidateId
+                        break
+                    }
+                    ancestor = ancestor.parent as? View
+                }
                 if (target === board) {
                     viewport.getLocationOnScreen(location)
                     val rawX = location[0] + boardX + event.x * boardScale
@@ -1328,7 +1340,16 @@ class VoidActivity : ComponentActivity() {
                     placeNewCard(kind, rawX, rawY)
                 } else {
                     target.getLocationOnScreen(location)
-                    placeNewCard(kind, location[0] + event.x, location[1] + event.y)
+                    val rawX = location[0] + event.x
+                    val rawY = location[1] + event.y
+                    if (kind == "web" && dockerTarget != null) {
+                        viewport.getLocationOnScreen(location)
+                        val cardX = (rawX - location[0] - boardX) / boardScale - dp(180)
+                        val cardY = (rawY - location[1] - boardY) / boardScale - dp(30)
+                        promptWebsite(cardX, cardY, dockerTarget)
+                    } else {
+                        placeNewCard(kind, rawX, rawY)
+                    }
                 }
                 return true
             }
