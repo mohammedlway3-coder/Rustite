@@ -1400,7 +1400,7 @@ class VoidActivity : ComponentActivity() {
         net.put("members", merged)
         if (targetDockerId != null) {
             all.filter { cards[it]?.optString("type") == "web" }.forEach { member ->
-                val oldDockerId = cards[member]?.optString("dockerId").orEmpty().ifBlank { null }
+                val oldDockerId = cards[member]?.optString("dockerId")?.takeIf { it.isNotBlank() }
                 if (oldDockerId != targetDockerId) rebuildWebsiteForDocker(member, targetDockerId)
             }
             updateDockerSummary(targetDockerId)
