@@ -32,6 +32,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -262,7 +264,7 @@ class VoidActivity : ComponentActivity() {
             setOnDismissListener { if (activeSpawnerPopup === this) activeSpawnerPopup = null }
         }
         activeSpawnerPopup = popup
-        listOf("🌐  Website" to "web", "✎  Note" to "note", "▧  Image" to "image").forEach { (label, kind) ->
+        listOf("🌐  Website" to "web", "✎  Note" to "note", "▧  Image" to "image", "▣  Docker" to "docker").forEach { (label, kind) ->
             val row = TextView(this).apply {
                 text = label
                 textSize = 14f
@@ -297,6 +299,7 @@ class VoidActivity : ComponentActivity() {
         when (kind) {
             "web" -> promptWebsite(cardX, cardY)
             "note" -> addNote(x = cardX, y = cardY)
+            "docker" -> addDocker(x = cardX, y = cardY)
             "image" -> {
                 pendingImageNoteId = null
                 pendingImageCard = true
@@ -678,7 +681,7 @@ class VoidActivity : ComponentActivity() {
         setOnClickListener { action(it) }
     }
 
-    private fun promptWebsite(x: Float = 2260f, y: Float = 2260f) {
+    private fun promptWebsite(x: Float = 2260f, y: Float = 2260f, dockerId: String? = null) {
         val field = EditText(this).apply {
             hint = "Website address or search"
             setSingleLine(true)
@@ -693,13 +696,13 @@ class VoidActivity : ComponentActivity() {
                 if (raw.isNotBlank()) {
                     val url = if (raw.contains(" ") || !raw.contains(".")) "https://www.google.com/search?q=" + android.net.Uri.encode(raw)
                     else if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                    addWebsite(url, x = x, y = y)
+                    addWebsite(url, x = x, y = y, dockerId = dockerId)
                 }
             }.setNegativeButton("Cancel", null).show()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540) {
+    private fun addWebsite(url: String, id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f, w: Int = 420, h: Int = 540, dockerId: String? = null) {
         recordVoidEvent("Website card created: " + android.net.Uri.parse(url).host.orEmpty())
         val card = makeCard(id, "WEB", x, y, w, h)
         val header = card.first.getChildAt(0) as LinearLayout
@@ -723,7 +726,25 @@ class VoidActivity : ComponentActivity() {
         header.addView(addressField, 1, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
             marginEnd = dp(5)
         })
+        if (dockerId != null && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            card.second.addView(TextView(this).apply {
+                text = "This WebView provider does not support isolated Docker profiles. Update Android System WebView. No page was loaded in the shared profile."
+                textSize = 12f
+                setTextColor(Color.LTGRAY)
+                gravity = Gravity.CENTER
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+            }, LinearLayout.LayoutParams(-1, -1))
+            installCardDropTargets(card.first)
+            board.addView(card.first)
+            cardViews[id] = card.first
+            cards[id] = JSONObject().put("id", id).put("type", "web").put("url", url)
+                .put("dockerId", dockerId).put("x", x).put("y", y).put("w", w).put("h", h)
+            saveBoard()
+            Toast.makeText(this, "Docker isolation is unavailable in the installed WebView provider.", Toast.LENGTH_LONG).show()
+            return
+        }
         val web = WebView(this).apply {
+            if (dockerId != null) WebViewCompat.setProfile(this, dockerProfileName(dockerId))
             setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = prefs.getBoolean("javascript", true)
             settings.domStorageEnabled = true
@@ -740,8 +761,10 @@ class VoidActivity : ComponentActivity() {
             val webAuthnSupportEnabled = RustiteWebAuth.enable(this)
             recordVoidEvent("Android WebView WebAuthn app-domain support enabled: $webAuthnSupportEnabled")
             // Rustite WebViews share Android's app-wide CookieManager.
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(
+            val profileCookies = if (dockerId != null) WebViewCompat.getProfile(this).cookieManager
+                else CookieManager.getInstance()
+            profileCookies.setAcceptCookie(true)
+            profileCookies.setAcceptThirdPartyCookies(
                 this, !prefs.getBoolean("block_third_party_cookies", true)
             )
             webViewClient = object : WebViewClient() {
@@ -966,8 +989,43 @@ class VoidActivity : ComponentActivity() {
         board.addView(card.first)
         cardViews[id] = card.first
         cards[id] = JSONObject().put("id", id).put("type", "web").put("url", url)
-            .put("x", x).put("y", y).put("w", w).put("h", h)
+            .put("x", x).put("y", y).put("w", w).put("h", h).apply {
+                if (dockerId != null) put("dockerId", dockerId)
+            }
         saveBoard()
+    }
+
+    private fun dockerProfileName(dockerId: String): String =
+        "rustite_docker_" + dockerId.replace(Regex("[^A-Za-z0-9_]"), "").take(40)
+
+    private fun supportsDockerProfiles(): Boolean =
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+    private fun addDocker(id: String = UUID.randomUUID().toString(), x: Float = 2260f, y: Float = 2260f,
+                          name: String = "Docker", w: Int = 260, h: Int = 176) {
+        val card = makeCard(id, "DOCKER", x, y, w, h)
+        val connected = cards.values.count { it.optString("dockerId") == id }
+        card.second.addView(TextView(this).apply {
+            text = "ISOLATED WEBSITE SPACE\n$connected website card(s) connected"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.LTGRAY)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        card.second.addView(toolButton("＋ Website") {
+            promptWebsite(card.first.x + dp(280), card.first.y, id)
+        }, LinearLayout.LayoutParams(-1, dp(38)).apply {
+            setMargins(dp(8), 0, dp(8), dp(7))
+        })
+        installCardDropTargets(card.first)
+        board.addView(card.first)
+        cardViews[id] = card.first
+        cards[id] = JSONObject().put("id", id).put("type", "docker")
+            .put("name", name).put("x", x).put("y", y).put("w", w).put("h", h)
+        saveBoard()
+        if (!supportsDockerProfiles()) {
+            Toast.makeText(this, "Docker cards are ready, but isolated sign-ins require a newer Android System WebView.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun addNote(id: String = UUID.randomUUID().toString(), x: Float = 2760f, y: Float = 2380f,
