@@ -1319,7 +1319,7 @@ class VoidActivity : ComponentActivity() {
             android.view.DragEvent.ACTION_DROP -> {
                 val kind = event.localState as? String
                     ?: event.clipData?.getItemAt(0)?.text?.toString().orEmpty()
-                if (kind !in setOf("web", "note", "image")) return false
+                if (kind !in setOf("web", "note", "image", "docker")) return false
                 val location = IntArray(2)
                 if (target === board) {
                     viewport.getLocationOnScreen(location)
