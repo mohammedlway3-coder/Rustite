@@ -1368,7 +1368,7 @@ class VoidActivity : ComponentActivity() {
             .setNegativeButton("Cancel", null).show()
     }
 
-    private fun connectItems(firstId: String, secondId: String) {
+    private fun connectItems(firstId: String, secondId: String, confirmedProfileSwitch: Boolean = false) {
         val first = cards[firstId] ?: return
         val second = cards[secondId] ?: return
         val dockerIds = (dockerIdsForCard(firstId) + dockerIdsForCard(secondId)).toSet()
@@ -1377,6 +1377,26 @@ class VoidActivity : ComponentActivity() {
             return
         }
         val targetDockerId = dockerIds.firstOrNull()
+        if (targetDockerId != null && !confirmedProfileSwitch) {
+            val related = linkedSetOf(firstId, secondId)
+            listOf(first, second).forEach { item ->
+                val existingNet = nets[item.optString("netId")]?.optJSONArray("members")
+                if (existingNet != null) for (i in 0 until existingNet.length()) related.add(existingNet.optString(i))
+            }
+            val pagesToReload = related.count { member ->
+                cards[member]?.optString("type") == "web" &&
+                    cards[member]?.optString("dockerId").orEmpty() != targetDockerId
+            }
+            if (pagesToReload > 0) {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Move website cards into Docker?")
+                    .setMessage("$pagesToReload website card(s) will reload in the Docker's isolated profile. Cookies and sign-ins are not copied from the old profile, and unsaved page state may be lost.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Move") { _, _ -> connectItems(firstId, secondId, true) }
+                    .show()
+                return
+            }
+        }
         var netId = first.optString("netId").takeIf { it.isNotBlank() }
         val otherNetId = second.optString("netId").takeIf { it.isNotBlank() }
         if (netId != null && netId == otherNetId) return
@@ -1464,12 +1484,18 @@ class VoidActivity : ComponentActivity() {
 
     private fun disconnectWebsiteFromDocker(id: String) {
         val dockerId = cards[id]?.optString("dockerId").orEmpty()
-        removeFromNet(id)
-        rebuildWebsiteForDocker(id, null)
-        if (dockerId.isNotBlank()) updateDockerSummary(dockerId)
-        connectorLayer.invalidate()
-        saveBoard()
-        Toast.makeText(this, "Website moved to the default browser profile.", Toast.LENGTH_SHORT).show()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Disconnect from Docker?")
+            .setMessage("This reloads the website in the default browser profile. Its Docker sign-in stays in the Docker and is not copied.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Disconnect") { _, _ ->
+                removeFromNet(id)
+                rebuildWebsiteForDocker(id, null)
+                if (dockerId.isNotBlank()) updateDockerSummary(dockerId)
+                connectorLayer.invalidate()
+                saveBoard()
+                Toast.makeText(this, "Website moved to the default browser profile.", Toast.LENGTH_SHORT).show()
+            }.show()
     }
 
     private fun renameDocker(id: String) {
