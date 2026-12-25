@@ -2561,7 +2561,7 @@ browser = RustiteGeckoBrowserView(
                     offset = 0L
                     append = false
                 } else if (offset > 0L && status == 206) {
-                    val range = connection.getHeaderField("Content-Range").orEmpty()
+                    val range = activeConnection.getHeaderField("Content-Range").orEmpty()
                     val match = Regex("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$").matchEntire(range.trim())
                         ?: throw java.io.IOException("Update server returned an invalid Content-Range")
                     val rangeStart = match.groupValues[1].toLongOrNull()
@@ -2577,7 +2577,7 @@ browser = RustiteGeckoBrowserView(
                     throw java.io.IOException("Update server did not honor the requested byte range")
                 }
 
-                val declaredLength = connection.contentLengthLong
+                val declaredLength = activeConnection.contentLengthLong
                 val remainingLimit = maxBytes - offset
                 val remainingExpected = expectedBytes?.minus(offset)
                 if (declaredLength > remainingLimit ||
