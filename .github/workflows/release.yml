@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/rustite-migration
-          VERSION_NAME="$(sed -n 's/.*versionName = "\\([^\"]*\\)".*/\\1/p' android/app/build.gradle.kts)"
+          VERSION_NAME="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' android/app/build.gradle.kts)"
           UNIVERSAL=android/app/build/outputs/apk/release/app-universal-release.apk
           UNIVERSAL_SHA="$(sha256sum "$UNIVERSAL" | cut -d' ' -f1)"
           UNIVERSAL_SIZE="$(stat -c%s "$UNIVERSAL")"
