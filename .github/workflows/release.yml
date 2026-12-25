@@ -64,6 +64,27 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
             test -s "android/app/build/outputs/apk/release/app-$abi-release.apk"
           done
+      - name: Prepare legacy-compatible and ABI-aware update manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rustite-migration
+          VERSION_NAME="$(sed -n 's/.*versionName = "\\([^\"]*\\)".*/\\1/p' android/app/build.gradle.kts)"
+          UNIVERSAL=android/app/build/outputs/apk/release/app-universal-release.apk
+          UNIVERSAL_SHA="$(sha256sum "$UNIVERSAL" | cut -d' ' -f1)"
+          UNIVERSAL_SIZE="$(stat -c%s "$UNIVERSAL")"
+          UNIVERSAL_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/app-universal-release.apk"
+          jq -n --arg versionName "$VERSION_NAME" --argjson versionCode "$RUSTITE_VERSION_CODE" --arg commit "$GITHUB_SHA" --arg apkUrl "$UNIVERSAL_URL" --arg sha256 "$UNIVERSAL_SHA" --argjson sizeBytes "$UNIVERSAL_SIZE" \
+            '{versionName:$versionName,versionCode:$versionCode,commit:$commit,apkUrl:$apkUrl,sha256:$sha256,sizeBytes:$sizeBytes,apks:{}}' > /tmp/rustite-migration/latest.json
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            APK="android/app/build/outputs/apk/release/app-$abi-release.apk"
+            SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+            SIZE="$(stat -c%s "$APK")"
+            URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/app-$abi-release.apk"
+            jq --arg abi "$abi" --arg apkUrl "$URL" --arg sha256 "$SHA" --argjson sizeBytes "$SIZE" '.apks[$abi]={apkUrl:$apkUrl,sha256:$sha256,sizeBytes:$sizeBytes}' /tmp/rustite-migration/latest.json > /tmp/rustite-migration/latest.tmp
+            mv /tmp/rustite-migration/latest.tmp /tmp/rustite-migration/latest.json
+          done
+          jq -e '.apkUrl and .sha256 and .apks["arm64-v8a"]' /tmp/rustite-migration/latest.json >/dev/null
       - name: Publish migration release
         uses: softprops/action-gh-release@v2
         with:
@@ -76,6 +97,7 @@ jobs:
             android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk
             android/app/build/outputs/apk/release/app-x86-release.apk
             android/app/build/outputs/apk/release/app-x86_64-release.apk
+            /tmp/rustite-migration/latest.json
           body: |
             ## Installing this migration release
 
@@ -84,3 +106,14 @@ jobs:
             The universal APK supports all four published ABIs and is the simplest choice for most users. The ABI-specific APKs are smaller and are intended for users who know their device architecture.
 
             Android may ask you to allow installation from the app used to open the APK. Your existing Rustite app data should remain in place when Android accepts this as an update.
+      - name: Publish latest metadata to updates branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --orphan updates
+          git rm -rf . || true
+          cp /tmp/rustite-migration/latest.json ./latest.json
+          git add latest.json
+          git commit -m "Publish legacy-compatible Rustite migration manifest $RUSTITE_VERSION_CODE"
+          git push --force origin HEAD:updates
