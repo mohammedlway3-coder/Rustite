@@ -1,4 +1,4 @@
-name: Rustite signed ABI-specific release
+name: Rustite migration release
 
 on:
   push:
@@ -13,6 +13,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, i686-linux-android, x86_64-linux-android
+      - name: Test Rust native core
+        run: cargo test --manifest-path native/rustite_core/Cargo.toml
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -26,7 +33,14 @@ jobs:
       - name: Install Android SDK platform and build tools
         run: |
           yes | sdkmanager --licenses
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Build Rust JNI libraries for supported Android ABIs
+        working-directory: native/rustite_core
+        run: |
+          set -euo pipefail
+          cargo install cargo-ndk --locked
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o ../../android/app/src/main/jniLibs build --release
       - name: Restore private release signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -35,16 +49,71 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > android/app/rustite-release.jks
       - name: Set monotonic Android version code
         run: echo "RUSTITE_VERSION_CODE=$(( $(git rev-list --count HEAD) + 100 ))" >> "$GITHUB_ENV"
-      - name: Build signed ABI-specific release APKs
+      - name: Build signed ABI-specific APKs and universal migration APK
         working-directory: android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle :app:assembleRelease
-      - name: Publish ABI-specific GitHub Release assets
+        run: gradle :app:assembleRelease -PrustiteUniversalApk=true
+      - name: Verify release outputs
+        run: |
+          set -euo pipefail
+          ls -lh android/app/build/outputs/apk/release/
+          test -s android/app/build/outputs/apk/release/app-universal-release.apk
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            test -s "android/app/build/outputs/apk/release/app-$abi-release.apk"
+          done
+      - name: Prepare legacy-compatible and ABI-aware update manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rustite-migration
+          VERSION_NAME="$(sed -n 's/.*versionName = "\\([^\"]*\\)".*/\\1/p' android/app/build.gradle.kts)"
+          UNIVERSAL=android/app/build/outputs/apk/release/app-universal-release.apk
+          UNIVERSAL_SHA="$(sha256sum "$UNIVERSAL" | cut -d' ' -f1)"
+          UNIVERSAL_SIZE="$(stat -c%s "$UNIVERSAL")"
+          UNIVERSAL_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/app-universal-release.apk"
+          jq -n --arg versionName "$VERSION_NAME" --argjson versionCode "$RUSTITE_VERSION_CODE" --arg commit "$GITHUB_SHA" --arg apkUrl "$UNIVERSAL_URL" --arg sha256 "$UNIVERSAL_SHA" --argjson sizeBytes "$UNIVERSAL_SIZE" \
+            '{versionName:$versionName,versionCode:$versionCode,commit:$commit,apkUrl:$apkUrl,sha256:$sha256,sizeBytes:$sizeBytes,apks:{}}' > /tmp/rustite-migration/latest.json
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            APK="android/app/build/outputs/apk/release/app-$abi-release.apk"
+            SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+            SIZE="$(stat -c%s "$APK")"
+            URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/app-$abi-release.apk"
+            jq --arg abi "$abi" --arg apkUrl "$URL" --arg sha256 "$SHA" --argjson sizeBytes "$SIZE" '.apks[$abi]={apkUrl:$apkUrl,sha256:$sha256,sizeBytes:$sizeBytes}' /tmp/rustite-migration/latest.json > /tmp/rustite-migration/latest.tmp
+            mv /tmp/rustite-migration/latest.tmp /tmp/rustite-migration/latest.json
+          done
+          jq -e '.apkUrl and .sha256 and .apks["arm64-v8a"]' /tmp/rustite-migration/latest.json >/dev/null
+      - name: Publish migration release
         uses: softprops/action-gh-release@v2
         with:
           name: Rustite ${{ github.ref_name }}
           generate_release_notes: true
-          files: android/app/build/outputs/apk/release/app-*-release.apk
+          make_latest: true
+          files: |
+            android/app/build/outputs/apk/release/app-universal-release.apk
+            android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+            android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk
+            android/app/build/outputs/apk/release/app-x86-release.apk
+            android/app/build/outputs/apk/release/app-x86_64-release.apk
+            /tmp/rustite-migration/latest.json
+          body: |
+            ## Installing this migration release
+
+            If Rustite's built-in updater on your older installation cannot find or download the new update, download **app-universal-release.apk** below and open it on your Android device. It is signed with Rustite's existing release key and is intended to update the installed app in place. Do not uninstall Rustite first.
+
+            The universal APK supports all four published ABIs and is the simplest choice for most users. The ABI-specific APKs are smaller and are intended for users who know their device architecture.
+
+            Android may ask you to allow installation from the app used to open the APK. Your existing Rustite app data should remain in place when Android accepts this as an update.
+      - name: Publish latest metadata to updates branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --orphan updates
+          git rm -rf . || true
+          cp /tmp/rustite-migration/latest.json ./latest.json
+          git add latest.json
+          git commit -m "Publish legacy-compatible Rustite migration manifest $RUSTITE_VERSION_CODE"
+          git push --force origin HEAD:updates

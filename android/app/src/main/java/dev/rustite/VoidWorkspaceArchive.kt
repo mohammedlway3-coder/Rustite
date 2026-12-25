@@ -169,6 +169,33 @@ internal object VoidWorkspaceArchive {
         val cards = root.optJSONArray("cards") ?: JSONArray()
         val nets = root.optJSONArray("nets") ?: JSONArray()
         val camera = root.optJSONObject("camera") ?: JSONObject()
+        val dockerIds = linkedSetOf<String>()
+        for (i in 0 until cards.length()) {
+            val card = cards.optJSONObject(i) ?: continue
+            if (card.optString("type") == "docker") {
+                val id = card.optString("id")
+                require(id.isNotBlank()) { "A Docker card has an invalid identifier." }
+                dockerIds.add(id)
+            }
+        }
+        for (i in 0 until cards.length()) {
+            val card = cards.optJSONObject(i) ?: continue
+            if (card.optString("type") == "web") {
+                val dockerId = card.optString("dockerId")
+                require(dockerId.isBlank() || dockerIds.contains(dockerId)) {
+                    "A website card refers to a Docker that is missing from the workspace."
+                }
+            }
+        }
+        for (i in 0 until nets.length()) {
+            val net = nets.optJSONObject(i) ?: continue
+            val members = net.optJSONArray("members") ?: continue
+            var dockerCount = 0
+            for (j in 0 until members.length()) {
+                if (dockerIds.contains(members.optString(j))) dockerCount++
+            }
+            require(dockerCount <= 1) { "A Void connection cannot contain more than one Docker." }
+        }
 
         val assetDirectory = java.io.File(context.filesDir, "void_assets").apply { mkdirs() }
         val staged = java.io.File(assetDirectory, ".import-${System.nanoTime()}").apply { mkdirs() }
@@ -223,6 +250,10 @@ internal object VoidWorkspaceArchive {
                         require(url.startsWith("https://") || url.startsWith("http://")) {
                             "A website card has an invalid address."
                         }
+                    }
+                    "docker" -> {
+                        require(card.optString("id").isNotBlank()) { "A Docker card has an invalid identifier." }
+                        card.put("name", card.optString("name", "Docker").take(32))
                     }
                     else -> throw IllegalArgumentException("The workspace contains an unknown card type.")
                 }
