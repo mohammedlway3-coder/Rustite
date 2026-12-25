@@ -6,6 +6,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -15,6 +19,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
+import javax.crypto.CipherOutputStream
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
@@ -44,66 +49,80 @@ internal object VoidWorkspaceArchive {
         camera: JSONObject
     ) {
         require(password.size >= 8) { "The export password must contain at least 8 characters." }
-        val zipBytes = ByteArrayOutputStream()
-        val assetIdsByUri = linkedMapOf<String, String>()
-        val preparedCards = JSONArray()
 
-        ZipOutputStream(zipBytes).use { zip ->
-            for (index in 0 until cards.length()) {
-                val original = cards.optJSONObject(index) ?: continue
-                val card = JSONObject(original.toString())
-                when (card.optString("type")) {
-                    "image" -> {
-                        val raw = card.optString("uri")
-                        val assetId = addAsset(context, zip, raw, assetIdsByUri)
-                        card.remove("uri")
-                        card.put("assetId", assetId)
-                    }
-                    "note" -> {
-                        val noteAssetId = addBytesAsset(
-                            zip,
-                            card.optString("text").toByteArray(Charsets.UTF_8)
-                        )
-                        card.remove("text")
-                        card.put("noteAssetId", noteAssetId)
-                        val oldImages = card.optJSONArray("images") ?: JSONArray()
-                        val newImages = JSONArray()
-                        for (i in 0 until oldImages.length()) {
-                            newImages.put(addAsset(context, zip, oldImages.optString(i), assetIdsByUri))
-                        }
-                        card.put("images", newImages)
-                    }
-                }
-                preparedCards.put(card)
-            }
-            val manifest = JSONObject()
-                .put("format", "rustite-void")
-                .put("version", 1)
-                .put("createdAt", System.currentTimeMillis())
-                .put("cards", preparedCards)
-                .put("nets", JSONArray(nets.toString()))
-                .put("camera", JSONObject(camera.toString()))
-            zip.putNextEntry(ZipEntry("manifest.json"))
-            zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
-            zip.finish()
-        }
-
-        val plain = zipBytes.toByteArray()
-        require(plain.size <= MAX_ARCHIVE_BYTES) { "Workspace is too large to export (256 MB limit)." }
+        // Encrypt directly while ZIP entries are produced. Keep the completed
+        // ciphertext in app-private cache until the archive is valid, so a
+        // failed export does not leave a half-written file at the destination.
+        val encryptedTemp = File.createTempFile("void-export-", ".tmp", context.cacheDir)
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, deriveKey(password, salt), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(MAGIC)
-        val encrypted = cipher.doFinal(plain)
-        destination.write(MAGIC)
-        destination.write(salt)
-        destination.write(nonce)
-        destination.write(encrypted)
-        destination.flush()
-        plain.fill(0)
-        encrypted.fill(0)
+        try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, deriveKey(password, salt), GCMParameterSpec(128, nonce))
+            cipher.updateAAD(MAGIC)
+
+            val assetIdsByUri = linkedMapOf<String, String>()
+            val preparedCards = JSONArray()
+            ZipOutputStream(
+                LimitedOutputStream(
+                    CipherOutputStream(FileOutputStream(encryptedTemp), cipher),
+                    MAX_ARCHIVE_BYTES
+                )
+            ).use { zip ->
+                for (index in 0 until cards.length()) {
+                    val original = cards.optJSONObject(index) ?: continue
+                    val card = JSONObject(original.toString())
+                    when (card.optString("type")) {
+                        "image" -> {
+                            val raw = card.optString("uri")
+                            val assetId = addAsset(context, zip, raw, assetIdsByUri)
+                            card.remove("uri")
+                            card.put("assetId", assetId)
+                        }
+                        "note" -> {
+                            val noteAssetId = addBytesAsset(
+                                zip,
+                                card.optString("text").toByteArray(Charsets.UTF_8)
+                            )
+                            card.remove("text")
+                            card.put("noteAssetId", noteAssetId)
+                            val oldImages = card.optJSONArray("images") ?: JSONArray()
+                            val newImages = JSONArray()
+                            for (i in 0 until oldImages.length()) {
+                                newImages.put(addAsset(context, zip, oldImages.optString(i), assetIdsByUri))
+                            }
+                            card.put("images", newImages)
+                        }
+                    }
+                    preparedCards.put(card)
+                }
+                val manifest = JSONObject()
+                    .put("format", "rustite-void")
+                    .put("version", 1)
+                    .put("createdAt", System.currentTimeMillis())
+                    .put("cards", preparedCards)
+                    .put("nets", JSONArray(nets.toString()))
+                    .put("camera", JSONObject(camera.toString()))
+                zip.putNextEntry(ZipEntry("manifest.json"))
+                zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+
+            // Header and ciphertext are emitted only after ZIP and GCM both
+            // finalize successfully. The wire format remains byte-for-byte
+            // structured as RVOID001 | salt | nonce | AES-GCM(ciphertext).
+            destination.write(MAGIC)
+            destination.write(salt)
+            destination.write(nonce)
+            FileInputStream(encryptedTemp).use { input ->
+                copyBounded(input, destination, MAX_ARCHIVE_BYTES + 16)
+            }
+            destination.flush()
+        } finally {
+            encryptedTemp.delete()
+            salt.fill(0)
+            nonce.fill(0)
+        }
     }
 
     fun read(context: Context, source: InputStream, password: CharArray): Workspace {
@@ -286,14 +305,12 @@ internal object VoidWorkspaceArchive {
         val uri = Uri.parse(rawUri)
         val input = context.contentResolver.openInputStream(uri)
             ?: throw IllegalArgumentException("Rustite could not read one of the workspace images.")
-        val bytes = input.use { readBounded(it, MAX_ARCHIVE_BYTES) }
-        val digest = MessageDigest.getInstance("SHA-256")
-        val id = digest.digest(ByteArray(32).also { SecureRandom().nextBytes(it) })
+        val id = MessageDigest.getInstance("SHA-256")
+            .digest(ByteArray(32).also { SecureRandom().nextBytes(it) })
             .joinToString("") { "%02x".format(it) }
         zip.putNextEntry(ZipEntry("assets/$id.bin"))
-        zip.write(bytes)
+        input.use { copyBounded(it, zip, MAX_ARCHIVE_BYTES) }
         zip.closeEntry()
-        bytes.fill(0)
         idsByUri[rawUri] = id
         return id
     }
@@ -306,6 +323,50 @@ internal object VoidWorkspaceArchive {
             SecretKeySpec(encoded, "AES").also { encoded.fill(0) }
         } finally {
             spec.clearPassword()
+        }
+    }
+
+    private class LimitedOutputStream(
+        output: OutputStream,
+        private val limit: Int
+    ) : FilterOutputStream(output) {
+        private var written = 0L
+
+        override fun write(value: Int) {
+            ensureCapacity(1)
+            out.write(value)
+            written++
+        }
+
+        override fun write(buffer: ByteArray, offset: Int, length: Int) {
+            ensureCapacity(length)
+            out.write(buffer, offset, length)
+            written += length
+        }
+
+        private fun ensureCapacity(length: Int) {
+            require(length >= 0 && written + length <= limit.toLong()) {
+                "Workspace is too large to export (256 MB limit)."
+            }
+        }
+    }
+
+    private fun copyBounded(input: InputStream, output: OutputStream, limit: Int): Long {
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        try {
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(total + count <= limit.toLong()) {
+                    "Workspace is too large to export (256 MB limit)."
+                }
+                output.write(buffer, 0, count)
+                total += count
+            }
+            return total
+        } finally {
+            buffer.fill(0)
         }
     }
 
