@@ -8,6 +8,13 @@ on:
       - "scripts/**"
       - ".github/workflows/android.yml"
       - ".github/workflows/release.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "native/**"
+      - "scripts/**"
+      - ".github/workflows/android.yml"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
@@ -18,6 +25,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate-pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, i686-linux-android, x86_64-linux-android
+      - name: Test Rust native core
+        run: cargo test --manifest-path native/rustite_core/Cargo.toml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK platform and build tools
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Build Rust JNI libraries for supported Android ABIs
+        working-directory: native/rustite_core
+        run: |
+          set -euo pipefail
+          cargo install cargo-ndk --locked
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o ../../android/app/src/main/jniLibs build --release
+      - name: Compile Android Kotlin sources
+        working-directory: android
+        run: gradle :app:compileDebugKotlin
+
   signed-apks:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
