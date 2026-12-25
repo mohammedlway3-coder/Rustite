@@ -32,6 +32,10 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
@@ -128,18 +132,37 @@ class VoidActivity : ComponentActivity() {
         window.statusBarColor = bg
         window.navigationBarColor = bg
         buildUi()
-        val cleanupBytes = RustiteStorageManager.cleanOwnedTemporaryFilesIfOverBudget(this)
-        if (cleanupBytes > 0L) recordVoidEvent("Automatic temporary-cache cleanup reclaimed ${RustiteStorageManager.formatBytes(cleanupBytes)}")
-        // Clear oversized disk cache before restoring cards so no active page is disrupted.
-        val websiteCacheBytes = RustiteStorageManager.cleanWebsiteResourceCacheIfOverBudget(this)
-        if (websiteCacheBytes > 0L) recordVoidEvent("Automatic website-resource cache cleanup reclaimed approximately ${RustiteStorageManager.formatBytes(websiteCacheBytes)}; website data was preserved")
-        restoreBoard()
-        recordVoidEvent("Void workspace opened")
-        val pendingPath = getSharedPreferences("rustite_void", MODE_PRIVATE).getString("pending_open_path", null)
-        if (!pendingPath.isNullOrBlank()) {
-            val pendingFile = java.io.File(pendingPath)
-            if (pendingFile.isFile) promptWorkspacePassword(android.net.Uri.fromFile(pendingFile), exporting = false)
-            else getSharedPreferences("rustite_void", MODE_PRIVATE).edit().remove("pending_open_path").apply()
+        // Recursive directory scans and owned-temp cleanup can be expensive on
+        // large workspaces. Keep that filesystem work off Android's UI thread.
+        lifecycleScope.launch {
+            val maintenance = withContext(Dispatchers.IO) {
+                val cleanupBytes = RustiteStorageManager.cleanOwnedTemporaryFilesIfOverBudget(this@VoidActivity)
+                val websiteCacheBytes = RustiteStorageManager.websiteResourceCacheBytes(this@VoidActivity)
+                cleanupBytes to websiteCacheBytes
+            }
+            val (cleanupBytes, measuredWebsiteCacheBytes) = maintenance
+            if (cleanupBytes > 0L) {
+                recordVoidEvent("Automatic temporary-cache cleanup reclaimed ${RustiteStorageManager.formatBytes(cleanupBytes)}")
+            }
+            // WebView cache APIs stay on the main thread. Pass the IO-thread
+            // measurement to avoid a second recursive scan here.
+            val websiteCacheBytes = RustiteStorageManager.cleanWebsiteResourceCacheIfOverBudget(
+                this@VoidActivity,
+                measuredBytesBefore = measuredWebsiteCacheBytes
+            )
+            if (websiteCacheBytes > 0L) {
+                recordVoidEvent("Automatic website-resource cache cleanup reclaimed approximately ${RustiteStorageManager.formatBytes(websiteCacheBytes)}; website data was preserved")
+            }
+            // Preserve the old ordering: cache maintenance completes before
+            // website cards are restored, so no active page is disrupted.
+            restoreBoard()
+            recordVoidEvent("Void workspace opened")
+            val pendingPath = getSharedPreferences("rustite_void", MODE_PRIVATE).getString("pending_open_path", null)
+            if (!pendingPath.isNullOrBlank()) {
+                val pendingFile = java.io.File(pendingPath)
+                if (pendingFile.isFile) promptWorkspacePassword(android.net.Uri.fromFile(pendingFile), exporting = false)
+                else getSharedPreferences("rustite_void", MODE_PRIVATE).edit().remove("pending_open_path").apply()
+            }
         }
     }
 

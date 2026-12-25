@@ -48,10 +48,16 @@ object RustiteStorageManager {
     fun websiteResourceCacheBytes(context: Context): Long =
         directoryBytes(websiteCacheDirectory(context))
 
-    fun cleanWebsiteResourceCacheIfOverBudget(context: Context, activeWebView: WebView? = null): Long {
-        val bytes = websiteResourceCacheBytes(context)
+    fun cleanWebsiteResourceCacheIfOverBudget(
+        context: Context,
+        activeWebView: WebView? = null,
+        measuredBytesBefore: Long? = null
+    ): Long {
+        // Callers may measure the cache on Dispatchers.IO, then perform the
+        // WebView operation on the main thread without repeating the disk scan.
+        val bytes = measuredBytesBefore ?: websiteResourceCacheBytes(context)
         if (bytes <= WEBSITE_CACHE_SOFT_LIMIT_BYTES) return 0L
-        clearWebsiteResourceCache(context, activeWebView)
+        clearWebsiteResourceCache(context, activeWebView, measuredBytesBefore = bytes)
         return bytes
     }
 
