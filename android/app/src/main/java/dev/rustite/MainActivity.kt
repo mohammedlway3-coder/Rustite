@@ -2504,62 +2504,143 @@ browser = RustiteGeckoBrowserView(
         expectedBytes: Long? = null
     ) {
         require(maxBytes > 0L) { "Update download size limit is invalid" }
+        require(expectedBytes == null || (expectedBytes > 0L && expectedBytes <= maxBytes)) { "Expected update size is invalid" }
         val safeUrl = validateReleaseAssetUrl(url)
-        val connection = (java.net.URL(safeUrl).openConnection() as java.net.HttpURLConnection).apply {
-            connectTimeout = 20000
-            readTimeout = 60000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Rustite-Android")
-        }
         val partial = java.io.File(destination.parentFile, destination.name + ".part")
-        partial.delete()
-        try {
-            if (connection.responseCode !in 200..299) {
-                throw java.io.IOException("Update server returned HTTP ${connection.responseCode}")
-            }
-            val finalUri = Uri.parse(connection.url.toString())
-            if (finalUri.scheme != "https" || finalUri.userInfo != null ||
-                finalUri.host?.lowercase() !in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) {
-                throw SecurityException("Update download redirected to an untrusted host")
-            }
-            val declaredLength = connection.contentLengthLong
-            if (declaredLength > maxBytes || (expectedBytes != null && declaredLength >= 0L && declaredLength != expectedBytes)) {
-                throw SecurityException("Update download size does not match its manifest")
-            }
-            partial.parentFile?.mkdirs()
-            java.io.FileOutputStream(partial).use { fileOutput ->
-                connection.inputStream.use { input ->
-                    val output = fileOutput.buffered()
-                    val buffer = ByteArray(64 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > maxBytes || (expectedBytes != null && total > expectedBytes)) {
-                            throw SecurityException("Update download exceeded its permitted size")
-                        }
-                        output.write(buffer, 0, count)
-                    }
-                    output.flush()
-                    fileOutput.fd.sync()
-                    if (expectedBytes != null && total != expectedBytes) {
-                        throw java.io.IOException("Update download ended before the expected size")
+        val resumeInfo = java.io.File(destination.parentFile, destination.name + ".part.meta")
+        partial.parentFile?.mkdirs()
+        var lastError: Exception? = null
+        var complete = false
+
+        // Keep a validated partial file between retries and app launches. GitHub release
+        // assets are immutable; Range + If-Range avoids restarting a large delta on weak Wi-Fi.
+        for (attempt in 0 until 5) {
+            var connection: java.net.HttpURLConnection? = null
+            try {
+                val saved = try { if (resumeInfo.isFile) org.json.JSONObject(resumeInfo.readText()) else org.json.JSONObject() }
+                    catch (_: Exception) { org.json.JSONObject() }
+                val expectedMarker = expectedBytes ?: -1L
+                val compatible = saved.optString("url") == safeUrl && saved.optLong("expectedBytes", -2L) == expectedMarker
+                if (!compatible || partial.length() > maxBytes || (expectedBytes != null && partial.length() > expectedBytes)) {
+                    partial.delete()
+                    resumeInfo.delete()
+                }
+                var offset = if (compatible && partial.isFile) partial.length() else 0L
+                if (expectedBytes != null && offset == expectedBytes) { complete = true; break }
+
+                connection = (java.net.URL(safeUrl).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 30000
+                    readTimeout = 90000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Rustite-Android")
+                    setRequestProperty("Accept-Encoding", "identity")
+                    if (offset > 0L) {
+                        setRequestProperty("Range", "bytes=$offset-")
+                        saved.optString("etag").takeIf { it.isNotBlank() }?.let { setRequestProperty("If-Range", it) }
+                            ?: saved.optString("lastModified").takeIf { it.isNotBlank() }?.let { setRequestProperty("If-Range", it) }
                     }
                 }
+                val status = connection.responseCode
+                val finalUri = Uri.parse(connection.url.toString())
+                if (finalUri.scheme != "https" || finalUri.userInfo != null ||
+                    finalUri.host?.lowercase() !in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) {
+                    throw SecurityException("Update download redirected to an untrusted host")
+                }
+
+                if (status == 416 && expectedBytes != null && offset == expectedBytes) { complete = true; break }
+                if (status !in 200..299) throw java.io.IOException("Update server returned HTTP $status")
+                var append = offset > 0L && status == 206
+                if (offset > 0L && status == 200) {
+                    // The server declined the range. Safely restart from byte zero.
+                    offset = 0L
+                    append = false
+                } else if (offset > 0L && status == 206) {
+                    val range = connection.getHeaderField("Content-Range").orEmpty()
+                    val match = Regex("^bytes (\\d+)-(\\d+)/(\\d+|\\*)$").matchEntire(range.trim())
+                        ?: throw java.io.IOException("Update server returned an invalid Content-Range")
+                    val rangeStart = match.groupValues[1].toLongOrNull()
+                    val rangeEnd = match.groupValues[2].toLongOrNull()
+                    if (rangeStart != offset || rangeEnd == null || rangeEnd < offset) {
+                        throw java.io.IOException("Update server resumed at an unexpected byte")
+                    }
+                    val totalText = match.groupValues[3]
+                    if (expectedBytes != null && totalText != "*" && totalText.toLongOrNull() != expectedBytes) {
+                        throw SecurityException("Resumed update has an unexpected total size")
+                    }
+                } else if (status != 200) {
+                    throw java.io.IOException("Update server did not honor the requested byte range")
+                }
+
+                val declaredLength = connection.contentLengthLong
+                val remainingLimit = maxBytes - offset
+                val remainingExpected = expectedBytes?.minus(offset)
+                if (declaredLength > remainingLimit ||
+                    (remainingExpected != null && declaredLength >= 0L && declaredLength != remainingExpected)) {
+                    throw SecurityException("Update download size does not match its manifest")
+                }
+                val currentEtag = connection.getHeaderField("ETag").orEmpty()
+                val currentModified = connection.getHeaderField("Last-Modified").orEmpty()
+                val info = org.json.JSONObject()
+                    .put("url", safeUrl)
+                    .put("expectedBytes", expectedMarker)
+                    .put("etag", currentEtag.ifBlank { saved.optString("etag") })
+                    .put("lastModified", currentModified.ifBlank { saved.optString("lastModified") })
+                val infoTemp = java.io.File(resumeInfo.parentFile, resumeInfo.name + ".tmp")
+                infoTemp.writeText(info.toString())
+                if (resumeInfo.exists()) resumeInfo.delete()
+                if (!infoTemp.renameTo(resumeInfo)) throw java.io.IOException("Could not save update resume information")
+
+                val writeOffset = if (append) offset else 0L
+                java.io.RandomAccessFile(partial, "rw").use { output ->
+                    if (!append) output.setLength(0L)
+                    output.seek(writeOffset)
+                    connection.inputStream.use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        var total = writeOffset
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            if (total > maxBytes || (expectedBytes != null && total > expectedBytes)) {
+                                throw SecurityException("Update download exceeded its permitted size")
+                            }
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                    output.fd.sync()
+                }
+                val downloaded = partial.length()
+                if (expectedBytes != null && downloaded != expectedBytes) {
+                    throw java.io.IOException("Update download is incomplete ($downloaded of $expectedBytes bytes)")
+                }
+                complete = true
+                break
+            } catch (error: SecurityException) {
+                partial.delete()
+                resumeInfo.delete()
+                throw error
+            } catch (error: Exception) {
+                lastError = error
+                if (attempt < 4) {
+                    try { Thread.sleep((1000L shl attempt).coerceAtMost(12000L)) } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw java.io.IOException("Update download was interrupted", error)
+                    }
+                }
+            } finally {
+                connection?.disconnect()
             }
-            if (destination.exists() && !destination.delete()) {
-                throw java.io.IOException("Could not replace the previous update download")
-            }
-            if (!partial.renameTo(destination)) {
-                throw java.io.IOException("Could not finalize the update download")
-            }
-        } catch (error: Exception) {
-            partial.delete()
-            throw error
-        } finally {
-            connection.disconnect()
         }
+
+        if (!complete || !partial.isFile || partial.length() <= 0L) {
+            throw java.io.IOException("Update download could not complete after retries; partial data was kept for resume.", lastError)
+        }
+        if (partial.length() > maxBytes || (expectedBytes != null && partial.length() != expectedBytes)) {
+            throw SecurityException("Final update size does not match its manifest")
+        }
+        if (destination.exists() && !destination.delete()) throw java.io.IOException("Could not replace the previous update download")
+        if (!partial.renameTo(destination)) throw java.io.IOException("Could not finalize the update download")
+        resumeInfo.delete()
     }
 
     @Suppress("DEPRECATION")
