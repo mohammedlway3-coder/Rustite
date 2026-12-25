@@ -354,17 +354,20 @@ internal object VoidWorkspaceArchive {
     private fun copyBounded(input: InputStream, output: OutputStream, limit: Int): Long {
         val buffer = ByteArray(16 * 1024)
         var total = 0L
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            require(total + count <= limit.toLong()) {
-                "Workspace is too large to export (256 MB limit)."
+        try {
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(total + count <= limit.toLong()) {
+                    "Workspace is too large to export (256 MB limit)."
+                }
+                output.write(buffer, 0, count)
+                total += count
             }
-            output.write(buffer, 0, count)
-            total += count
+            return total
+        } finally {
+            buffer.fill(0)
         }
-        buffer.fill(0)
-        return total
     }
 
     private fun readBounded(input: InputStream, limit: Int): ByteArray {
