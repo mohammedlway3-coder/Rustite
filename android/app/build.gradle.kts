@@ -24,7 +24,7 @@ android {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-            isUniversalApk = false
+            // A one-time migration release can include a universal bridge APK for older updaters.\n            isUniversalApk = providers.gradleProperty("rustiteUniversalApk").orNull?.toBoolean() ?: false
         }
     }
 
