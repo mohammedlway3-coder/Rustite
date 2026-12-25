@@ -2528,7 +2528,7 @@ browser = RustiteGeckoBrowserView(
                 var offset = if (compatible && partial.isFile) partial.length() else 0L
                 if (expectedBytes != null && offset == expectedBytes) { complete = true; break }
 
-                connection = (java.net.URL(safeUrl).openConnection() as java.net.HttpURLConnection).apply {
+                val activeConnection = (java.net.URL(safeUrl).openConnection() as java.net.HttpURLConnection).apply {
                     connectTimeout = 30000
                     readTimeout = 90000
                     instanceFollowRedirects = true
@@ -2540,14 +2540,20 @@ browser = RustiteGeckoBrowserView(
                             ?: saved.optString("lastModified").takeIf { it.isNotBlank() }?.let { setRequestProperty("If-Range", it) }
                     }
                 }
-                val status = connection.responseCode
-                val finalUri = Uri.parse(connection.url.toString())
+                connection = activeConnection
+                val status = activeConnection.responseCode
+                val finalUri = Uri.parse(activeConnection.url.toString())
                 if (finalUri.scheme != "https" || finalUri.userInfo != null ||
                     finalUri.host?.lowercase() !in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")) {
                     throw SecurityException("Update download redirected to an untrusted host")
                 }
 
-                if (status == 416 && expectedBytes != null && offset == expectedBytes) { complete = true; break }
+                if (status == 416) {
+                    if (expectedBytes != null && offset == expectedBytes) { complete = true; break }
+                    partial.delete()
+                    resumeInfo.delete()
+                    throw java.io.IOException("Update server rejected the saved byte range; restarting the download")
+                }
                 if (status !in 200..299) throw java.io.IOException("Update server returned HTTP $status")
                 var append = offset > 0L && status == 206
                 if (offset > 0L && status == 200) {
@@ -2578,8 +2584,8 @@ browser = RustiteGeckoBrowserView(
                     (remainingExpected != null && declaredLength >= 0L && declaredLength != remainingExpected)) {
                     throw SecurityException("Update download size does not match its manifest")
                 }
-                val currentEtag = connection.getHeaderField("ETag").orEmpty()
-                val currentModified = connection.getHeaderField("Last-Modified").orEmpty()
+                val currentEtag = activeConnection.getHeaderField("ETag").orEmpty()
+                val currentModified = activeConnection.getHeaderField("Last-Modified").orEmpty()
                 val info = org.json.JSONObject()
                     .put("url", safeUrl)
                     .put("expectedBytes", expectedMarker)
@@ -2594,7 +2600,7 @@ browser = RustiteGeckoBrowserView(
                 java.io.RandomAccessFile(partial, "rw").use { output ->
                     if (!append) output.setLength(0L)
                     output.seek(writeOffset)
-                    connection.inputStream.use { input ->
+                    activeConnection.inputStream.use { input ->
                         val buffer = ByteArray(64 * 1024)
                         var total = writeOffset
                         while (true) {
@@ -2789,6 +2795,17 @@ browser = RustiteGeckoBrowserView(
                             return@Thread
                         }
                     } catch (deltaError: Exception) {
+                        val resumablePart = java.io.File(
+                            java.io.File(filesDir, "updates"),
+                            "rustite-$selectedAbi.rdp.part"
+                        )
+                        if (resumablePart.isFile && resumablePart.length() > 0L &&
+                            deltaError !is SecurityException) {
+                            throw java.io.IOException(
+                                "The small update was interrupted. Download progress was saved; tap Check for updates to resume.",
+                                deltaError
+                            )
+                        }
                         recordDevError("Updater", "Delta update unavailable; falling back to the full signed APK.", deltaError)
                     }
                 }
