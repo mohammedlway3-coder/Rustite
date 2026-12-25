@@ -994,21 +994,37 @@ class VoidActivity : ComponentActivity() {
         web.isFocusableInTouchMode = true
         webViews.add(web)
         cardWebViews[id] = web
+        var refreshStartX = 0f
         var refreshStartY = 0f
-        var refreshTriggered = false
+        var refreshStartedInTopQuarter = false
+        var refreshStartedAtPageTop = false
         web.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     web.requestFocus()
+                    refreshStartX = event.rawX
                     refreshStartY = event.rawY
-                    refreshTriggered = false
+                    val cardLocation = IntArray(2)
+                    card.first.getLocationOnScreen(cardLocation)
+                    val touchYInCard = event.rawY - cardLocation[1]
+                    refreshStartedInTopQuarter =
+                        card.first.height > 0 && touchYInCard in 0f..(card.first.height * 0.25f)
+                    refreshStartedAtPageTop = !view.canScrollVertically(-1)
                 }
                 MotionEvent.ACTION_UP -> {
                     val pullDistance = event.rawY - refreshStartY
-                    if (!refreshTriggered && pullDistance > dp(90) && !view.canScrollVertically(-1)) {
-                        refreshTriggered = true
+                    val horizontalDistance = kotlin.math.abs(event.rawX - refreshStartX)
+                    val mostlyVertical = horizontalDistance <= max(dp(48).toFloat(), pullDistance * 0.5f)
+                    if (refreshStartedInTopQuarter && refreshStartedAtPageTop &&
+                        pullDistance > dp(90) && mostlyVertical && !view.canScrollVertically(-1)) {
                         view.post { (view as? WebView)?.reload() }
                     }
+                    refreshStartedInTopQuarter = false
+                    refreshStartedAtPageTop = false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    refreshStartedInTopQuarter = false
+                    refreshStartedAtPageTop = false
                 }
             }
             false
