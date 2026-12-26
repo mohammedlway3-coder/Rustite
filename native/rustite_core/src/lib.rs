@@ -122,11 +122,13 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("secret.bin"), [3_u8; 23]).unwrap();
+        fs::write(root.join("owned.bin"), [4_u8; 1]).unwrap();
         symlink(&outside, root.join("linked")).unwrap();
-        assert_eq!(directory_bytes(&root), 0);
-        assert_eq!(clean_if_over_budget(&root, None, 0), 0);
+        assert_eq!(directory_bytes(&root), 1);
+        assert_eq!(clean_if_over_budget(&root, None, 0), 1);
         assert!(outside.join("secret.bin").exists());
-        assert!(root.join("linked").exists());
+        assert!(!root.join("linked").exists());
+        assert!(root.is_dir());
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(outside).unwrap();
     }
