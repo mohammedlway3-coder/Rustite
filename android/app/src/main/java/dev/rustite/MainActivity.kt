@@ -1200,6 +1200,8 @@ browser = RustiteGeckoBrowserView(
         entries.add("Open split-screen browser" to { openSplitScreenBrowser() })
         entries.add("Floating pop-up browser" to { showFloatingBrowser() })
         entries.add("Downloads" to { showDownloads() })
+        entries.add("Send page to my devices" to { sendCurrentPageToRelay() })
+        entries.add("Rustite Relay inbox" to { showRelayInbox() })
         entries.add("Developer console" to { showDeveloperConsole() })
         entries.add("Home" to { loadHome() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
@@ -1448,12 +1450,16 @@ browser = RustiteGeckoBrowserView(
         val verify = makeButton("Resend verification email", backgroundColor, textColor, 50)
         val forgotPassword = makeButton("Forgot password?", backgroundColor, textColor, 50)
         val syncNow = makeButton("Sync tabs, bookmarks & settings", accentColor, Color.WHITE, 50)
+        val relaySend = makeButton("Send current page to my devices", backgroundColor, textColor, 50)
+        val relayInbox = makeButton("Open Rustite Relay inbox", backgroundColor, textColor, 50)
         val signOut = makeButton("Sign out", backgroundColor, textColor, 50)
         authButtons.addView(register, LinearLayout.LayoutParams(-1, dp(50)))
         authButtons.addView(signIn, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         authButtons.addView(forgotPassword, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         authButtons.addView(verify, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         authButtons.addView(syncNow, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        authButtons.addView(relaySend, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        authButtons.addView(relayInbox, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         authButtons.addView(signOut, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         card.addView(authButtons)
         screen.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
@@ -1476,6 +1482,10 @@ browser = RustiteGeckoBrowserView(
             forgotPassword.isEnabled = user == null
             verify.isEnabled = user != null && !user.isEmailVerified
             signOut.isEnabled = user != null
+            relaySend.isEnabled = user != null && user.isEmailVerified
+            relayInbox.isEnabled = user != null && user.isEmailVerified
+            relaySend.alpha = if (relaySend.isEnabled) 1f else 0.45f
+            relayInbox.alpha = if (relayInbox.isEnabled) 1f else 0.45f
             register.alpha = if (register.isEnabled) 1f else 0.45f
             signIn.alpha = if (signIn.isEnabled) 1f else 0.45f
             forgotPassword.alpha = if (forgotPassword.isEnabled) 1f else 0.45f
@@ -1559,6 +1569,8 @@ browser = RustiteGeckoBrowserView(
             }
         }
         syncNow.setOnClickListener { showCloudSyncChoices() }
+        relaySend.setOnClickListener { restoreBrowserScreen(); sendCurrentPageToRelay() }
+        relayInbox.setOnClickListener { showRelayInbox() }
         signOut.setOnClickListener {
             cloudSyncEnabled = false
             authOrExplain()?.signOut()
@@ -1567,7 +1579,7 @@ browser = RustiteGeckoBrowserView(
 
         }
         val note = TextView(this).apply {
-            text = "Sign-in is optional. Sync requires Firestore to be enabled in Firebase. Rustite does not use Google account linking. Website passwords are stored separately in the encrypted on-device Password Manager."
+            text = "Sign-in is optional. Sync requires Firestore to be enabled in Firebase. Rustite Relay sends pages to the inbox shared by your own signed-in devices. Website passwords are stored separately in the encrypted on-device Password Manager."
             textSize = 12f; setTextColor(mutedColor); setLineSpacing(dp(4).toFloat(), 1f)
             setPadding(dp(4), dp(16), dp(4), 0)
         }
@@ -1806,6 +1818,116 @@ browser = RustiteGeckoBrowserView(
             }
             .setNegativeButton("Done", null)
             .show()
+    }
+
+
+    /**
+     * Rustite Relay shares page links with the owner's other signed-in devices.
+     * The inbox is private to the Firebase account and is never publicly listed.
+     */
+    private fun relayInboxCollection() =
+        com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            .collection("rustiteUsers")
+            .document(com.google.firebase.auth.FirebaseAuth.getInstance().currentUser!!.uid)
+            .collection("relayInbox")
+
+    private fun sendCurrentPageToRelay() {
+        val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
+        if (user == null || !user.isEmailVerified) {
+            Toast.makeText(this, "Sign in and verify your email to use Rustite Relay.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val url = browser.url.orEmpty()
+        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            Toast.makeText(this, "Open a website before sending it to your devices.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val title = tabs.getOrNull(activeTab)?.title?.take(160)?.ifBlank { url } ?: url
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Send to your devices?")
+            .setMessage("$title\n\nThis page link will appear in the Rustite Relay inbox on devices signed in to ${user.email ?: "this account"}.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Send page") { _, _ ->
+                val payload = hashMapOf<String, Any>(
+                    "title" to title,
+                    "url" to url.take(2048),
+                    "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                )
+                try {
+                    relayInboxCollection().add(payload)
+                        .addOnSuccessListener {
+                            Toast.makeText(this, "Sent to your Rustite Relay inbox.", Toast.LENGTH_LONG).show()
+                        }
+                        .addOnFailureListener { error ->
+                            recordDevError("Rustite Relay", "Could not send page to the account inbox.", error)
+                            Toast.makeText(this, "Relay send failed. Check your connection and Firestore rules.", Toast.LENGTH_LONG).show()
+                        }
+                } catch (error: Exception) {
+                    recordDevError("Rustite Relay", "Relay is unavailable.", error)
+                    Toast.makeText(this, "Rustite Relay is unavailable right now.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .show()
+    }
+
+    private fun showRelayInbox() {
+        val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
+        if (user == null || !user.isEmailVerified) {
+            Toast.makeText(this, "Sign in and verify your email to open Rustite Relay.", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            relayInboxCollection()
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(50)
+                .get()
+                .addOnSuccessListener { snapshot ->
+                    val items = snapshot.documents
+                    if (items.isEmpty()) {
+                        Toast.makeText(this, "Your Relay inbox is empty. Send a page from another device first.", Toast.LENGTH_LONG).show()
+                        return@addOnSuccessListener
+                    }
+                    val labels = items.map { document ->
+                        val title = document.getString("title").orEmpty().ifBlank { "Saved page" }
+                        val url = document.getString("url").orEmpty()
+                        val host = try { Uri.parse(url).host.orEmpty() } catch (_: Exception) { "" }
+                        if (host.isBlank()) title else "$title\n$host"
+                    }.toTypedArray()
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("RUSTITE RELAY · ${items.size} PAGES")
+                        .setItems(labels) { _, index ->
+                            val item = items[index]
+                            val url = item.getString("url").orEmpty()
+                            val actions = arrayOf("Open page", "Remove from inbox")
+                            android.app.AlertDialog.Builder(this)
+                                .setTitle(item.getString("title") ?: "Relayed page")
+                                .setItems(actions) { _, action ->
+                                    if (action == 0) {
+                                        restoreBrowserScreen()
+                                        if (url.startsWith("https://") || url.startsWith("http://")) navigate(url)
+                                        else Toast.makeText(this, "This Relay item has an invalid link.", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        item.reference.delete()
+                                            .addOnSuccessListener { Toast.makeText(this, "Removed from Relay inbox on your devices.", Toast.LENGTH_SHORT).show() }
+                                            .addOnFailureListener {
+                                                Toast.makeText(this, "Could not remove this Relay item.", Toast.LENGTH_LONG).show()
+                                            }
+                                    }
+                                }
+                                .setNegativeButton("Back", null)
+                                .show()
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                }
+                .addOnFailureListener { error ->
+                    recordDevError("Rustite Relay", "Could not load Relay inbox.", error)
+                    Toast.makeText(this, "Could not load Relay inbox. Check your connection and Firestore rules.", Toast.LENGTH_LONG).show()
+                }
+        } catch (error: Exception) {
+            recordDevError("Rustite Relay", "Relay inbox is unavailable.", error)
+            Toast.makeText(this, "Rustite Relay is unavailable right now.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showCloudSyncChoices() {

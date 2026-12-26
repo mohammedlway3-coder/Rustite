@@ -6,6 +6,23 @@ service cloud.firestore {
         && request.auth.uid == userId
         && request.auth.token.email_verified == true;
     }
+    match /rustiteUsers/{userId}/relayInbox/{itemId} {
+      function isOwner() {
+        return request.auth != null
+          && request.auth.uid == userId
+          && request.auth.token.email_verified == true;
+      }
+      allow read, delete: if isOwner();
+      allow create: if isOwner()
+        && request.resource.data.keys().hasOnly(['title', 'url', 'createdAt'])
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 160
+        && request.resource.data.url is string
+        && request.resource.data.url.size() <= 2048
+        && request.resource.data.url.matches('https?://.*')
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+    }
     // Password reset challenges are managed only by trusted Cloud Functions.
     match /passwordResetChallenges/{challengeId} {
       allow read, write: if false;
