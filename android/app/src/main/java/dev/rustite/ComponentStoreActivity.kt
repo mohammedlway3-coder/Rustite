@@ -414,28 +414,55 @@ class ComponentStoreActivity : ComponentActivity() {
             return
         }
         status.text = "Preparing secure COMMS-O1 account handoff…"
-        com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
-            .getHttpsCallable("createCommsO1ExchangeCode")
-            .call(mapOf("componentId" to "dev.rustite.comms-o1"))
-            .addOnSuccessListener { result ->
-                val payload = result.getData() as? Map<*, *>
-                val code = payload?.get("code") as? String
-                if (code.isNullOrBlank()) {
-                    status.text = "Rustite could not create the COMMS-O1 sign-in handoff."
+        user.getIdToken(false)
+            .addOnSuccessListener { tokenResult ->
+                val idToken = tokenResult.token
+                if (idToken.isNullOrBlank()) {
+                    status.text = "Rustite could not obtain a Firebase session."
                     return@addOnSuccessListener
                 }
-                launch.putExtra("dev.rustite.browser.COMMS_O1_EXCHANGE_CODE", code)
-                launch.putExtra("dev.rustite.browser.COMMS_O1_COMPONENT_ID", "dev.rustite.comms-o1")
-                status.text = "Opening COMMS-O1…"
-                try {
-                    startActivity(launch)
-                } catch (error: Exception) {
-                    status.text = "Could not open COMMS-O1: ${error.message ?: "unknown error"}"
+                lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val connection = (URL("$IDENTITY_WORKER_URL/identity/create").openConnection() as HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                connectTimeout = 15000
+                                readTimeout = 15000
+                                doOutput = true
+                                setRequestProperty("Authorization", "Bearer $idToken")
+                                setRequestProperty("Content-Type", "application/json")
+                                setRequestProperty("Accept", "application/json")
+                            }
+                            val payload = JSONObject().put("componentId", COMPONENT_ID).toString()
+                            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                            val responseCode = connection.responseCode
+                            val responseText = (if (responseCode in 200..299) connection.inputStream else connection.errorStream)
+                                ?.bufferedReader()?.use { it.readText() } ?: ""
+                            connection.disconnect()
+                            require(responseCode in 200..299) {
+                                "Identity service rejected the request (HTTP $responseCode)"
+                            }
+                            val response = JSONObject(responseText)
+                            response.getString("code")
+                        }
+                    }
+                    result.onSuccess { code ->
+                        launch.putExtra("dev.rustite.browser.COMMS_O1_EXCHANGE_CODE", code)
+                        launch.putExtra("dev.rustite.browser.COMMS_O1_COMPONENT_ID", COMPONENT_ID)
+                        status.text = "Opening COMMS-O1…"
+                        try {
+                            startActivity(launch)
+                        } catch (error: Exception) {
+                            status.text = "Could not open COMMS-O1: ${error.message ?: "unknown error"}"
+                        }
+                    }.onFailure { error ->
+                        status.text = "COMMS-O1 sign-in handoff failed: ${error.localizedMessage ?: "try again"}"
+                        Toast.makeText(this@ComponentStoreActivity, status.text, Toast.LENGTH_LONG).show()
+                    }
                 }
             }
             .addOnFailureListener { error ->
-                status.text = "COMMS-O1 sign-in handoff failed: ${error.localizedMessage ?: "try again"}"
-                Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+                status.text = "Could not obtain Rustite's Firebase session: ${error.localizedMessage ?: "try again"}"
             }
     }
 
@@ -507,6 +534,7 @@ class ComponentStoreActivity : ComponentActivity() {
 
     companion object {
         private const val COMPONENT_ID = "dev.rustite.comms-o1"
+        private const val IDENTITY_WORKER_URL = "https://comms-o1-signaling.mohammedlway3.workers.dev"
         private const val EXPECTED_PACKAGE = "org.comms.o1"
         private const val KEY_ID = "rustite-component-2026-01"
         private const val PINNED_PUBLIC_KEY = "MCowBQYDK2VwAyEA32kxA4nrJq21TtZadTn4LdcKp6kBLm9d0QlcJWmtiH8="
