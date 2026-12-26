@@ -1714,13 +1714,98 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun showBookmarks() {
-        val list = try { org.json.JSONArray(prefs.getString("bookmarks", "[]")) } catch (_: Exception) { org.json.JSONArray() }
-        if (list.length() == 0) { Toast.makeText(this, "No saved bookmarks yet.", Toast.LENGTH_SHORT).show(); return }
-        val titles = Array(list.length()) { i -> list.optJSONObject(i)?.optString("title", "Saved page") ?: "Saved page" }
-        android.app.AlertDialog.Builder(this).setTitle("Rustite bookmarks").setItems(titles) { _, index ->
-            val url = list.optJSONObject(index)?.optString("url").orEmpty()
-            if (url.startsWith("https://") || url.startsWith("http://")) navigate(url)
-        }.setNegativeButton("Close", null).show()
+        val list = try {
+            org.json.JSONArray(prefs.getString("bookmarks", "[]"))
+        } catch (_: Exception) {
+            org.json.JSONArray()
+        }
+        if (list.length() == 0) {
+            Toast.makeText(this, "No saved bookmarks yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val titles = Array(list.length()) { index ->
+            val item = list.optJSONObject(index)
+            item?.optString("title")?.takeIf { it.isNotBlank() } ?: item?.optString("url") ?: "Saved page"
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Bookmarks · ${list.length()}")
+            .setItems(titles) { parentDialog, index ->
+                val item = list.optJSONObject(index) ?: return@setItems
+                val url = item.optString("url")
+                val title = item.optString("title", "Saved page")
+                val actions = arrayOf("Open", "Rename", "Share", "Delete")
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setItems(actions) { _, action ->
+                        when (action) {
+                            0 -> {
+                                if (url.startsWith("https://") || url.startsWith("http://")) navigate(url)
+                                else Toast.makeText(this, "This bookmark has an invalid address.", Toast.LENGTH_SHORT).show()
+                            }
+                            1 -> {
+                                val input = EditText(this).apply {
+                                    setSingleLine(true)
+                                    setText(title)
+                                    selectAll()
+                                    hint = "Bookmark name"
+                                }
+                                android.app.AlertDialog.Builder(this)
+                                    .setTitle("Rename bookmark")
+                                    .setView(input)
+                                    .setNegativeButton("Cancel", null)
+                                    .setPositiveButton("Save") { _, _ ->
+                                        val updatedTitle = input.text.toString().trim().take(80)
+                                        if (updatedTitle.isBlank()) {
+                                            Toast.makeText(this, "Bookmark name cannot be empty.", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            item.put("title", updatedTitle)
+                                            prefs.edit().putString("bookmarks", list.toString()).apply()
+                                            if (cloudSyncEnabled) scheduleCloudSync()
+                                            Toast.makeText(this, "Bookmark renamed.", Toast.LENGTH_SHORT).show()
+                                            parentDialog.dismiss()
+                                            showBookmarks()
+                                        }
+                                    }
+                                    .show()
+                            }
+                            2 -> {
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, title)
+                                    putExtra(Intent.EXTRA_TEXT, url)
+                                }
+                                startActivity(Intent.createChooser(share, "Share bookmark"))
+                            }
+                            3 -> {
+                                android.app.AlertDialog.Builder(this)
+                                    .setTitle("Delete bookmark?")
+                                    .setMessage(title)
+                                    .setNegativeButton("Cancel", null)
+                                    .setPositiveButton("Delete") { _, _ ->
+                                        val updated = org.json.JSONArray()
+                                        for (i in 0 until list.length()) {
+                                            if (i != index) updated.put(list.get(i))
+                                        }
+                                        prefs.edit().putString("bookmarks", updated.toString()).apply()
+                                        if (cloudSyncEnabled) scheduleCloudSync()
+                                        Toast.makeText(this, "Bookmark deleted.", Toast.LENGTH_SHORT).show()
+                                        parentDialog.dismiss()
+                                        if (updated.length() == 0) {
+                                            Toast.makeText(this, "No saved bookmarks left.", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            showBookmarks()
+                                        }
+                                    }
+                                    .show()
+                            }
+                        }
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+            .setNegativeButton("Done", null)
+            .show()
     }
 
     private fun showCloudSyncChoices() {
