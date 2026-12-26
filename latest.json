@@ -1,0 +1,63 @@
+{
+  "versionName": "1.2.2",
+  "versionCode": 547,
+  "commit": "7a3faa893137d98900e97f0fe0c2ab5ecf07c453",
+  "apks": {
+    "arm64-v8a": {
+      "apkUrl": "https://github.com/mohammedlway3-coder/Rustite/releases/download/rustite-547/rustite-arm64-v8a.apk",
+      "sha256": "a219350686af1687bada767718f79343bd1008401b46b4cc682dd0b088030c7f",
+      "sizeBytes": 208488894,
+      "delta": {
+        "deltaUrl": "https://github.com/mohammedlway3-coder/Rustite/releases/download/rustite-547/rustite-arm64-v8a.rdp",
+        "deltaSha256": "01f16768125d349511bdeca0be1f0b70e6467e201f84f1369eed051f18ce91ab",
+        "fromVersionCode": 543,
+        "toVersionCode": 547,
+        "abi": "arm64-v8a",
+        "fromSha256": "71085e3dcf09c91bffa4a8a9ad435951ce903b02fa0c9cd2bc40f94527e8e89b",
+        "sizeBytes": 3645090
+      }
+    },
+    "armeabi-v7a": {
+      "apkUrl": "https://github.com/mohammedlway3-coder/Rustite/releases/download/rustite-547/rustite-armeabi-v7a.apk",
+      "sha256": "f814ba1952d9bed0608f2a807bef017cd5bb876adf28b808cc32f3bdf9df24df",
+      "sizeBytes": 167038038,
+      "delta": {
+        "deltaUrl": "https://github.com/mohammedlway3-coder/Rustite/releases/download/rustite-547/rustite-armeabi-v7a.rdp",
+        "deltaSha256": "85d3f617f5806a0761fc08f32f5ddbebf7a7feb4ac40f09d2af3a82613046bb5",
+        "fromVersionCode": 543,
+        "toVersionCode": 547,
+        "abi": "armeabi-v7a",
+        "fromSha256": "573348bcb0bacbc09e6025c41f9c5e367247b3902f7b11c316fa6b110c07d087",
+        "sizeBytes": 3615721
+      }
+    },
+    "x86": {
+      "apkUrl": "https://github.com/mohammedlway3-coder/Rustite/releases/download/rustite-547/rustite-x86.apk",
+      "sha256": "c4b7867b92e469e2d03618c4a1e4ddd346193bba56b9fb11a963621cb836ed60",
+      "sizeBytes": 25452032,
+      "delta": {
+        "deltaUrl": "https://github.com/mohammedlway3-coder/Rustite/releases/download/rustite-547/rustite-x86.rdp",
+        "deltaSha256": "95bf1c8308d98117c35a604a45f4b2df007afac60bdeed62637a0201e8005841",
+        "fromVersionCode": 543,
+        "toVersionCode": 547,
+        "abi": "x86",
+        "fromSha256": "c00bb77dae58190d6a19928efb55856a2f7d7a4dddefbd325218c552a3452e46",
+        "sizeBytes": 18819452
+      }
+    },
+    "x86_64": {
+      "apkUrl": "https://github.com/mohammedlway3-coder/Rustite/releases/download/rustite-547/rustite-x86_64.apk",
+      "sha256": "74e6bdbe31701a7beb7ea8c410d5571b51f74f8ba07e4c853babe875c7f169be",
+      "sizeBytes": 227973302,
+      "delta": {
+        "deltaUrl": "https://github.com/mohammedlway3-coder/Rustite/releases/download/rustite-547/rustite-x86_64.rdp",
+        "deltaSha256": "bd3de9d082ac878c5c8f36471f2dc6cc51353e53c90f57a6563247cfb88221d4",
+        "fromVersionCode": 543,
+        "toVersionCode": 547,
+        "abi": "x86_64",
+        "fromSha256": "1faf66420fa8dcce7082e9a719556df8fe8a074f5bf5527262fe16f3f46fdc9d",
+        "sizeBytes": 3640745
+      }
+    }
+  }
+}
