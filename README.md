@@ -8,6 +8,20 @@ This is an independent, actively developed project. It is built for Android phon
 
 ## What is Rustite?
 
+## The Rustite ecosystem (planned)
+
+Rustite is being designed as a platform that users can expand with independently versioned components. The long-term direction is a built-in Store/Downloader where users can discover optional tools such as COMMS-O1 without every feature having to ship inside the browser APK.
+
+This is a **planned direction, not a currently available Store or add-on installer**. Android installation rules shape the design:
+
+- Web-based components can be hosted by Rustite in a restricted environment with explicit capabilities.
+- Native Android components must be distributed as separately signed APKs and installed through Android's system installer with the user's approval.
+- The first installation of a companion APK needs its full APK. Later updates may use a delta only when the installed base version and hash match.
+- Rustite will verify signed component metadata, artifact hashes, package identity, compatibility, and declared permissions before offering installation.
+- Components will have independent versions and release channels. They will not be allowed to silently load arbitrary executable code into Rustite.
+
+The current architecture proposal and manifest contract are documented in [docs/ECOSYSTEM_ARCHITECTURE.md](docs/ECOSYSTEM_ARCHITECTURE.md). The component manifest schema is in [docs/components/manifest.schema.json](docs/components/manifest.schema.json).
+
 Rustite has two connected experiences:
 
 - **Browser:** a tabbed web browser powered by Mozilla GeckoView.
