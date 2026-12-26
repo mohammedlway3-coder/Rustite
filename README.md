@@ -72,16 +72,24 @@ Useful things to test and report:
 
 ### How to report a useful bug
 
-Please open a [GitHub Issue](https://github.com/mohammedlway3-coder/Rustite/issues) and include:
+Please open a [GitHub Issue](https://github.com/mohammedlway3-coder/Rustite/issues) and include as much of the following as you can. You do not need to know which browser engine is responsible.
 
-- Rustite version/build number.
-- Android version and device model.
-- Steps to reproduce the problem.
-- What you expected to happen and what actually happened.
-- Screenshots or a short screen recording, if they help.
-- Whether the problem happens every time or only occasionally.
+- **Rustite version/build number:**
+- **Android version:**
+- **Device model:**
+- **Where did it happen?** Regular browser tab / Void website card / Both / Not sure
+- **Website or page:** Include the URL if it is safe to share.
+- **What were you trying to do?**
+- **Steps to reproduce:** List the actions that lead to the problem.
+- **Expected result:** What did you think would happen?
+- **Actual result:** What happened instead?
+- **If it involved signing in:** Where did you start the sign-in flow, and where did you end up afterward? For example, did it return to the original page, open another page, show an error, or fail to return to the app?
+- **Frequency:** Every time / Sometimes / Happened once
+- **Evidence:** Screenshot, screen recording, or relevant error message, if available.
 
-For website compatibility reports, include the affected site URL if it is safe to share. **Never post passwords, authentication tokens, private browsing data, or personal information.** For security-sensitive findings, avoid publishing exploit details in a public issue; contact the maintainer privately through GitHub first.
+If you know which engine was involved, you can mention it, but please do not spend time trying to identify it. The location (regular tab or Void card) is the useful detail.
+
+**Privacy:** Never post passwords, authentication tokens, session cookies, private browsing data, or personal information. Redact sensitive details from screenshots and recordings. For security-sensitive findings, avoid publishing exploit details in a public issue; contact the maintainer privately through GitHub first.
 
 Blunt technical feedback is welcome. Specific, reproducible criticism is much more useful than a general “it is broken”.
 
