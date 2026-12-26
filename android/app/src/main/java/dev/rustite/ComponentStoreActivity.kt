@@ -418,7 +418,7 @@ class ComponentStoreActivity : ComponentActivity() {
             .getHttpsCallable("createCommsO1ExchangeCode")
             .call(mapOf("componentId" to "dev.rustite.comms-o1"))
             .addOnSuccessListener { result ->
-                val payload = result.data as? Map<*, *>
+                val payload = result.getData() as? Map<*, *>
                 val code = payload?.get("code") as? String
                 if (code.isNullOrBlank()) {
                     status.text = "Rustite could not create the COMMS-O1 sign-in handoff."
