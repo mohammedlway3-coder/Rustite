@@ -18,6 +18,7 @@ Rustite has two connected experiences:
 - Tabbed browsing, side-tab visibility controls, and recently closed-tab restoration.
 - Browser windows, split-screen browsing, and a floating pop-up browser.
 - Downloads.
+- Rustite Relay: send a page link to the inbox shared by your own signed-in devices, then open or remove it on another device.
 - Developer console and keyboard shortcuts.
 - Address/search navigation and the usual browser navigation controls.
 - Built-in update delivery for supported device architectures.
@@ -53,6 +54,7 @@ Choose the APK matching your device's ABI. If you are unsure which one your devi
 
 - Android 8.0 (API 26) or newer.
 - Internet access for normal browsing and online features.
+- A verified Rustite email account and Firestore access for cloud sync and Rustite Relay. Relay currently sends links between devices signed in to the same account; it does not send pages to other users.
 
 Rustite is not currently documented as a Google Play release. Install APKs only if you are comfortable testing software from GitHub Releases, and review Android's install confirmation before proceeding.
 
