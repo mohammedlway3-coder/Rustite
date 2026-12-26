@@ -226,15 +226,15 @@ class ComponentStoreActivity : ComponentActivity() {
         val out = StringBuilder(value.length + 2).append('"')
         for (character in value) {
             when (character) {
-                '"' -> out.append('\\\\').append('"')
-                '\\\\' -> out.append('\\\\').append('\\\\')
-                '\\b' -> out.append('\\\\').append('b')
-                '\\u000C' -> out.append('\\\\').append('f')
-                '\\n' -> out.append('\\\\').append('n')
-                '\\r' -> out.append('\\\\').append('r')
-                '\\t' -> out.append('\\\\').append('t')
+                '"' -> out.append('\\').append('"')
+                '\\' -> out.append('\\').append('\\')
+                '\b' -> out.append('\\').append('b')
+                '\u000C' -> out.append('\\').append('f')
+                '\n' -> out.append('\\').append('n')
+                '\r' -> out.append('\\').append('r')
+                '\t' -> out.append('\\').append('t')
                 else -> if (character.code < 0x20) {
-                    out.append('\\\\').append('u')
+                    out.append('\\').append('u')
                     out.append(character.code.toString(16).padStart(4, '0'))
                 } else {
                     out.append(character)
