@@ -399,8 +399,44 @@ class ComponentStoreActivity : ComponentActivity() {
 
     private fun openInstalled(packageName: String) {
         val launch = packageManager.getLaunchIntentForPackage(packageName)
-        if (launch == null) status.text = "COMMS-O1 is installed but has no launch activity."
-        else startActivity(launch)
+        if (launch == null) {
+            status.text = "COMMS-O1 is installed but has no launch activity."
+            return
+        }
+        if (packageName != "org.comms.o1") {
+            startActivity(launch)
+            return
+        }
+        val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+        if (user == null || !user.isEmailVerified) {
+            status.text = "Sign in to Rustite and verify your email before opening COMMS-O1."
+            Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+            return
+        }
+        status.text = "Preparing secure COMMS-O1 account handoff…"
+        com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+            .getHttpsCallable("createCommsO1ExchangeCode")
+            .call(mapOf("componentId" to "dev.rustite.comms-o1"))
+            .addOnSuccessListener { result ->
+                val payload = result.data as? Map<*, *>
+                val code = payload?.get("code") as? String
+                if (code.isNullOrBlank()) {
+                    status.text = "Rustite could not create the COMMS-O1 sign-in handoff."
+                    return@addOnSuccessListener
+                }
+                launch.putExtra("dev.rustite.browser.COMMS_O1_EXCHANGE_CODE", code)
+                launch.putExtra("dev.rustite.browser.COMMS_O1_COMPONENT_ID", "dev.rustite.comms-o1")
+                status.text = "Opening COMMS-O1…"
+                try {
+                    startActivity(launch)
+                } catch (error: Exception) {
+                    status.text = "Could not open COMMS-O1: ${error.message ?: "unknown error"}"
+                }
+            }
+            .addOnFailureListener { error ->
+                status.text = "COMMS-O1 sign-in handoff failed: ${error.localizedMessage ?: "try again"}"
+                Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+            }
     }
 
     private fun httpsGet(rawUrl: String, maxBytes: Long): ByteArray {
