@@ -53,7 +53,8 @@ android {
 
 
 dependencies {
-    implementation("org.mozilla.geckoview:geckoview:$geckoviewVersion")\n    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
+    implementation("org.mozilla.geckoview:geckoview:$geckoviewVersion")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
 
     implementation(platform("com.google.firebase:firebase-bom:33.9.0"))
     implementation("com.google.firebase:firebase-auth")
