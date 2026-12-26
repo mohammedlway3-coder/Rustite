@@ -1,9 +1,6 @@
 package dev.rustite
 
-/**
- * Optional Rust-backed filesystem scanner. The Kotlin implementation remains the
- * fallback so unsupported devices or debug builds without JNI binaries still work.
- */
+/** Optional Rust-backed filesystem operations with Kotlin fallbacks. */
 internal object RustiteNative {
     val available: Boolean = try {
         System.loadLibrary("rustite_native")
@@ -15,4 +12,10 @@ internal object RustiteNative {
     }
 
     external fun directoryBytesNative(path: String): Long
+
+    external fun cleanDirectoriesIfOverBudgetNative(
+        firstPath: String,
+        secondPath: String,
+        limitBytes: Long
+    ): Long
 }
