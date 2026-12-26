@@ -1,17 +1,11 @@
 package dev.rustite
 
 import android.content.Context
+import android.webkit.WebView
 import java.io.File
 import java.nio.file.Files
-import android.webkit.WebView
 
-/**
- * Conservative cache accounting for Rustite.
- *
- * Only files under the Rustite-owned "rustite_tmp" cache subdirectory are eligible
- * for automatic deletion. Website databases, cookies, app files, downloads, and
- * workspace state are deliberately outside this cleaner's deletion scope.
- */
+/** Conservative cache accounting. Only Rustite-owned rustite_tmp files are auto-deleted. */
 object RustiteStorageManager {
     data class Report(
         val internalCacheBytes: Long,
@@ -35,10 +29,27 @@ object RustiteStorageManager {
     }
 
     fun cleanOwnedTemporaryFilesIfOverBudget(context: Context): Long {
-        // Startup only scans Rustite's own temp namespace, not the entire WebView cache.
-        val internal = directoryBytes(File(context.cacheDir, TEMP_DIRECTORY))
-        val external = directoryBytes(context.externalCacheDir?.let { File(it, TEMP_DIRECTORY) })
-        if (internal + external <= OWNED_TEMP_SOFT_LIMIT_BYTES) return 0L
+        val internal = File(context.cacheDir, TEMP_DIRECTORY)
+        val external = context.externalCacheDir?.let { File(it, TEMP_DIRECTORY) }
+
+        // One native call checks the combined budget and cleans only if it is exceeded.
+        if (RustiteNative.available) {
+            try {
+                return RustiteNative.cleanDirectoriesIfOverBudgetNative(
+                    internal.absolutePath,
+                    external?.absolutePath.orEmpty(),
+                    OWNED_TEMP_SOFT_LIMIT_BYTES
+                ).coerceAtLeast(0L)
+            } catch (_: UnsatisfiedLinkError) {
+                // Keep the Kotlin fallback for devices/builds without the native entry point.
+            } catch (_: SecurityException) {
+                // Keep the Kotlin fallback if filesystem access is restricted.
+            }
+        }
+
+        val internalBytes = directoryBytes(internal)
+        val externalBytes = directoryBytes(external)
+        if (internalBytes + externalBytes <= OWNED_TEMP_SOFT_LIMIT_BYTES) return 0L
         return cleanOwnedTemporaryFiles(context)
     }
 
@@ -53,8 +64,6 @@ object RustiteStorageManager {
         activeWebView: WebView? = null,
         measuredBytesBefore: Long? = null
     ): Long {
-        // Callers may measure the cache on Dispatchers.IO, then perform the
-        // WebView operation on the main thread without repeating the disk scan.
         val bytes = measuredBytesBefore ?: websiteResourceCacheBytes(context)
         if (bytes <= WEBSITE_CACHE_SOFT_LIMIT_BYTES) return 0L
         clearWebsiteResourceCache(context, activeWebView, measuredBytesBefore = bytes)
@@ -66,8 +75,6 @@ object RustiteStorageManager {
         activeWebView: WebView? = null,
         measuredBytesBefore: Long? = null
     ): Long {
-        // The optional measurement lets callers perform recursive directory
-        // accounting on a worker thread while keeping WebView.clearCache on main.
         val bytesBefore = measuredBytesBefore ?: websiteResourceCacheBytes(context)
         val cleaner = activeWebView ?: WebView(context)
         try {
@@ -122,7 +129,6 @@ object RustiteStorageManager {
         if (Files.isSymbolicLink(directory.toPath()) || !directory.isDirectory) return
         directory.listFiles()?.forEach { child ->
             if (Files.isSymbolicLink(child.toPath())) {
-                // Delete the link itself, never traverse its target.
                 child.delete()
             } else if (child.isDirectory) {
                 deleteChildrenWithoutFollowingLinks(child)
