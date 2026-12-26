@@ -19,6 +19,56 @@ const SEND_WINDOW_MS = 60 * 60 * 1000;
 const MAX_SENDS_PER_WINDOW = 3;
 const MAX_VERIFY_ATTEMPTS = 5;
 
+const COMMS_COMPONENT_ID = "dev.rustite.comms-o1";
+const COMMS_EXCHANGE_TTL_MS = 90 * 1000;
+
+exports.createCommsO1ExchangeCode = onCall(
+  { region: REGION },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in to Rustite before opening COMMS-O1.");
+    if (request.auth.token.email_verified !== true) throw new HttpsError("permission-denied", "Verify your Rustite account email before using COMMS-O1.");
+    if (request.data?.componentId !== COMMS_COMPONENT_ID) throw new HttpsError("invalid-argument", "Unsupported component.");
+
+    const code = crypto.randomBytes(32).toString("base64url");
+    const codeHash = crypto.createHash("sha256").update(code).digest("hex");
+    const expiresAtMs = Date.now() + COMMS_EXCHANGE_TTL_MS;
+    await getFirestore().collection("commsO1ExchangeCodes").doc(codeHash).create({
+      uid: request.auth.uid,
+      componentId: COMMS_COMPONENT_ID,
+      createdAt: FieldValue.serverTimestamp(),
+      expiresAt: Timestamp.fromMillis(expiresAtMs),
+      used: false
+    });
+    return { code, componentId: COMMS_COMPONENT_ID, expiresAtMs };
+  }
+);
+
+exports.redeemCommsO1ExchangeCode = onCall(
+  { region: REGION },
+  async (request) => {
+    const code = typeof request.data?.code === "string" ? request.data.code : "";
+    if (!/^[A-Za-z0-9_-]{40,50}$/.test(code) || request.data?.componentId !== COMMS_COMPONENT_ID) {
+      throw new HttpsError("invalid-argument", "The sign-in handoff is invalid or expired.");
+    }
+    const codeHash = crypto.createHash("sha256").update(code).digest("hex");
+    const db = getFirestore();
+    const ref = db.collection("commsO1ExchangeCodes").doc(codeHash);
+    const uid = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return null;
+      const data = snap.data();
+      const expiry = data.expiresAt?.toMillis?.() ?? 0;
+      if (data.used !== false || data.componentId !== COMMS_COMPONENT_ID ||
+          typeof data.uid !== "string" || expiry <= Date.now()) return null;
+      tx.update(ref, { used: true, usedAt: FieldValue.serverTimestamp() });
+      return data.uid;
+    });
+    if (!uid) throw new HttpsError("permission-denied", "The sign-in handoff is invalid, expired, or already used.");
+    const customToken = await getAuth().createCustomToken(uid, { rustiteComponentId: COMMS_COMPONENT_ID });
+    return { customToken, uid, componentId: COMMS_COMPONENT_ID };
+  }
+);
+
 function normalizeEmail(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
