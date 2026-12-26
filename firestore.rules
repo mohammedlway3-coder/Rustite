@@ -24,6 +24,10 @@ service cloud.firestore {
       allow update: if false;
     }
     // Password reset challenges are managed only by trusted Cloud Functions.
+    // One-time COMMS-O1 credentials are accessible only through trusted Cloud Functions.
+    match /commsO1ExchangeCodes/{codeHash} {
+      allow read, write: if false;
+    }
     match /passwordResetChallenges/{challengeId} {
       allow read, write: if false;
     }
