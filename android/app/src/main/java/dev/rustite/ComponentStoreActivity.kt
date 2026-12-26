@@ -110,7 +110,7 @@ class ComponentStoreActivity : ComponentActivity() {
     private fun fetchAndVerifyComponent(): VerifiedComponent {
         val catalogBytes = httpsGet(CATALOG_URL, MAX_METADATA_BYTES)
         val catalog = JSONObject(String(catalogBytes, Charsets.UTF_8))
-        verifySignedJson(catalog)
+        verifySignedJson(catalog, "catalog")
         require(catalog.optInt("schemaVersion") == 1) { "Unsupported catalog version" }
         val components = catalog.optJSONArray("components") ?: error("Catalog has no component list")
         var selected: JSONObject? = null
@@ -126,7 +126,7 @@ class ComponentStoreActivity : ComponentActivity() {
             "Manifest checksum mismatch"
         }
         val manifest = JSONObject(String(manifestBytes, Charsets.UTF_8))
-        verifySignedJson(manifest)
+        verifySignedJson(manifest, "COMMS-O1 manifest")
         require(manifest.optInt("schemaVersion") == 1) { "Unsupported component manifest version" }
         require(manifest.getString("id") == COMPONENT_ID) { "Unexpected component identity" }
         require(manifest.getString("componentType") == "android_app") { "Component is not an Android app" }
@@ -165,12 +165,30 @@ class ComponentStoreActivity : ComponentActivity() {
         )
     }
 
-    private fun verifySignedJson(document: JSONObject) {
-        val signatureObject = document.optJSONObject("signature") ?: error("Missing publisher signature")
-        require(signatureObject.getString("algorithm") == "Ed25519") { "Unsupported signature algorithm" }
-        require(signatureObject.getString("keyId") == KEY_ID) { "Untrusted signing key" }
-        val signatureBytes = Base64.getDecoder().decode(signatureObject.getString("value"))
-        val unsigned = JSONObject(document.toString()).apply { remove("signature") }
+    private fun verifySignedJson(document: JSONObject, documentLabel: String) {
+        val signatureObject = document.optJSONObject("signature")
+            ?: error("$documentLabel is missing its publisher signature")
+        require(signatureObject.getString("algorithm") == "Ed25519") {
+            "$documentLabel uses an unsupported signature algorithm"
+        }
+        require(signatureObject.getString("keyId") == KEY_ID) {
+            "$documentLabel was signed by an untrusted key"
+        }
+        val signatureBytes = try {
+            Base64.getDecoder().decode(signatureObject.getString("value"))
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException("$documentLabel has an invalid signature encoding", error)
+        }
+
+        // Build the unsigned object directly. Avoid serializing and reparsing the
+        // JSONObject before canonicalization, which adds an unnecessary
+        // platform-dependent round trip to the signed bytes.
+        val unsigned = JSONObject()
+        val keys = document.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key != "signature") unsigned.put(key, document.get(key))
+        }
         val canonical = canonicalJson(unsigned).toByteArray(Charsets.UTF_8)
         val provider = BouncyCastleProvider()
         val publicKey = KeyFactory.getInstance("Ed25519", provider).generatePublic(
@@ -179,23 +197,51 @@ class ComponentStoreActivity : ComponentActivity() {
         val verifier = Signature.getInstance("Ed25519", provider)
         verifier.initVerify(publicKey)
         verifier.update(canonical)
-        require(verifier.verify(signatureBytes)) { "Publisher signature is invalid" }
+        require(verifier.verify(signatureBytes)) {
+            "$documentLabel publisher signature is invalid"
+        }
     }
 
-    // Publisher and verifier share this canonical JSON profile; signed documents use integer numbers only.
+    // Must match scripts/publish_component_metadata.py:
+    // json.dumps(..., ensure_ascii=False, sort_keys=True, separators=(",", ":")).
+    // Implement string quoting here instead of relying on platform JSONObject.quote.
     private fun canonicalJson(value: Any?): String = when {
         value == null || value == JSONObject.NULL -> "null"
         value is JSONObject -> value.keys().asSequence().toList().sorted()
-            .joinToString(",", "{", "}") { key -> JSONObject.quote(key) + ":" + canonicalJson(value.get(key)) }
+            .joinToString(",", "{", "}") { key -> quoteCanonicalString(key) + ":" + canonicalJson(value.get(key)) }
         value is JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonicalJson(value.get(it)) }
-        value is String -> JSONObject.quote(value)
+        value is String -> quoteCanonicalString(value)
         value is Boolean -> if (value) "true" else "false"
         value is Number -> {
             val raw = value.toString()
-            require(!raw.contains('.') && !raw.contains('e', true)) { "Non-integer JSON numbers are not allowed" }
+            require(!raw.contains('.') && !raw.contains('e', true)) {
+                "Signed metadata may contain integer numbers only"
+            }
             raw.toLong().toString()
         }
-        else -> error("Unsupported JSON value")
+        else -> error("Unsupported signed JSON value: ${value.javaClass.name}")
+    }
+
+    private fun quoteCanonicalString(value: String): String {
+        val out = StringBuilder(value.length + 2).append('"')
+        for (character in value) {
+            when (character) {
+                '"' -> out.append("\\\"")
+                '\\\\' -> out.append("\\\\\\\\")
+                '\\b' -> out.append("\\\\b")
+                '\\u000C' -> out.append("\\\\f")
+                '\\n' -> out.append("\\\\n")
+                '\\r' -> out.append("\\\\r")
+                '\\t' -> out.append("\\\\t")
+                else -> if (character.code < 0x20) {
+                    out.append("\\\\u")
+                    out.append(character.code.toString(16).padStart(4, '0'))
+                } else {
+                    out.append(character)
+                }
+            }
+        }
+        return out.append('"').toString()
     }
 
     private fun renderComponent(component: VerifiedComponent) {
