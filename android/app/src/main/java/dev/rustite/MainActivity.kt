@@ -1842,15 +1842,19 @@ browser = RustiteGeckoBrowserView(
             Toast.makeText(this, "Open a website before sending it to your devices.", Toast.LENGTH_SHORT).show()
             return
         }
+        if (url.length > 2048) {
+            Toast.makeText(this, "This page link is too long to send through Relay.", Toast.LENGTH_LONG).show()
+            return
+        }
         val title = tabs.getOrNull(activeTab)?.title?.take(160)?.ifBlank { url } ?: url
         android.app.AlertDialog.Builder(this)
             .setTitle("Send to your devices?")
-            .setMessage("$title\n\nThis page link will appear in the Rustite Relay inbox on devices signed in to ${user.email ?: "this account"}.")
+            .setMessage("$title\n\n$url\n\nThis link will appear in the Relay inbox on devices signed in to ${user.email ?: "this account"}. Check the URL first: it may contain private information.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Send page") { _, _ ->
                 val payload = hashMapOf<String, Any>(
                     "title" to title,
-                    "url" to url.take(2048),
+                    "url" to url,
                     "createdAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                 )
                 try {
