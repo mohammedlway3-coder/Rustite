@@ -76,6 +76,18 @@ For COMMS-O1, the desired boundary is:
 
 The exact authentication hand-off is intentionally not frozen until the COMMS-O1 repository has been audited and both projects agree on the contract.
 
+## COMMS-O1 account handoff
+
+The first account bridge uses Firebase Authentication as the canonical identity and Firestore as the trusted one-time handoff store:
+
+1. Rustite requires a signed-in, email-verified Firebase user.
+2. Rustite calls `createCommsO1ExchangeCode` for `dev.rustite.comms-o1`.
+3. The callable stores only SHA-256(code), the Firebase UID, component ID, expiry, and single-use state in `commsO1ExchangeCodes`. The raw 256-bit code is returned only to Rustite and passed in an explicit launch intent to package `org.comms.o1`.
+4. COMMS-O1 redeems the code through `redeemCommsO1ExchangeCode`. The backend atomically consumes it and returns a Firebase custom token for the same UID, with a component claim.
+5. COMMS-O1 signs in with that custom token. Rustite ID tokens, refresh tokens, passwords, and service credentials are never passed to the component.
+
+The exchange expires after 90 seconds and is single-use. Firestore client rules deny direct access to the exchange collection; only trusted Cloud Functions use the Admin SDK. The redeem callable is unauthenticated because the component has not signed in yet, so its only credential is the unguessable one-time code. Add Firebase App Check enforcement once both Android apps have App Check configured. A production release must also define sign-out/session revocation behavior and the public profile/contact schema before enabling account discovery.
+
 ## COMMS-O1 first integration target
 
 COMMS-O1 should initially be treated as an **Android companion app**, not a dynamically loaded Rustite plugin. Its manifest must identify its actual Android application ID and release signing certificate once those values are confirmed from its build configuration and release process.
