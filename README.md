@@ -8,6 +8,11 @@ This is an independent, actively developed project. It is built for Android phon
 
 ## What is Rustite?
 
+Rustite has two connected experiences:
+
+- **Browser:** a tabbed web browser powered by Mozilla GeckoView.
+- **Void:** a visual, card-based workspace. Website cards use Android WebView, while the main browser uses GeckoView.
+
 ## The Rustite ecosystem (planned)
 
 Rustite is being designed as a platform that users can expand with independently versioned components. The long-term direction is a built-in Store/Downloader where users can discover optional tools such as COMMS-O1 without every feature having to ship inside the browser APK.
@@ -21,11 +26,6 @@ This is a **planned direction, not a currently available Store or add-on install
 - Components will have independent versions and release channels. They will not be allowed to silently load arbitrary executable code into Rustite.
 
 The current architecture proposal and manifest contract are documented in [docs/ECOSYSTEM_ARCHITECTURE.md](docs/ECOSYSTEM_ARCHITECTURE.md). The component manifest schema is in [docs/components/manifest.schema.json](docs/components/manifest.schema.json).
-
-Rustite has two connected experiences:
-
-- **Browser:** a tabbed web browser powered by Mozilla GeckoView.
-- **Void:** a visual, card-based workspace. Website cards use Android WebView, while the main browser uses GeckoView.
 
 ### Browser features
 
