@@ -1730,7 +1730,7 @@ browser = RustiteGeckoBrowserView(
         }
         android.app.AlertDialog.Builder(this)
             .setTitle("Bookmarks · ${list.length()}")
-            .setItems(titles) { _, index ->
+            .setItems(titles) { parentDialog, index ->
                 val item = list.optJSONObject(index) ?: return@setItems
                 val url = item.optString("url")
                 val title = item.optString("title", "Saved page")
@@ -1763,6 +1763,7 @@ browser = RustiteGeckoBrowserView(
                                             prefs.edit().putString("bookmarks", list.toString()).apply()
                                             if (cloudSyncEnabled) scheduleCloudSync()
                                             Toast.makeText(this, "Bookmark renamed.", Toast.LENGTH_SHORT).show()
+                                            parentDialog.dismiss()
                                             showBookmarks()
                                         }
                                     }
@@ -1789,6 +1790,7 @@ browser = RustiteGeckoBrowserView(
                                         prefs.edit().putString("bookmarks", updated.toString()).apply()
                                         if (cloudSyncEnabled) scheduleCloudSync()
                                         Toast.makeText(this, "Bookmark deleted.", Toast.LENGTH_SHORT).show()
+                                        parentDialog.dismiss()
                                         if (updated.length() == 0) {
                                             Toast.makeText(this, "No saved bookmarks left.", Toast.LENGTH_SHORT).show()
                                         } else {
