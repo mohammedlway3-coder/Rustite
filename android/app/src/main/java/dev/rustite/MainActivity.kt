@@ -1202,7 +1202,6 @@ browser = RustiteGeckoBrowserView(
         entries.add("Downloads" to { showDownloads() })
         entries.add("Send page to my devices" to { sendCurrentPageToRelay() })
         entries.add("Rustite Relay inbox" to { showRelayInbox() })
-        entries.add("Rustite Store · components" to { startActivity(Intent(this, ComponentStoreActivity::class.java)) })
         entries.add("Developer console" to { showDeveloperConsole() })
         entries.add("Home" to { loadHome() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
