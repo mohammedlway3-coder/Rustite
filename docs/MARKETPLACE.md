@@ -1,59 +1,38 @@
 # Rustite Marketplace
 
-The Marketplace is a general-purpose component catalog. It is not tied to any one companion app or publisher.
+The Marketplace UI lives in Rustite. Community module submissions and release artifacts live in the separate public [Rustite-Modules repository](https://github.com/mohammedlway3-coder/Rustite-Modules).
 
-## Current implementation
+## How discovery works
 
-- Signed catalog retrieval from `marketplace/catalog.json`.
-- Ed25519 verification using the public key pinned in `ComponentStoreActivity.kt`.
-- Per-component manifest hash and signature verification.
-- Rustite/Android compatibility checks.
-- Generic Android companion-app APK download, size/hash verification, package/version/certificate inspection, and Android installer hand-off.
-- Installed-app detection and launch/update actions.
-- Web-component metadata can be listed, but its restricted runtime is not enabled yet.
+- The Marketplace fetches the signed `index.json` from Rustite-Modules.
+- Refreshing the Marketplace fetches the latest index again, discovering newly approved modules and newer versions.
+- Each index entry points to one signed module manifest and includes its exact SHA-256.
+- The manifest points to that module's versioned artifact inside Rustite-Modules.
+- Downloading a module fetches only that artifact, not the whole repository.
 
-The initial catalog is intentionally empty. No unrelated app has been inserted as filler. Add a component only after its publisher, manifest, release artifact, compatibility, and signing identity are ready.
+## Community publishing flow
 
-## Catalog format
+1. A developer forks Rustite-Modules.
+2. They add or update only their own `modules/<module-id>/` directory, including a manifest and versioned release artifact.
+3. They open a pull request against `main`.
+4. GitHub Actions validates the module ID, manifest fields, artifact path, file size, and SHA-256.
+5. A maintainer reviews and merges the pull request.
+6. A maintainer-controlled GitHub Actions workflow signs the accepted manifests and rebuilds the signed index.
+7. Rustite discovers the module on the next refresh.
 
-Each catalog entry contains:
-- `id`: stable component ID.
-- `manifestUrl`: HTTPS URL of the component's signed manifest.
-- `manifestSha256`: SHA-256 of the exact manifest bytes.
+The repository's `CONTRIBUTING.md` and `module.schema.json` define the submission contract.
 
-The catalog itself is signed. Its schema is in [catalog.schema.json](../marketplace/catalog.schema.json). Component manifests follow [manifest.schema.json](components/manifest.schema.json).
+## Trust and security
 
-## Publishing a component
+The Ed25519 root key remains controlled by the Rustite maintainer and its public key is pinned in the Rustite app. Third-party developers never receive the private key. The signed index authenticates the approved module list; signed manifests authenticate module metadata; artifact SHA-256 checks protect the downloaded bytes. Android APK package, version, and signing-certificate identity are checked before Android's installer is opened.
 
-1. Build and sign the Android APK with the publisher's release keystore.
-2. Publish the APK at a stable HTTPS URL.
-3. Calculate the APK SHA-256 and exact byte size.
-4. Create a manifest conforming to the component schema. For Android apps, include the Android package name, version code, and SHA-256 fingerprint of the APK signing certificate.
-5. Sign the manifest with the Rustite Marketplace Ed25519 signing key.
-6. Publish the signed manifest over HTTPS and calculate its exact SHA-256.
-7. Add its ID, manifest URL, and manifest SHA-256 to the catalog.
-8. Sign the catalog and publish the updated `marketplace/catalog.json`.
+A signature proves approved provenance and integrity, not that software is harmless. Rustite does not silently install APKs. Users still approve installation through Android.
 
-Use the included signing helper:
+The signing workflow expects a repository Actions secret named `RUSTITE_MARKETPLACE_PRIVATE_KEY_PEM`, containing the PEM private key. Keep that secret private and never commit the key.
 
-```sh
-python -m pip install cryptography
-python marketplace/sign_json.py --input component.manifest.json --output component.manifest.signed.json --private-key /secure/path/rustite-marketplace-signing-key.pem
-python marketplace/sign_json.py --input marketplace/catalog.unsigned.json --output marketplace/catalog.json --private-key /secure/path/rustite-marketplace-signing-key.pem
-```
+## Current scope
 
-The helper reads an Ed25519 PEM private key and signs canonical JSON with the signature field omitted. It writes the signed JSON with a `signature` object containing the algorithm, key ID, and Base64 signature.
-
-## Signing-key handling
-
-The private key is a marketplace root of trust. Keep it offline or in a protected secrets manager. Never commit it, paste it into source files, or put it in a public issue. The public key is not secret and is pinned in the Rustite APK.
-
-The current key ID is `rustite-marketplace-2026-12`. Replacing the public key requires a reviewed Rustite code change and app release. Do not rotate it merely by editing the remote catalog.
-
-## Current limitations
-
-- The initial catalog contains zero published components.
-- The current app installs Android companion apps only.
-- Web components are verified and displayed as listings, but cannot yet be launched in a restricted runtime.
-- Component delta updates are described in the manifest contract but the Marketplace currently uses full APK downloads.
-- Firebase identity hand-off is deliberately not part of the Marketplace contract.
+- Android companion-app packages are supported.
+- Web components may be described in metadata but cannot yet execute in a restricted runtime.
+- Downloads are full artifacts; delta updates are not implemented.
+- Firebase identity hand-off and COMMS-O1 integration are not part of this system.
