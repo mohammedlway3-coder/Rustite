@@ -42,6 +42,7 @@ class ComponentStoreActivity : ComponentActivity() {
         val name: String,
         val version: String,
         val description: String,
+        val license: String,
         val publisherName: String,
         val packageName: String,
         val versionCode: Long,
@@ -176,6 +177,7 @@ class ComponentStoreActivity : ComponentActivity() {
                     name = manifest.getString("name"),
                     version = manifest.getString("version"),
                     description = manifest.getString("description"),
+                    license = manifest.getString("license"),
                     publisherName = publisherName,
                     packageName = packageName,
                     versionCode = versionCode,
@@ -251,7 +253,7 @@ class ComponentStoreActivity : ComponentActivity() {
                 text = component.description; textSize = 13f; setTextColor(0xFFD0D0D7.toInt())
             })
             card.addView(TextView(this).apply {
-                text = "Publisher: ${component.publisherName}  ·  Verified metadata"
+                text = "Publisher: ${component.publisherName}  ·  License: ${component.license}  ·  Verified metadata"
                 textSize = 11f; setTextColor(0xFF9B9BA6.toInt()); setPadding(0, dp(12), 0, dp(8))
             })
 
