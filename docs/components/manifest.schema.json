@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mohammedlway3-coder/Rustite/blob/main/docs/components/manifest.schema.json",
+  "title": "Rustite Component Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "name", "version", "componentType", "description", "publisher", "compatibility", "permissions", "artifacts", "signature"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9-]+){1,5}$", "maxLength": 120 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
+    "componentType": { "enum": ["web_component", "android_app"] },
+    "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "publisher": {
+      "type": "object", "additionalProperties": false, "required": ["id", "displayName"],
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
+    },
+    "compatibility": {
+      "type": "object", "additionalProperties": false, "required": ["minRustiteVersionCode", "minAndroidApi"],
+      "properties": {
+        "minRustiteVersionCode": { "type": "integer", "minimum": 1 },
+        "maxRustiteVersionCode": { "type": ["integer", "null"], "minimum": 1 },
+        "minAndroidApi": { "type": "integer", "minimum": 26 }
+      }
+    },
+    "permissions": {
+      "type": "array", "uniqueItems": true,
+      "items": { "enum": ["network", "microphone", "camera", "notifications", "media_files", "contacts", "account_identity"] }
+    },
+    "capabilities": {
+      "type": "array", "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{1,63}$" }
+    },
+    "artifacts": {
+      "type": "object", "additionalProperties": false, "required": ["full"],
+      "properties": {
+        "full": { "$ref": "#/$defs/fullArtifact" },
+        "deltas": { "type": "array", "items": { "$ref": "#/$defs/deltaArtifact" } }
+      }
+    },
+    "android": {
+      "type": "object", "additionalProperties": false, "required": ["packageName", "versionCode", "signingCertificateSha256"],
+      "properties": {
+        "packageName": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$" },
+        "versionCode": { "type": "integer", "minimum": 1 },
+        "signingCertificateSha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }
+      }
+    },
+    "web": {
+      "type": "object", "additionalProperties": false, "required": ["entryPoint"],
+      "properties": {
+        "entryPoint": { "type": "string", "format": "uri", "pattern": "^https://" },
+        "contentType": { "type": "string", "enum": ["website", "pwa", "html_bundle"] }
+      }
+    },
+    "signature": { "$ref": "#/$defs/signature" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "componentType": { "const": "android_app" } } },
+      "then": { "required": ["android"] }
+    },
+    {
+      "if": { "properties": { "componentType": { "const": "web_component" } } },
+      "then": { "required": ["web"] }
+    }
+  ],
+  "$defs": {
+    "signature": {
+      "type": "object", "additionalProperties": false, "required": ["algorithm", "keyId", "value"],
+      "properties": {
+        "algorithm": { "const": "Ed25519" },
+        "keyId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "value": { "type": "string", "contentEncoding": "base64" }
+      }
+    },
+    "fullArtifact": {
+      "type": "object", "additionalProperties": false, "required": ["url", "sizeBytes", "sha256"],
+      "properties": {
+        "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+        "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 125829120 },
+        "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }
+      }
+    },
+    "deltaArtifact": {
+      "type": "object", "additionalProperties": false,
+      "required": ["fromVersionCode", "fromSha256", "url", "sizeBytes", "sha256"],
+      "properties": {
+        "fromVersionCode": { "type": "integer", "minimum": 1 },
+        "fromSha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+        "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+        "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 125829120 },
+        "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }
+      }
+    }
+  }
+}
