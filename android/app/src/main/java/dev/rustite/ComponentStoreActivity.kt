@@ -304,8 +304,9 @@ class ComponentStoreActivity : ComponentActivity() {
 
     private fun downloadVerifiedApk(component: VerifiedComponent): File {
         val dir = File(filesDir, "updates").apply { mkdirs() }
-        val target = File(dir, "comms-o1-${component.versionCode}.apk")
-        val temporary = File(dir, "comms-o1-${component.versionCode}.apk.part")
+        val safeId = component.id.replace(Regex("[^a-zA-Z0-9.-]"), "_")
+        val target = File(dir, "component-$safeId-${component.versionCode}.apk")
+        val temporary = File(dir, "component-$safeId-${component.versionCode}.apk.part")
         val url = URL(component.artifactUrl)
         require(url.protocol == "https") { "Only HTTPS artifact downloads are allowed" }
         val connection = (url.openConnection() as HttpURLConnection).apply {
