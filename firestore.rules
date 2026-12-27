@@ -1,33 +1,6 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Minimal COMMS-O1 public identity card. Authenticated users may fetch a
-    // profile by known UID, but collection enumeration is intentionally denied.
-    match /commsProfiles/{userId} {
-      function isVerifiedOwner() {
-        return request.auth != null
-          && request.auth.uid == userId
-          && request.auth.token.email_verified == true;
-      }
-      function validProfile(data) {
-        return data.keys().hasOnly(['displayName', 'createdAt', 'updatedAt'])
-          && data.displayName is string
-          && data.displayName.size() >= 1
-          && data.displayName.size() <= 40;
-      }
-      allow get: if request.auth != null && request.auth.token.email_verified == true;
-      allow list: if false;
-      allow create: if isVerifiedOwner()
-        && validProfile(request.resource.data)
-        && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedAt == request.time;
-      allow update: if isVerifiedOwner()
-        && validProfile(request.resource.data)
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
-    }
-
     match /rustiteUsers/{userId} {
       allow read, write: if request.auth != null
         && request.auth.uid == userId
@@ -51,10 +24,6 @@ service cloud.firestore {
       allow update: if false;
     }
     // Password reset challenges are managed only by trusted Cloud Functions.
-    // One-time COMMS-O1 credentials are accessible only through trusted Cloud Functions.
-    match /commsO1ExchangeCodes/{codeHash} {
-      allow read, write: if false;
-    }
     match /passwordResetChallenges/{challengeId} {
       allow read, write: if false;
     }
