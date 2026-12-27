@@ -13,6 +13,12 @@ Rustite has two connected experiences:
 - **Browser:** a tabbed web browser powered by Mozilla GeckoView.
 - **Void:** a visual, card-based workspace. Website cards use Android WebView, while the main browser uses GeckoView.
 
+## Rustite Marketplace
+
+Rustite includes a verified component marketplace for independently published Android companion apps and future restricted web components. Components have their own publisher identity, version, compatibility requirements, and signed release metadata. Android apps are downloaded only after verification and are handed to Android's system installer for explicit approval.
+
+The marketplace catalog is maintained separately from the browser release. See [the marketplace publishing and security guide](docs/MARKETPLACE.md).
+
 ### Browser features
 
 - Tabbed browsing, side-tab visibility controls, and recently closed-tab restoration.
