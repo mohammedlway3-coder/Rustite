@@ -69,6 +69,13 @@ class ComponentStoreActivity : ComponentActivity() {
             text = "RUSTITE STORE"; textSize = 18f; letterSpacing = 0.12f
             setTextColor(0xFFF2F2F5.toInt()); gravity = Gravity.CENTER_VERTICAL
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        header.addView(TextView(this).apply {
+            text = "↻ Refresh"; textSize = 13f; gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            contentDescription = "Refresh Marketplace listings"
+            setPadding(dp(10), 0, dp(10), 0)
+            setOnClickListener { loadCatalog() }
+        }, LinearLayout.LayoutParams(dp(88), dp(44)))
         root.addView(header)
         root.addView(TextView(this).apply {
             text = "Verified components for your Rustite setup"
@@ -455,7 +462,7 @@ class ComponentStoreActivity : ComponentActivity() {
     companion object {
         private const val KEY_ID = "rustite-marketplace-2026-12"
         private const val PINNED_PUBLIC_KEY = "MCowBQYDK2VwAyEAzSPRd1TMs62NQFvv4ah5tvBZirVhQLdqewDHMlT8rQo="
-        private const val CATALOG_URL = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite/main/marketplace/catalog.json"
+        private const val CATALOG_URL = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite-Modules/main/index.json"
         private const val MAX_METADATA_BYTES = 256L * 1024L
         private const val MAX_ARTIFACT_BYTES = 120L * 1024L * 1024L
     }
