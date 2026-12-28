@@ -2060,9 +2060,11 @@ browser = RustiteGeckoBrowserView(
                 if (!document.exists()) {
                     Toast.makeText(this, "No cloud backup exists yet. Choose Upload this device first.", Toast.LENGTH_LONG).show(); return@addOnSuccessListener
                 }
-                prefs.edit()
+                browserSessionPrefs.edit()
                     .putString("session_tabs", document.getString("session_tabs") ?: "[]")
                     .putInt("session_active_tab", (document.getLong("session_active_tab") ?: 0L).toInt())
+                    .apply()
+                prefs.edit()
                     .putString("bookmarks", document.getString("bookmarks") ?: "[]")
                     .apply()
                 try {
