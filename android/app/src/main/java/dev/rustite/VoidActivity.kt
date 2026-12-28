@@ -32,10 +32,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
@@ -132,37 +128,15 @@ class VoidActivity : ComponentActivity() {
         window.statusBarColor = bg
         window.navigationBarColor = bg
         buildUi()
-        // Recursive directory scans and owned-temp cleanup can be expensive on
-        // large workspaces. Keep that filesystem work off Android's UI thread.
-        lifecycleScope.launch {
-            val maintenance = withContext(Dispatchers.IO) {
-                val cleanupBytes = RustiteStorageManager.cleanOwnedTemporaryFilesIfOverBudget(this@VoidActivity)
-                val websiteCacheBytes = RustiteStorageManager.websiteResourceCacheBytes(this@VoidActivity)
-                cleanupBytes to websiteCacheBytes
-            }
-            val (cleanupBytes, measuredWebsiteCacheBytes) = maintenance
-            if (cleanupBytes > 0L) {
-                recordVoidEvent("Automatic temporary-cache cleanup reclaimed ${RustiteStorageManager.formatBytes(cleanupBytes)}")
-            }
-            // WebView cache APIs stay on the main thread. Pass the IO-thread
-            // measurement to avoid a second recursive scan here.
-            val websiteCacheBytes = RustiteStorageManager.cleanWebsiteResourceCacheIfOverBudget(
-                this@VoidActivity,
-                measuredBytesBefore = measuredWebsiteCacheBytes
-            )
-            if (websiteCacheBytes > 0L) {
-                recordVoidEvent("Automatic website-resource cache cleanup reclaimed approximately ${RustiteStorageManager.formatBytes(websiteCacheBytes)}; website data was preserved")
-            }
-            // Preserve the old ordering: cache maintenance completes before
-            // website cards are restored, so no active page is disrupted.
-            restoreBoard()
-            recordVoidEvent("Void workspace opened")
-            val pendingPath = getSharedPreferences("rustite_void", MODE_PRIVATE).getString("pending_open_path", null)
-            if (!pendingPath.isNullOrBlank()) {
-                val pendingFile = java.io.File(pendingPath)
-                if (pendingFile.isFile) promptWorkspacePassword(android.net.Uri.fromFile(pendingFile), exporting = false)
-                else getSharedPreferences("rustite_void", MODE_PRIVATE).edit().remove("pending_open_path").apply()
-            }
+        // Keep ordinary website resources in WebView's standard cache.
+        // Do not scan or purge caches during workspace startup.
+        restoreBoard()
+        recordVoidEvent("Void workspace opened")
+        val pendingPath = getSharedPreferences("rustite_void", MODE_PRIVATE).getString("pending_open_path", null)
+        if (!pendingPath.isNullOrBlank()) {
+            val pendingFile = java.io.File(pendingPath)
+            if (pendingFile.isFile) promptWorkspacePassword(android.net.Uri.fromFile(pendingFile), exporting = false)
+            else getSharedPreferences("rustite_void", MODE_PRIVATE).edit().remove("pending_open_path").apply()
         }
     }
 
@@ -621,29 +595,17 @@ class VoidActivity : ComponentActivity() {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Void · Storage & cache")
                     .setMessage(
-                        "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
-                        "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n" +
-                        "Rustite temporary files: ${RustiteStorageManager.formatBytes(report.ownedTemporaryBytes)}\n" +
-                        "Website resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\n\n" +
-                        "Cleanup only targets regenerable website resources and Rustite-owned temporary files. " +
-                        "Cookies, sign-ins, local storage, IndexedDB, Void cards, notes, images, downloads, bookmarks, and settings are preserved."
+                        "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\\n" +
+                        "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\\n" +
+                        "Website resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\\n\\n" +
+                        "Persistent storage is reserved for account information and your data: tabs, bookmarks, history, settings, Void boards, notes, images, and downloads. " +
+                        "Website sign-in data and site storage remain available for your accounts. Images, scripts, and other ordinary page resources stay in the browser's normal cache, which Android and the browser manage."
                     )
                     .setPositiveButton("Clear website resource cache") { _, _ ->
                         val reclaimed = RustiteStorageManager.clearWebsiteResourceCache(
                             this, webViews.firstOrNull(), report.websiteResourceCacheBytes
                         )
-                        CookieManager.getInstance().flush()
-                        Toast.makeText(this, "Website resource cache cleared (about ${RustiteStorageManager.formatBytes(reclaimed)}). Website data and sign-ins were kept.", Toast.LENGTH_LONG).show()
-                    }
-                    .setNeutralButton("Clean Rustite temporary files") { _, _ ->
-                        Thread {
-                            val removed = RustiteStorageManager.cleanOwnedTemporaryFiles(this)
-                            runOnUiThread {
-                                if (!isFinishing && !isDestroyed) {
-                                    Toast.makeText(this, "Removed ${RustiteStorageManager.formatBytes(removed)} of Rustite temporary files.", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }.start()
+                        Toast.makeText(this, "Cleared about ${RustiteStorageManager.formatBytes(reclaimed)} of ordinary website cache. Sign-ins and user data were kept.", Toast.LENGTH_LONG).show()
                     }
                     .setNegativeButton("Close", null)
                     .show()
