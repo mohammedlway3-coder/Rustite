@@ -17,16 +17,15 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
+import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
+import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.KeyFactory
 import java.security.MessageDigest
-import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 
 /** Verified marketplace for independently published Rustite components. */
@@ -121,7 +120,7 @@ class ComponentStoreActivity : ComponentActivity() {
     private fun fetchAndVerifyCatalog(): List<VerifiedComponent> {
         val catalogBytes = httpsGet(CATALOG_URL, MAX_METADATA_BYTES)
         val catalog = JSONObject(String(catalogBytes, Charsets.UTF_8))
-        verifySignedJson(catalog)
+        verifySignedJson(catalog, "catalog")
         require(catalog.optInt("schemaVersion") == 1) { "Unsupported catalog version" }
         val entries = catalog.optJSONArray("components") ?: error("Catalog has no component list")
         val verified = mutableListOf<VerifiedComponent>()
@@ -137,7 +136,7 @@ class ComponentStoreActivity : ComponentActivity() {
                 "Manifest checksum mismatch for $id"
             }
             val manifest = JSONObject(String(manifestBytes, Charsets.UTF_8))
-            verifySignedJson(manifest)
+            verifySignedJson(manifest, "manifest for $id")
             require(manifest.optInt("schemaVersion") == 1) { "Unsupported manifest version for $id" }
             require(manifest.getString("id") == id) { "Manifest identity mismatch for $id" }
 
@@ -191,30 +190,58 @@ class ComponentStoreActivity : ComponentActivity() {
         return verified
     }
 
-    private fun verifySignedJson(document: JSONObject) {
-        val signatureObject = document.optJSONObject("signature") ?: error("Missing publisher signature")
-        require(signatureObject.getString("algorithm") == "Ed25519") { "Unsupported signature algorithm" }
-        require(signatureObject.getString("keyId") == KEY_ID) { "Untrusted signing key" }
+    private fun verifySignedJson(document: JSONObject, source: String) {
+        val signatureObject = document.optJSONObject("signature") ?: error("Missing publisher signature in $source")
+        require(signatureObject.getString("algorithm") == "Ed25519") { "Unsupported signature algorithm in $source" }
+        require(signatureObject.getString("keyId") == KEY_ID) { "Untrusted signing key in $source" }
         val signatureBytes = Base64.getDecoder().decode(signatureObject.getString("value"))
         val unsigned = JSONObject(document.toString()).apply { remove("signature") }
         val canonical = canonicalJson(unsigned).toByteArray(Charsets.UTF_8)
-        val provider = BouncyCastleProvider()
-        val publicKey = KeyFactory.getInstance("Ed25519", provider).generatePublic(
-            X509EncodedKeySpec(Base64.getDecoder().decode(PINNED_PUBLIC_KEY))
-        )
-        val verifier = Signature.getInstance("Ed25519", provider)
-        verifier.initVerify(publicKey)
-        verifier.update(canonical)
-        require(verifier.verify(signatureBytes)) { "Publisher signature is invalid" }
+
+        // Parse the pinned SubjectPublicKeyInfo and verify with BC's lightweight Ed25519 API.
+        // This avoids Android JCA provider-selection differences across OS versions.
+        val publicKeyInfo = SubjectPublicKeyInfo.getInstance(Base64.getDecoder().decode(PINNED_PUBLIC_KEY))
+        val rawPublicKey = publicKeyInfo.publicKeyData.bytes
+        require(rawPublicKey.size == 32) { "Invalid pinned Ed25519 public key" }
+        val verifier = Ed25519Signer()
+        verifier.init(false, Ed25519PublicKeyParameters(rawPublicKey, 0))
+        verifier.update(canonical, 0, canonical.size)
+        require(verifier.verifySignature(signatureBytes)) { "Publisher signature is invalid in $source" }
     }
 
-    // Publisher and verifier share this canonical JSON profile; signed documents use integer numbers only.
+    // Matches Python json.dumps(ensure_ascii=False, sort_keys=True, separators=(",", ":")).
+    // Keep string escaping explicit instead of relying on platform-specific org.json quoting.
+    private fun quoteCanonicalString(value: String): String {
+        val out = StringBuilder(value.length + 2).append('"')
+        for (character in value) {
+            when (character) {
+                '"' -> out.append('\\').append('"')
+                '\\' -> out.append('\\').append('\\')
+                '\b' -> out.append('\\').append('b')
+                '\u000c' -> out.append('\\').append('f')
+                '\n' -> out.append('\\').append('n')
+                '\r' -> out.append('\\').append('r')
+                '\t' -> out.append('\\').append('t')
+                else -> {
+                    if (character.code < 0x20) {
+                        out.append('\\').append('u')
+                        out.append(character.code.toString(16).padStart(4, '0'))
+                    } else {
+                        out.append(character)
+                    }
+                }
+            }
+        }
+        return out.append('"').toString()
+    }
+
+    // Signed documents use integer numbers only.
     private fun canonicalJson(value: Any?): String = when {
         value == null || value == JSONObject.NULL -> "null"
         value is JSONObject -> value.keys().asSequence().toList().sorted()
-            .joinToString(",", "{", "}") { key -> JSONObject.quote(key) + ":" + canonicalJson(value.get(key)) }
+            .joinToString(",", "{", "}") { key -> quoteCanonicalString(key) + ":" + canonicalJson(value.get(key)) }
         value is JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonicalJson(value.get(it)) }
-        value is String -> JSONObject.quote(value)
+        value is String -> quoteCanonicalString(value)
         value is Boolean -> if (value) "true" else "false"
         value is Number -> {
             val raw = value.toString()
