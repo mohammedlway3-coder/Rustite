@@ -668,34 +668,62 @@ browser = RustiteGeckoBrowserView(
         tabActionPopup = null
     }
 
-    private fun saveBrowserSession() {
-        if (tabs.isEmpty()) return
-        if (::browser.isInitialized && activeTab in tabs.indices) {
-            tabs[activeTab].url = normalizedTabUrl(browser.url)
+    /**
+     * Persist only browser-owned tab metadata. A transient null/blank Gecko URL
+     * must never replace the last known tab URL with the home page.
+     *
+     * Lifecycle checkpoints use commit() so the latest user tab state reaches
+     * disk before Android can reclaim this process. Ordinary navigation updates
+     * stay asynchronous to avoid blocking the UI thread.
+     */
+    private fun saveBrowserSession(forceDisk: Boolean = false) {
+        if (tabs.isEmpty()) {
+            tabs.add(TabState())
+            activeTab = 0
         }
+        if (::browser.isInitialized && activeTab in tabs.indices) {
+            val liveUrl = browser.url
+            if (!liveUrl.isNullOrBlank()) {
+                tabs[activeTab].url = normalizedTabUrl(liveUrl)
+            }
+        }
+
+        val activeIndex = activeTab.coerceIn(0, tabs.lastIndex)
         val storedTabs = org.json.JSONArray()
         tabs.forEach { tab ->
             storedTabs.put(org.json.JSONObject().apply {
                 put("url", normalizedTabUrl(tab.url))
-                put("title", tab.title)
+                put("title", tab.title.ifBlank { "New tab" })
                 put("group", tab.group)
             })
         }
-        val activeIndex = activeTab.coerceIn(0, tabs.lastIndex)
-        prefs.edit().putString("session_tabs", storedTabs.toString()).putInt("session_active_tab", activeIndex).apply()
-        updateActiveWindowSnapshot(storedTabs, activeIndex)
+
+        val editor = prefs.edit()
+            .putString("session_tabs", storedTabs.toString())
+            .putInt("session_active_tab", activeIndex)
+
+        val windows = windowsJson()
+        val activeWindowId = prefs.getString("active_browser_window", null)
+        if (!activeWindowId.isNullOrBlank()) {
+            for (i in 0 until windows.length()) {
+                val item = windows.optJSONObject(i) ?: continue
+                if (item.optString("id") == activeWindowId) {
+                    item.put("tabs", storedTabs)
+                    item.put("activeTab", activeIndex)
+                    editor.putString("browser_windows", windows.toString())
+                    break
+                }
+            }
+        }
+
+        if (forceDisk) editor.commit() else editor.apply()
         if (cloudSyncEnabled) scheduleCloudSync()
     }
 
-    private fun windowsJson() = try { org.json.JSONArray(prefs.getString("browser_windows", "[]")) } catch (_: Exception) { org.json.JSONArray() }
-
-    private fun updateActiveWindowSnapshot(savedTabs: org.json.JSONArray, tabIndex: Int) {
-        val windows = windowsJson()
-        val id = prefs.getString("active_browser_window", null) ?: return
-        for (i in 0 until windows.length()) {
-            val item = windows.optJSONObject(i) ?: continue
-            if (item.optString("id") == id) { item.put("tabs", savedTabs); item.put("activeTab", tabIndex); prefs.edit().putString("browser_windows", windows.toString()).apply(); return }
-        }
+    private fun windowsJson() = try {
+        org.json.JSONArray(prefs.getString("browser_windows", "[]"))
+    } catch (_: Exception) {
+        org.json.JSONArray()
     }
 
     private fun snapshotCurrentTabs(): org.json.JSONArray {
@@ -783,20 +811,29 @@ browser = RustiteGeckoBrowserView(
 
     private fun restoreBrowserSession() {
         tabs.clear()
-        val raw = prefs.getString("session_tabs", null) ?: return
+        val raw = prefs.getString("session_tabs", null)
+        if (raw.isNullOrBlank()) {
+            tabs.add(TabState())
+            activeTab = 0
+            return
+        }
         try {
             val storedTabs = org.json.JSONArray(raw)
             for (i in 0 until storedTabs.length()) {
                 val item = storedTabs.optJSONObject(i) ?: continue
+                val url = item.optString("url", "rustite://home")
                 tabs.add(TabState(
-                    url = normalizedTabUrl(item.optString("url", "rustite://home")),
-                    title = item.optString("title", "New tab"),
+                    url = normalizedTabUrl(url),
+                    title = item.optString("title", "New tab").ifBlank { "New tab" },
                     group = item.optString("group", "")
                 ))
             }
-            activeTab = prefs.getInt("session_active_tab", 0).coerceIn(0, maxOf(0, tabs.lastIndex))
+            if (tabs.isEmpty()) tabs.add(TabState())
+            activeTab = prefs.getInt("session_active_tab", 0).coerceIn(0, tabs.lastIndex)
         } catch (_: Exception) {
+            // Recover to one clean tab without crashing browser startup.
             tabs.clear()
+            tabs.add(TabState())
             activeTab = 0
         }
     }
@@ -2022,7 +2059,7 @@ browser = RustiteGeckoBrowserView(
         val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
         if (user == null || !user.isEmailVerified) return
         cloudSyncHandler.removeCallbacks(cloudSyncRunnable)
-        cloudSyncHandler.postDelayed(cloudSyncRunnable, 1800)
+        cloudSyncHandler.postDelayed(cloudSyncRunnable, 10000)
     }
 
     private fun restoreBrowserScreen() {
@@ -3532,12 +3569,13 @@ browser = RustiteGeckoBrowserView(
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        saveBrowserSession(forceDisk = true)
         if (::browser.isInitialized) browser.saveState(outState)
         super.onSaveInstanceState(outState)
     }
 
     override fun onPause() {
-        saveBrowserSession()
+        saveBrowserSession(forceDisk = true)
         if (::browser.isInitialized) {
             if (activeWebAuthnResult == null) {
                 browser.onPause()
@@ -3620,7 +3658,7 @@ browser = RustiteGeckoBrowserView(
 
     override fun onDestroy() {
         cancelPendingWebAuthnActivities()
-        saveBrowserSession()
+        saveBrowserSession(forceDisk = true)
         if (updateReceiverRegistered) {
             try { unregisterReceiver(updateDownloadReceiver) } catch (_: Exception) { }
             updateReceiverRegistered = false
