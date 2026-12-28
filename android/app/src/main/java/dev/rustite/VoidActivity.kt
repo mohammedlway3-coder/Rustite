@@ -595,9 +595,9 @@ class VoidActivity : ComponentActivity() {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Void · Storage & cache")
                     .setMessage(
-                        "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\\n" +
-                        "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\\n" +
-                        "Website resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\\n\\n" +
+                        "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
+                        "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n" +
+                        "Website resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\n\n" +
                         "Persistent storage is reserved for account information and your data: tabs, bookmarks, history, settings, Void boards, notes, images, and downloads. " +
                         "Website sign-in data and site storage remain available for your accounts. Images, scripts, and other ordinary page resources stay in the browser's normal cache, which Android and the browser manage."
                     )
