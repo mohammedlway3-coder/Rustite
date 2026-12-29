@@ -801,6 +801,14 @@ class VoidActivity : ComponentActivity() {
             settings.userAgentString = if (prefs.getBoolean("desktop", false)) defaultAgent.replace(" Mobile", "") else defaultAgent
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            @Suppress("DEPRECATION")
+            run {
+                settings.allowFileAccessFromFileURLs = false
+                settings.allowUniversalAccessFromFileURLs = false
+            }
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.safeBrowsingEnabled = true
+            settings.javaScriptCanOpenWindowsAutomatically = false
             val webAuthnSupportEnabled = RustiteWebAuth.enable(this)
             recordVoidEvent("Android WebView WebAuthn app-domain support enabled: $webAuthnSupportEnabled")
             // Rustite WebViews share Android's app-wide CookieManager.
@@ -836,6 +844,16 @@ class VoidActivity : ComponentActivity() {
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean =
                     handleExternalUri(request?.url?.toString())
+
+                @Suppress("DEPRECATION")
+                override fun onReceivedSslError(
+                    view: WebView?,
+                    handler: android.webkit.SslErrorHandler?,
+                    error: android.net.http.SslError?
+                ) {
+                    recordVoidEvent("Blocked TLS certificate error in Void WebView")
+                    handler?.cancel()
+                }
 
                 override fun onRenderProcessGone(
                     view: WebView,
@@ -933,29 +951,61 @@ class VoidActivity : ComponentActivity() {
 
                 override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
                     runOnUiThread {
-                        val needed = request.resources.mapNotNull { resource ->
-                            when (resource) {
-                                android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE -> android.Manifest.permission.CAMERA
-                                android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> android.Manifest.permission.RECORD_AUDIO
-                                else -> null
-                            }
-                        }.distinct()
-                        if (needed.isEmpty()) {
-                            request.deny()
-                        } else {
-                            val missing = needed.filter {
-                                checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                            }
-                            if (missing.isEmpty()) {
-                                request.grant(request.resources.filter {
-                                    it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
-                                        it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                                }.toTypedArray())                            } else {
-                                pendingWebPermission?.deny()
-                                pendingWebPermission = request
-                                webPermissionLauncher.launch(missing.toTypedArray())
-                            }
+                        val allowedResources = request.resources.filter { resource ->
+                            resource == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                                resource == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE
                         }
+                        if (allowedResources.isEmpty()) {
+                            request.deny()
+                            return@runOnUiThread
+                        }
+
+                        // Android runtime permission is only the OS-level gate.
+                        // Every website origin must separately receive explicit consent.
+                        pendingWebPermission?.takeIf { it !== request }?.deny()
+                        pendingWebPermission = request
+                        val origin = request.origin
+                        val originLabel = origin.host ?: origin.toString()
+                        val requestedNames = buildList {
+                            if (android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE in allowedResources) add("camera")
+                            if (android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE in allowedResources) add("microphone")
+                        }.joinToString(" and ")
+
+                        android.app.AlertDialog.Builder(this@VoidActivity)
+                            .setTitle("Allow website access?")
+                            .setMessage("$originLabel wants to use your $requestedNames. Rustite will only grant the resources you approve for this request.")
+                            .setNegativeButton("Deny") { _, _ ->
+                                if (pendingWebPermission === request) pendingWebPermission = null
+                                request.deny()
+                            }
+                            .setPositiveButton("Continue") { _, _ ->
+                                if (pendingWebPermission !== request) {
+                                    request.deny()
+                                    return@setPositiveButton
+                                }
+                                val missing = allowedResources.mapNotNull { resource ->
+                                    when (resource) {
+                                        android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                                            android.Manifest.permission.CAMERA
+                                        android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                                            android.Manifest.permission.RECORD_AUDIO
+                                        else -> null
+                                    }
+                                }.distinct().filter {
+                                    checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                }
+                                if (missing.isEmpty()) {
+                                    pendingWebPermission = null
+                                    request.grant(allowedResources.toTypedArray())
+                                } else {
+                                    webPermissionLauncher.launch(missing.toTypedArray())
+                                }
+                            }
+                            .setOnCancelListener {
+                                if (pendingWebPermission === request) pendingWebPermission = null
+                                request.deny()
+                            }
+                            .show()
                     }
                 }
 
@@ -969,6 +1019,7 @@ class VoidActivity : ComponentActivity() {
                     isUserGesture: Boolean,
                     resultMsg: android.os.Message?
                 ): Boolean {
+                    if (!isUserGesture) return false
                     val parentWeb = view ?: return false
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                     // Route popup-window links into this card's existing page instead
@@ -978,6 +1029,11 @@ class VoidActivity : ComponentActivity() {
                     RustiteWebAuth.enable(popup)
                     popup.settings.javaScriptEnabled = parentWeb.settings.javaScriptEnabled
                     popup.settings.domStorageEnabled = true
+                    popup.settings.allowFileAccess = false
+                    popup.settings.allowContentAccess = false
+                    popup.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    popup.settings.safeBrowsingEnabled = true
+                    popup.settings.javaScriptCanOpenWindowsAutomatically = false
                     popup.webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(v: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
                             val target = request?.url?.toString() ?: return false
