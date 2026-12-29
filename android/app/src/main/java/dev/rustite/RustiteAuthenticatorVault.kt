@@ -97,7 +97,7 @@ internal class RustiteAuthenticatorVault(
             else -> throw IllegalStateException("Unsupported TOTP digit count")
         }
         val value = (binary % modulus).toString().padStart(entry.digits, '0')
-        Code(value, (period - (epochSeconds % period)).toInt())
+        return Code(value, (period - (epochSeconds % period)).toInt())
     }
 
     data class Code(val value: String, val secondsRemaining: Int)
