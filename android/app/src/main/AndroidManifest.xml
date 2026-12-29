@@ -25,7 +25,7 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/rustite_file_paths" />
         </provider>
-        <activity android:name=".ComponentStoreActivity" android:exported="false" />
+        <activity android:name=".ComponentStoreActivity" android:exported="false" />\n        <activity android:name=".RustiteAuthenticatorActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="false" android:resizeableActivity="true" android:documentLaunchMode="always" />
         <activity android:name=".VoidActivity" android:exported="false" android:resizeableActivity="true" />
         <activity android:name=".VoidWorkspaceOpenActivity" android:exported="true" android:resizeableActivity="false">
