@@ -556,7 +556,7 @@ class VoidActivity : ComponentActivity() {
             importWorkspacePicker.launch(arrayOf("application/vnd.rustite.void", "application/octet-stream", "*/*"))
             true
         }
-        menu.menu.add("Storage & cache").setOnMenuItemClickListener { showStorageManager(); true }
+        menu.menu.add("Rustite Authenticator").setOnMenuItemClickListener {\n            startActivity(Intent(this, RustiteAuthenticatorActivity::class.java))\n            true\n        }\n        menu.menu.add("Storage & cache").setOnMenuItemClickListener { showStorageManager(); true }
         menu.menu.add("Settings & updates").setOnMenuItemClickListener {
             startActivity(Intent(this, MainActivity::class.java)
                 .putExtra("rustite_open_browser", true)
