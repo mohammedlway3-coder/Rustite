@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.RectF
 import android.util.Base64
 import com.caverock.androidsvg.SVG
 import com.google.zxing.BarcodeFormat
@@ -53,6 +54,9 @@ internal object RustiteQrPageDetector {
             lower.contains("<image") ||
             lower.contains("<!doctype") ||
             lower.contains("<!entity") ||
+            lower.contains("@import") ||
+            lower.contains("http:") || lower.contains("https:") || lower.contains("javascript:") ||
+            Regex("""(?i)url\\(\\s*[\"']?(?!#)""").containsMatchIn(source) ||
             Regex("""(?i)(?:href|xlink:href)\s*=\s*["']\s*(?!#)[^"']+["']""").containsMatchIn(source)
         ) return null
         return try {
@@ -60,7 +64,7 @@ internal object RustiteQrPageDetector {
             val bitmap = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
-            svg.renderToCanvas(canvas, 0f, 0f, 1024f, 1024f)
+            svg.renderToCanvas(canvas, RectF(0f, 0f, 1024f, 1024f))
             bitmap
         } catch (_: Exception) {
             null
