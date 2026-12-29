@@ -2,9 +2,31 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /rustiteUsers/{userId} {
-      allow read, write: if request.auth != null
-        && request.auth.uid == userId
-        && request.auth.token.email_verified == true;
+      function isOwner() {
+        return request.auth != null
+          && request.auth.uid == userId
+          && request.auth.token.email_verified == true;
+      }
+      allow read: if isOwner();
+      allow create: if isOwner()
+        && (!request.resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
+          || request.resource.data.marketplaceTosAcknowledged == true);
+      allow update: if isOwner()
+        && (
+          (!resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
+            && (!request.resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
+              || request.resource.data.marketplaceTosAcknowledged == true))
+          ||
+          (resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
+            && request.resource.data.get('marketplaceTosAcknowledged', false)
+              == resource.data.marketplaceTosAcknowledged
+            && request.resource.data.get('marketplaceTosVersion', 0)
+              == resource.data.get('marketplaceTosVersion', 0)
+            && request.resource.data.get('marketplaceTosAcknowledgedAt', null)
+              == resource.data.get('marketplaceTosAcknowledgedAt', null))
+        );
+      // Keep the account document and its permanent acknowledgement from being deleted by clients.
+      allow delete: if false;
     }
     match /rustiteUsers/{userId}/relayInbox/{itemId} {
       function isOwner() {

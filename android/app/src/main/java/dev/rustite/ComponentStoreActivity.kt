@@ -92,14 +92,84 @@ class ComponentStoreActivity : ComponentActivity() {
         }
         root.addView(status)
         setContentView(root)
-        loadCatalog()
+        ensureMarketplaceTermsAccepted()
     }
 
     override fun onResume() {
         super.onResume()
+        if (marketplaceTermsPrefs.getBoolean("cloud_pending", false)) syncMarketplaceAcknowledgement()
         if (::body.isInitialized && components.isNotEmpty() && !busy) renderCatalog()
     }
 
+    private val marketplaceTermsPrefs by lazy {
+        getSharedPreferences("rustite_marketplace_terms", MODE_PRIVATE)
+    }
+
+    private fun ensureMarketplaceTermsAccepted() {
+        val localAccepted = marketplaceTermsPrefs.getBoolean("acknowledged_v1", false)
+        val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
+        if (user == null) {
+            if (localAccepted) loadCatalog() else showMarketplaceTermsDialog()
+            return
+        }
+        val document = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            .collection("rustiteUsers").document(user.uid)
+        document.get().addOnSuccessListener { snapshot ->
+            if (snapshot.getBoolean("marketplaceTosAcknowledged") == true) {
+                marketplaceTermsPrefs.edit().putBoolean("acknowledged_v1", true).putBoolean("cloud_pending", false).apply()
+                loadCatalog()
+            } else if (localAccepted) {
+                syncMarketplaceAcknowledgement(); loadCatalog()
+            } else showMarketplaceTermsDialog()
+        }.addOnFailureListener {
+            if (localAccepted) { syncMarketplaceAcknowledgement(); loadCatalog() }
+            else showMarketplaceTermsDialog()
+        }
+    }
+
+    private fun showMarketplaceTermsDialog() {
+        val summary = "Third-party modules are independently created and may contain unsafe or malicious code. Rustite moderators and automated checks can miss harmful modules, so Marketplace verification is not a safety guarantee. Review each module's requested permissions and only activate modules you trust."
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Rustite Marketplace Safety Notice")
+            .setMessage(summary)
+            .setNeutralButton("View TOS", null)
+            .setNegativeButton("No thanks") { _, _ -> finish() }
+            .setPositiveButton("Acknowledge") { _, _ ->
+                marketplaceTermsPrefs.edit().putBoolean("acknowledged_v1", true).putBoolean("cloud_pending", true).apply()
+                syncMarketplaceAcknowledgement()
+                loadCatalog()
+            }
+            .setCancelable(false).create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                android.app.AlertDialog.Builder(this).setTitle("Rustite Marketplace Terms")
+                    .setMessage(MARKETPLACE_TOS).setPositiveButton("Back", null).show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun syncMarketplaceAcknowledgement() {
+        val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null } ?: return
+        val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+        val document = firestore.collection("rustiteUsers").document(user.uid)
+        firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(document)
+            if (!snapshot.contains("marketplaceTosAcknowledged")) {
+                transaction.set(document, mapOf(
+                    "marketplaceTosAcknowledged" to true,
+                    "marketplaceTosVersion" to 1,
+                    "marketplaceTosAcknowledgedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                ), com.google.firebase.firestore.SetOptions.merge())
+            }
+            true
+        }.addOnSuccessListener {
+            document.get().addOnSuccessListener { snapshot ->
+                if (snapshot.getBoolean("marketplaceTosAcknowledged") == true)
+                    marketplaceTermsPrefs.edit().putBoolean("cloud_pending", false).apply()
+            }
+        }
+    }
     private fun loadCatalog() {
         if (busy) return
         busy = true
@@ -489,6 +559,18 @@ class ComponentStoreActivity : ComponentActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val MARKETPLACE_TOS = """RUSTITE MARKETPLACE TERMS AND SAFETY NOTICE
+
+1. Third-party modules are independently developed and are not necessarily created, maintained, or controlled by the Rustite team.
+
+2. Rustite moderators and automated checks make reasonable efforts to identify malicious or unsafe modules, but they may miss harmful content. A listing or valid publisher signature is not a guarantee that a module is safe.
+
+3. Before activating a module, review its requested permissions and decide whether they are appropriate for its advertised functionality. Do not activate modules you do not trust.
+
+4. Module permissions and material permission changes must be presented for review before activation. Users should report suspicious modules and security issues to the Rustite team.
+
+5. Rustite cannot guarantee the behaviour of independently developed software. Nothing in these terms removes rights or protections that cannot legally be excluded."""
+
         private const val KEY_ID = "rustite-marketplace-2026-12"
         private const val PINNED_PUBLIC_KEY = "MCowBQYDK2VwAyEAzSPRd1TMs62NQFvv4ah5tvBZirVhQLdqewDHMlT8rQo="
         private const val CATALOG_URL = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite-Modules/main/index.json"

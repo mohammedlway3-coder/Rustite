@@ -1378,6 +1378,40 @@ browser = RustiteGeckoBrowserView(
         header.addView(TextView(this).apply { text = "  DEVELOPER CONSOLE"; textSize = 18f; setTextColor(textColor); typeface = android.graphics.Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(0, -2, 1f))
         screen.addView(header)
         screen.addView(TextView(this).apply { text = "On-device diagnostic history · newest entries last · maximum 250 entries"; textSize = 12f; setTextColor(mutedColor); setPadding(0, dp(10), 0, dp(12)) })
+        screen.addView(makeButton("Inspect Marketplace TOS acknowledgement", panelColor, textColor, 42).apply {
+            setOnClickListener {
+                val localAccepted = getSharedPreferences("rustite_marketplace_terms", MODE_PRIVATE)
+                    .getBoolean("acknowledged_v1", false)
+                val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
+                val localLine = "Local acknowledgement: " + if (localAccepted) "RECORDED" else "NOT RECORDED"
+                if (user == null) {
+                    android.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Marketplace TOS status")
+                        .setMessage(localLine + "\nCloud status: no signed-in account")
+                        .setPositiveButton("OK", null).show()
+                } else {
+                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                        .collection("rustiteUsers").document(user.uid).get()
+                        .addOnSuccessListener { snapshot ->
+                            val cloudAccepted = snapshot.getBoolean("marketplaceTosAcknowledged") == true
+                            val pending = getSharedPreferences("rustite_marketplace_terms", MODE_PRIVATE)
+                                .getBoolean("cloud_pending", false)
+                            android.app.AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Marketplace TOS status")
+                                .setMessage(localLine + "\nFirestore acknowledgement: " +
+                                    (if (cloudAccepted) "RECORDED" else "NOT RECORDED") +
+                                    "\nPending cloud sync: " + pending)
+                                .setPositiveButton("OK", null).show()
+                        }
+                        .addOnFailureListener { error ->
+                            android.app.AlertDialog.Builder(this@MainActivity)
+                                .setTitle("Marketplace TOS status")
+                                .setMessage(localLine + "\nFirestore status unavailable: " + (error.localizedMessage ?: "offline"))
+                                .setPositiveButton("OK", null).show()
+                        }
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(8) })
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val copy = makeButton("Copy logs", accentColor, Color.WHITE, 44)
         val clear = makeButton("Clear logs", panelColor, textColor, 44)
@@ -2048,7 +2082,7 @@ browser = RustiteGeckoBrowserView(
 
     private fun uploadCloudData(showMessage: Boolean = true) {
         try {
-            cloudDocument().set(cloudPayload()).addOnSuccessListener {
+            cloudDocument().set(cloudPayload(), com.google.firebase.firestore.SetOptions.merge()).addOnSuccessListener {
                 prefs.edit().putBoolean("cloud_sync_enabled", true).apply()
                 cloudSyncEnabled = true
                 if (showMessage) Toast.makeText(this, "Rustite data uploaded. Sync is enabled on this device.", Toast.LENGTH_LONG).show()
