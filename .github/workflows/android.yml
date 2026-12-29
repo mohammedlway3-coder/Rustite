@@ -35,6 +35,8 @@ jobs:
           targets: aarch64-linux-android, armv7-linux-androideabi, i686-linux-android, x86_64-linux-android
       - name: Test Rust native core
         run: cargo test --manifest-path native/rustite_core/Cargo.toml
+      - name: Check browser security baseline
+        run: python3 scripts/check_browser_security.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -72,6 +74,8 @@ jobs:
           targets: aarch64-linux-android, armv7-linux-androideabi, i686-linux-android, x86_64-linux-android
       - name: Test Rust native core
         run: cargo test --manifest-path native/rustite_core/Cargo.toml
+      - name: Check browser security baseline
+        run: python3 scripts/check_browser_security.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
