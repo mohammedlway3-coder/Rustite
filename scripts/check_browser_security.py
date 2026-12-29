@@ -14,6 +14,8 @@ extension = read("android/app/src/main/assets/rustite_gecko_bridge/manifest.json
 main = read("android/app/src/main/java/dev/rustite/MainActivity.kt")
 engine = read("android/app/src/main/java/dev/rustite/GeckoBrowserEngine.kt")
 store = read("android/app/src/main/java/dev/rustite/ComponentStoreActivity.kt")
+sentinel = read("android/app/src/main/java/dev/rustite/RustiteSentinelActivity.kt")
+qr_detector = read("android/app/src/main/java/dev/rustite/RustiteQrPageDetector.kt")
 firestore_rules = read("firestore.rules")
 
 assert 'android:usesCleartextTraffic="false"' in manifest, "App-wide cleartext traffic must stay disabled"
@@ -23,6 +25,13 @@ assert "MIXED_CONTENT_NEVER_ALLOW" in main, "Mini WebView must block mixed conte
 assert "settings.safeBrowsingEnabled = true" in main, "Mini WebView Safe Browsing must stay enabled"
 assert "setAcceptThirdPartyCookies(this, false)" in main, "Mini WebView must block third-party cookies"
 assert "settings.allowFileAccess = false" in main and "settings.allowContentAccess = false" in main, "Mini WebView local file/content access must stay disabled"
+void = read("android/app/src/main/java/dev/rustite/VoidActivity.kt")
+assert "settings.allowFileAccess = false" in void and "settings.allowContentAccess = false" in void, "Void WebView local file/content access must stay disabled"
+assert "settings.allowUniversalAccessFromFileURLs = false" in void, "Void WebView universal file URL access must stay disabled"
+assert "handler?.cancel()" in void and "handler?.proceed()" not in void, "Void WebView must cancel TLS certificate errors"
+assert "Allow website access?" in void and "request.origin" in void, "Void WebView permissions must require per-origin consent"
+assert "if (!isUserGesture) return false" in void, "Void WebView popups must require a user gesture"
+assert "onReceivedSslError" in void, "Void WebView must explicitly handle TLS errors"
 assert 'scheme == "http" || scheme == "https"' in engine, "Gecko navigation must keep its explicit web-scheme allowlist"
 assert 'setOf("mailto", "tel", "sms", "geo")' in main, "External protocol allowlist changed; review before widening"
 
@@ -34,5 +43,20 @@ assert "SetOptions.merge()" in main, "Cloud sync must preserve the separate Mark
 assert "allow delete: if false;" in firestore_rules, "Account document deletion must not erase the permanent acknowledgement"
 assert "request.resource.data.get('marketplaceTosAcknowledged', false)" in firestore_rules and "== resource.data.marketplaceTosAcknowledged" in firestore_rules, "Firestore must prevent changing an existing acknowledgement"
 assert "marketplaceTosAcknowledged" in firestore_rules, "Firestore rules must protect the acknowledgement fields"
+
+assert 'android:name=".RustiteSentinelActivity"' in manifest, "Sentinel Security Centre must be registered"
+assert "RustiteSentinelActivity" in main, "Browser menu must expose Sentinel"
+assert "RustiteSentinelActivity" in read("android/app/src/main/java/dev/rustite/VoidActivity.kt"), "Void menu must expose Sentinel"
+assert "FLAG_DEBUGGABLE" in sentinel and "FLAG_ALLOW_BACKUP" in sentinel, "Sentinel package-flag checks are missing"
+assert "FLAG_USES_CLEARTEXT_TRAFFIC" in sentinel, "Sentinel cleartext-policy check is missing"
+assert "RustiteAuthenticatorVault" in sentinel, "Sentinel must check local vault readability"
+assert "not yet inventory" in sentinel and "not included in this first Sentinel scan" in sentinel, "Sentinel limitations must be explicit"
+assert "uninstall" not in sentinel.lower() and "delete(" not in sentinel.lower(), "Initial Sentinel scan must remain read-only"
+
+assert "rasterizeInlineSvg" in qr_detector and "image/svg+xml" in qr_detector, "Inline SVG QR decoding is missing"
+assert "document.querySelectorAll('img,canvas,svg')" in qr_detector, "QR scan must inspect image, canvas and inline SVG elements"
+assert ".slice(0,24)" not in qr_detector, "QR scan must not truncate candidates before visibility checks"
+assert "ALSO_INVERTED" in qr_detector, "QR scan should support inverted QR designs"
+assert "listOf(900L, 1900L, 3400L)" in main, "Browser QR scan retry schedule is missing"
 
 print("Rustite browser security baseline checks passed.")

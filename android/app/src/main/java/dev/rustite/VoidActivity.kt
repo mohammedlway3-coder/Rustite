@@ -561,6 +561,10 @@ class VoidActivity : ComponentActivity() {
             startActivity(Intent(this, RustiteAuthenticatorActivity::class.java))
             true
         }
+        menu.menu.add("Rustite Sentinel · Security Centre").setOnMenuItemClickListener {
+            startActivity(Intent(this, RustiteSentinelActivity::class.java))
+            true
+        }
         menu.menu.add("Storage & cache").setOnMenuItemClickListener { showStorageManager(); true }
         menu.menu.add("Settings & updates").setOnMenuItemClickListener {
             startActivity(Intent(this, MainActivity::class.java)
@@ -754,6 +758,17 @@ class VoidActivity : ComponentActivity() {
             }
         }.apply { visibility = View.GONE }
         header.addView(qrActionButton, 2, LinearLayout.LayoutParams(dp(44), dp(34)))
+
+        fun scanQrInWebsite(view: WebView, expectedUrl: String? = view.url) {
+            if (expectedUrl.isNullOrBlank() || view.url != expectedUrl || isFinishing || isDestroyed) return
+            view.evaluateJavascript(RustiteQrPageDetector.SCAN_PAGE_SCRIPT) { raw ->
+                val found = RustiteQrPageDetector.decodeResults(raw).firstOrNull()
+                if (found != null && view.url == expectedUrl && !isFinishing && !isDestroyed) {
+                    detectedQrPayload = found
+                    qrActionButton.visibility = View.VISIBLE
+                }
+            }
+        }
         if (dockerId != null && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             card.second.addView(TextView(this).apply {
                 text = "This WebView provider does not support isolated Docker profiles. Update Android System WebView. No page was loaded in the shared profile."
@@ -786,6 +801,14 @@ class VoidActivity : ComponentActivity() {
             settings.userAgentString = if (prefs.getBoolean("desktop", false)) defaultAgent.replace(" Mobile", "") else defaultAgent
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            @Suppress("DEPRECATION")
+            run {
+                settings.allowFileAccessFromFileURLs = false
+                settings.allowUniversalAccessFromFileURLs = false
+            }
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.safeBrowsingEnabled = true
+            settings.javaScriptCanOpenWindowsAutomatically = false
             val webAuthnSupportEnabled = RustiteWebAuth.enable(this)
             recordVoidEvent("Android WebView WebAuthn app-domain support enabled: $webAuthnSupportEnabled")
             // Rustite WebViews share Android's app-wide CookieManager.
@@ -821,6 +844,16 @@ class VoidActivity : ComponentActivity() {
 
                 override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean =
                     handleExternalUri(request?.url?.toString())
+
+                @Suppress("DEPRECATION")
+                override fun onReceivedSslError(
+                    view: WebView?,
+                    handler: android.webkit.SslErrorHandler?,
+                    error: android.net.http.SslError?
+                ) {
+                    recordVoidEvent("Blocked TLS certificate error in Void WebView")
+                    handler?.cancel()
+                }
 
                 override fun onRenderProcessGone(
                     view: WebView,
@@ -882,17 +915,10 @@ class VoidActivity : ComponentActivity() {
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
                     if (!addressField.hasFocus() && !pageUrl.isNullOrBlank()) addressField.setText(pageUrl)
-                    view.postDelayed({
-                        if (view.url == pageUrl && !isFinishing && !isDestroyed) {
-                            view.evaluateJavascript(RustiteQrPageDetector.SCAN_PAGE_SCRIPT) { raw ->
-                                val found = RustiteQrPageDetector.decodeResults(raw).firstOrNull()
-                                if (found != null && view.url == pageUrl && !isFinishing && !isDestroyed) {
-                                    detectedQrPayload = found
-                                    qrActionButton.visibility = View.VISIBLE
-                                }
-                            }
-                        }
-                    }, 900L)
+                    // Retry as lazy images and SVG assets arrive; later scrolls trigger another scan.
+                    listOf(900L, 1900L, 3400L).forEach { delay ->
+                        view.postDelayed({ scanQrInWebsite(view, pageUrl) }, delay)
+                    }
                     if (pageUrl?.contains("auth.openai.com", ignoreCase = true) == true) {
                         probeVoidWebAuthnCapabilities(view)
                     }
@@ -925,29 +951,61 @@ class VoidActivity : ComponentActivity() {
 
                 override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
                     runOnUiThread {
-                        val needed = request.resources.mapNotNull { resource ->
-                            when (resource) {
-                                android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE -> android.Manifest.permission.CAMERA
-                                android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE -> android.Manifest.permission.RECORD_AUDIO
-                                else -> null
-                            }
-                        }.distinct()
-                        if (needed.isEmpty()) {
-                            request.deny()
-                        } else {
-                            val missing = needed.filter {
-                                checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                            }
-                            if (missing.isEmpty()) {
-                                request.grant(request.resources.filter {
-                                    it == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
-                                        it == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE
-                                }.toTypedArray())                            } else {
-                                pendingWebPermission?.deny()
-                                pendingWebPermission = request
-                                webPermissionLauncher.launch(missing.toTypedArray())
-                            }
+                        val allowedResources = request.resources.filter { resource ->
+                            resource == android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                                resource == android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE
                         }
+                        if (allowedResources.isEmpty()) {
+                            request.deny()
+                            return@runOnUiThread
+                        }
+
+                        // Android runtime permission is only the OS-level gate.
+                        // Every website origin must separately receive explicit consent.
+                        pendingWebPermission?.takeIf { it !== request }?.deny()
+                        pendingWebPermission = request
+                        val origin = request.origin
+                        val originLabel = origin.host ?: origin.toString()
+                        val requestedNames = buildList {
+                            if (android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE in allowedResources) add("camera")
+                            if (android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE in allowedResources) add("microphone")
+                        }.joinToString(" and ")
+
+                        android.app.AlertDialog.Builder(this@VoidActivity)
+                            .setTitle("Allow website access?")
+                            .setMessage("$originLabel wants to use your $requestedNames. Rustite will only grant the resources you approve for this request.")
+                            .setNegativeButton("Deny") { _, _ ->
+                                if (pendingWebPermission === request) pendingWebPermission = null
+                                request.deny()
+                            }
+                            .setPositiveButton("Continue") { _, _ ->
+                                if (pendingWebPermission !== request) {
+                                    request.deny()
+                                    return@setPositiveButton
+                                }
+                                val missing = allowedResources.mapNotNull { resource ->
+                                    when (resource) {
+                                        android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                                            android.Manifest.permission.CAMERA
+                                        android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                                            android.Manifest.permission.RECORD_AUDIO
+                                        else -> null
+                                    }
+                                }.distinct().filter {
+                                    checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                }
+                                if (missing.isEmpty()) {
+                                    pendingWebPermission = null
+                                    request.grant(allowedResources.toTypedArray())
+                                } else {
+                                    webPermissionLauncher.launch(missing.toTypedArray())
+                                }
+                            }
+                            .setOnCancelListener {
+                                if (pendingWebPermission === request) pendingWebPermission = null
+                                request.deny()
+                            }
+                            .show()
                     }
                 }
 
@@ -961,6 +1019,7 @@ class VoidActivity : ComponentActivity() {
                     isUserGesture: Boolean,
                     resultMsg: android.os.Message?
                 ): Boolean {
+                    if (!isUserGesture) return false
                     val parentWeb = view ?: return false
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                     // Route popup-window links into this card's existing page instead
@@ -970,6 +1029,11 @@ class VoidActivity : ComponentActivity() {
                     RustiteWebAuth.enable(popup)
                     popup.settings.javaScriptEnabled = parentWeb.settings.javaScriptEnabled
                     popup.settings.domStorageEnabled = true
+                    popup.settings.allowFileAccess = false
+                    popup.settings.allowContentAccess = false
+                    popup.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    popup.settings.safeBrowsingEnabled = true
+                    popup.settings.javaScriptCanOpenWindowsAutomatically = false
                     popup.webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(v: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
                             val target = request?.url?.toString() ?: return false
@@ -1063,6 +1127,10 @@ class VoidActivity : ComponentActivity() {
                                 Toast.makeText(this@VoidActivity, "QR code detected.", Toast.LENGTH_SHORT).show()
                             }
                         }
+                    }
+                    if (kotlin.math.abs(event.rawY - refreshStartY) > dp(28) ||
+                        kotlin.math.abs(event.rawX - refreshStartX) > dp(28)) {
+                        web.postDelayed({ scanQrInWebsite(web) }, 350L)
                     }
                     refreshStartedInTopQuarter = false
                     refreshStartedAtPageTop = false

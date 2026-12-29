@@ -1,0 +1,358 @@
+package dev.rustite
+
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+/**
+ * First Sentinel Security Centre release.
+ *
+ * This scan is deliberately read-only. It inspects Rustite's installed package
+ * metadata, Android-enforced signer metadata, app security flags, declared
+ * camera/microphone permission state, and the local authenticator vault.
+ * It does not claim to audit arbitrary installed apps or marketplace modules.
+ */
+class RustiteSentinelActivity : ComponentActivity() {
+    private data class Check(
+        val section: String,
+        val title: String,
+        val state: String,
+        val detail: String,
+        val risk: Int = 0
+    )
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private val red = android.graphics.Color.rgb(229, 57, 69)
+    private val backgroundColor = android.graphics.Color.rgb(10, 10, 14)
+    private val panel = android.graphics.Color.rgb(24, 24, 29)
+    private val white = android.graphics.Color.rgb(242, 242, 245)
+    private val muted = android.graphics.Color.rgb(166, 158, 164)
+    private lateinit var content: LinearLayout
+    private lateinit var status: TextView
+    private lateinit var runButton: Button
+    private var scanRunning = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = backgroundColor
+        window.navigationBarColor = backgroundColor
+        buildScreen()
+        showPreviousScan()
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun buildScreen() {
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(backgroundColor)
+            isFillViewport = true
+        }
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(28))
+        }
+        scroll.addView(content)
+        setContentView(scroll)
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(button("‹", false) { finish() }, LinearLayout.LayoutParams(dp(46), dp(46)))
+        header.addView(TextView(this).apply {
+            text = "RUSTITE  /  SENTINEL"
+            textSize = 15f
+            letterSpacing = 0.08f
+            setTextColor(red)
+            setPadding(dp(12), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        content.addView(header)
+
+        content.addView(label("SECURITY CENTRE", 25f, white).apply {
+            setPadding(0, dp(20), 0, dp(4))
+        })
+        content.addView(label(
+            "A read-only health check for Rustite's own security foundations.",
+            13f, muted
+        ).apply { setPadding(0, 0, 0, dp(16)) })
+
+        runButton = button("▶  RUN DEEP SCAN", true) { runDeepScan() }
+        content.addView(runButton, LinearLayout.LayoutParams(-1, dp(54)).apply {
+            bottomMargin = dp(12)
+        })
+        status = label("No scan has been run in this session.", 13f, muted)
+        content.addView(status, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(12)
+        })
+
+        val scope = card()
+        scope.addView(label("WHAT THIS VERSION CHECKS", 11f, red))
+        scope.addView(label(
+            "• Installed Rustite package and signer metadata\n" +
+            "• Debug, backup and cleartext-network flags\n" +
+            "• Rustite APK file presence\n" +
+            "• Camera and microphone permission state\n" +
+            "• Encrypted local authenticator vault readability\n\n" +
+            "This first version does not yet deeply inspect marketplace modules, other installed apps, website content, or every update artifact. A clean result is not a guarantee that the device or app is malware-free.",
+            12f, muted
+        ).apply { setPadding(0, dp(8), 0, 0) })
+        content.addView(scope)
+    }
+
+    private fun runDeepScan() {
+        if (scanRunning) return
+        scanRunning = true
+        runButton.isEnabled = false
+        runButton.text = "SCANNING…"
+        status.text = "Inspecting local security state. No files or settings will be changed."
+        worker.execute {
+            val checks = try {
+                performScan()
+            } catch (error: Exception) {
+                listOf(Check("SYSTEM INTEGRITY", "Deep Scan execution", "FAILED",
+                    "The scan stopped safely: ${error.javaClass.simpleName}", 2))
+            }
+            val high = checks.count { it.risk >= 2 }
+            val warnings = checks.count { it.risk == 1 }
+            val stamp = System.currentTimeMillis()
+            getSharedPreferences("rustite_sentinel", MODE_PRIVATE).edit()
+                .putLong("last_scan_at", stamp)
+                .putInt("last_scan_high", high)
+                .putInt("last_scan_warnings", warnings)
+                .putInt("last_scan_checks", checks.size)
+                .apply()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                scanRunning = false
+                runButton.isEnabled = true
+                runButton.text = "↻  RUN DEEP SCAN AGAIN"
+                status.text = when {
+                    high > 0 -> "SCAN COMPLETE · $high high-risk finding(s) · $warnings warning(s)"
+                    warnings > 0 -> "SCAN COMPLETE · $warnings warning(s) · no high-risk findings"
+                    else -> "SCAN COMPLETE · no issues found in the checks performed"
+                }
+                status.setTextColor(if (high > 0) red else if (warnings > 0) 0xffffc36b.toInt() else 0xff7bd89b.toInt())
+                renderChecks(checks, stamp)
+            }
+        }
+    }
+
+    private fun performScan(): List<Check> {
+        val checks = mutableListOf<Check>()
+        val appInfo = try {
+            packageManager.getApplicationInfo(packageName, 0)
+        } catch (error: Exception) {
+            checks += Check("SYSTEM INTEGRITY", "Rustite package metadata", "FAILED",
+                "Android could not read the installed package: ${error.javaClass.simpleName}", 3)
+            return checks
+        }
+
+        @Suppress("DEPRECATION")
+        val legacySignerFlag = PackageManager.GET_SIGNATURES
+        val signerFlag = if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            legacySignerFlag
+        }
+        val packageInfo = try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(
+                    (signerFlag or PackageManager.GET_PERMISSIONS).toLong()
+                ))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo(packageName,
+                    signerFlag or PackageManager.GET_PERMISSIONS)
+            }
+        } catch (error: Exception) {
+            null
+        }
+
+        if (packageInfo == null) {
+            checks += Check("SYSTEM INTEGRITY", "Installed package metadata", "FAILED",
+                "PackageManager could not return Rustite's package information.", 3)
+        } else {
+            checks += Check("SYSTEM INTEGRITY", "Package identity", "PASS",
+                "${packageInfo.packageName} · version ${packageInfo.versionName ?: "unknown"}")
+
+            val signers = signingCertificates(packageInfo)
+            if (signers.isEmpty()) {
+                checks += Check("SYSTEM INTEGRITY", "APK signer metadata", "FAILED",
+                    "No signing certificate was returned by Android Package Manager.", 3)
+            } else {
+                val fingerprints = signers.map { cert ->
+                    MessageDigest.getInstance("SHA-256").digest(cert.toByteArray())
+                        .joinToString(":") { "%02X".format(it) }
+                }
+                checks += Check("SYSTEM INTEGRITY", "APK signer metadata", "PASS",
+                    "Android reports ${signers.size} current signer(s). SHA-256: ${fingerprints.joinToString(" · ")}. Android verifies APK signatures during installation; this check does not independently compare the signer to an external Rustite release-key pin.")
+            }
+        }
+
+        val debug = appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        checks += if (debug) Check("SYSTEM INTEGRITY", "Debuggable build", "WARNING",
+            "This installed build is marked debuggable.", 1)
+        else Check("SYSTEM INTEGRITY", "Debuggable build", "PASS",
+            "The installed package is not marked debuggable.")
+
+        val backup = appInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP != 0
+        checks += if (backup) Check("SYSTEM INTEGRITY", "Android app backup", "WARNING",
+            "Android reports backup enabled for this package.", 1)
+        else Check("SYSTEM INTEGRITY", "Android app backup", "PASS",
+            "Android backup is disabled for this package.")
+
+        val cleartext = appInfo.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC != 0
+        checks += if (cleartext) Check("NETWORK POLICY", "Cleartext traffic", "HIGH RISK",
+            "The installed package metadata permits cleartext network traffic.", 2)
+        else Check("NETWORK POLICY", "Cleartext traffic", "PASS",
+            "The installed package metadata does not opt into cleartext traffic.")
+
+        val apkFiles = mutableListOf<String>()
+        appInfo.sourceDir?.let { apkFiles.add(it) }
+        appInfo.splitSourceDirs?.forEach { apkFiles.add(it) }
+        val missingFiles = apkFiles.filterNot { File(it).isFile }
+        checks += if (apkFiles.isNotEmpty() && missingFiles.isEmpty()) {
+            Check("SYSTEM INTEGRITY", "Installed APK files", "PASS",
+                "${apkFiles.size} base/split APK file(s) are present.")
+        } else {
+            Check("SYSTEM INTEGRITY", "Installed APK files", "WARNING",
+                "Could not confirm every installed APK path. Android may restrict access to package files.", 1)
+        }
+
+        val requested = packageInfo?.requestedPermissions?.toSet().orEmpty()
+        listOf(
+            android.Manifest.permission.CAMERA to "Camera",
+            android.Manifest.permission.RECORD_AUDIO to "Microphone"
+        ).forEach { (permission, title) ->
+            if (permission in requested) {
+                val granted = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+                checks += Check("PERMISSIONS", title, if (granted) "GRANTED" else "NOT GRANTED",
+                    if (granted) "Rustite currently has this Android permission. Review it in Android settings if you do not expect to use the related feature."
+                    else "The permission is declared but is not currently granted.")
+            } else {
+                checks += Check("PERMISSIONS", title, "NOT DECLARED",
+                    "This permission is not declared by the installed package.")
+            }
+        }
+
+        try {
+            val entries = RustiteAuthenticatorVault(
+                getSharedPreferences("rustite_authenticator_vault", MODE_PRIVATE)
+            ).list()
+            checks += Check("LOCAL DATA", "Authenticator vault", "PASS",
+                "Encrypted vault authenticated successfully. ${entries.size} record(s) are present; secret values were not displayed.")
+        } catch (error: Exception) {
+            checks += Check("LOCAL DATA", "Authenticator vault", "WARNING",
+                "The encrypted vault could not be read. Its data was not changed. ${error.javaClass.simpleName}", 1)
+        }
+
+        checks += Check("MARKETPLACE MODULES", "Installed module audit", "NOT SCANNED",
+            "Publisher signatures and APK hashes are checked during Marketplace installation. Sentinel does not yet inventory and rescan all installed modules.")
+        checks += Check("UPDATE SECURITY", "Update-chain audit", "NOT SCANNED",
+            "A full audit of cached update metadata, delta artifacts and release-key pinning is not included in this first Sentinel scan.")
+        return checks
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signingCertificates(info: PackageInfo): List<android.content.pm.Signature> {
+        return if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners?.toList().orEmpty()
+        } else {
+            info.signatures?.toList().orEmpty()
+        }
+    }
+
+    private fun showPreviousScan() {
+        val prefs = getSharedPreferences("rustite_sentinel", MODE_PRIVATE)
+        val last = prefs.getLong("last_scan_at", 0L)
+        if (last == 0L) return
+        val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(last))
+        status.text = "LAST SCAN · $time · ${prefs.getInt("last_scan_checks", 0)} checks · ${prefs.getInt("last_scan_high", 0)} high-risk · ${prefs.getInt("last_scan_warnings", 0)} warning(s)"
+        status.setTextColor(muted)
+    }
+
+    private fun renderChecks(checks: List<Check>, stamp: Long) {
+        content.removeViews(6, content.childCount - 6)
+        val grouped = checks.groupBy { it.section }
+        grouped.forEach { (section, items) ->
+            val box = card()
+            box.addView(label(section, 11f, red))
+            items.forEach { item ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, dp(10), 0, dp(8))
+                }
+                val title = TextView(this).apply {
+                    text = "${item.title}  ·  ${item.state}"
+                    textSize = 13f
+                    setTextColor(when {
+                        item.risk >= 2 -> red
+                        item.risk == 1 -> 0xffffc36b.toInt()
+                        item.state == "PASS" -> 0xff7bd89b.toInt()
+                        else -> white
+                    })
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                }
+                row.addView(title)
+                row.addView(label(item.detail, 12f, muted).apply { setPadding(0, dp(4), 0, 0) })
+                box.addView(row)
+            }
+            content.addView(box, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(10)
+            })
+        }
+        content.addView(label(
+            "Completed ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(stamp))}. Read-only scan: no settings, permissions, files, modules or account data were modified.",
+            11f, muted
+        ).apply { setPadding(dp(2), dp(14), dp(2), 0) })
+    }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(panel)
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), android.graphics.Color.rgb(65, 31, 38))
+        }
+    }
+
+    private fun label(value: String, size: Float, color: Int) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        setLineSpacing(dp(3).toFloat(), 1f)
+    }
+
+    private fun button(title: String, primary: Boolean, action: () -> Unit) = Button(this).apply {
+        text = title
+        isAllCaps = false
+        textSize = 13f
+        setTextColor(white)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(if (primary) red else panel)
+            cornerRadius = dp(11).toFloat()
+        }
+        setOnClickListener { action() }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}
