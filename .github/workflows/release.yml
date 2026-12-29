@@ -86,7 +86,7 @@ jobs:
           done
           jq -e '.apkUrl and .sha256 and .apks["arm64-v8a"]' /tmp/rustite-migration/latest.json >/dev/null
       - name: Publish migration release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: Rustite ${{ github.ref_name }}
           generate_release_notes: true

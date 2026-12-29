@@ -226,7 +226,7 @@ jobs:
           echo "Published ABI entries:"
           jq '.apks | with_entries(.value |= {sizeBytes,sha256})' /tmp/rustite-update/latest.json
       - name: Publish immutable ABI-specific APK release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: rustite-${{ env.RUSTITE_VERSION_CODE }}
           target_commitish: ${{ github.sha }}
