@@ -347,7 +347,7 @@ class RustiteSentinelActivity : ComponentActivity() {
         isAllCaps = false
         textSize = 13f
         setTextColor(white)
-        backgroundColor = android.graphics.drawable.GradientDrawable().apply {
+        background = android.graphics.drawable.GradientDrawable().apply {
             setColor(if (primary) red else panel)
             cornerRadius = dp(11).toFloat()
         }
