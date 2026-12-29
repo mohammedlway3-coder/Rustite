@@ -14,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = System.getenv("RUSTITE_VERSION_CODE")?.toIntOrNull() ?: 22
-        versionName = "1.2.3"
+        versionName = "1.2.4"
     }
 
     // Publish one signed APK per supported native ABI. No universal APK is
