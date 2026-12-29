@@ -14,6 +14,8 @@ extension = read("android/app/src/main/assets/rustite_gecko_bridge/manifest.json
 main = read("android/app/src/main/java/dev/rustite/MainActivity.kt")
 engine = read("android/app/src/main/java/dev/rustite/GeckoBrowserEngine.kt")
 store = read("android/app/src/main/java/dev/rustite/ComponentStoreActivity.kt")
+sentinel = read("android/app/src/main/java/dev/rustite/RustiteSentinelActivity.kt")
+qr_detector = read("android/app/src/main/java/dev/rustite/RustiteQrPageDetector.kt")
 firestore_rules = read("firestore.rules")
 
 assert 'android:usesCleartextTraffic="false"' in manifest, "App-wide cleartext traffic must stay disabled"
