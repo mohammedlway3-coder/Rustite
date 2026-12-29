@@ -1,6 +1,7 @@
 package dev.rustite
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -734,8 +735,8 @@ class VoidActivity : ComponentActivity() {
                     }
                 } else {
                     val target = try { android.net.Uri.parse(payload) } catch (_: Exception) { null }
-                    if (target?.scheme in listOf("http", "https") && !target.host.isNullOrBlank() &&
-                        target.userInfo.isNullOrBlank()
+                    if (target != null && target.scheme in listOf("http", "https") &&
+                        !target.host.isNullOrBlank() && target.userInfo.isNullOrBlank()
                     ) {
                         android.app.AlertDialog.Builder(this@VoidActivity)
                             .setTitle("Open QR link as a Void card?")
