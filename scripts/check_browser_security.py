@@ -13,6 +13,7 @@ manifest = read("android/app/src/main/AndroidManifest.xml")
 extension = read("android/app/src/main/assets/rustite_gecko_bridge/manifest.json")
 main = read("android/app/src/main/java/dev/rustite/MainActivity.kt")
 engine = read("android/app/src/main/java/dev/rustite/GeckoBrowserEngine.kt")
+marketplace = read("android/app/src/main/java/dev/rustite/ComponentStoreActivity.kt")
 
 assert 'android:usesCleartextTraffic="false"' in manifest, "App-wide cleartext traffic must stay disabled"
 assert '"<all_urls>"' not in extension, "Gecko extension must not request unrestricted all-URL host access"
@@ -24,4 +25,9 @@ assert "settings.allowFileAccess = false" in main and "settings.allowContentAcce
 assert 'scheme == "http" || scheme == "https"' in engine, "Gecko navigation must keep its explicit web-scheme allowlist"
 assert 'setOf("mailto", "tel", "sms", "geo")' in main, "External protocol allowlist changed; review before widening"
 
-print("Rustite browser security baseline checks passed.")
+assert "marketplace_tos_acknowledged_v1" in marketplace, "Marketplace acknowledgement flag is missing"
+assert ".putBoolean(KEY_TOS_ACKNOWLEDGED, true)" in marketplace, "Marketplace acknowledgement must be stored as true"
+assert ".remove(KEY_TOS_ACKNOWLEDGED)" not in marketplace, "Marketplace acknowledgement must not have an app reset path"
+assert "MARKETPLACE TOS ACKNOWLEDGEMENT" in main, "Developer Console must display Marketplace acknowledgement state"
+
+print("Rustite browser and Marketplace security checks passed.")
