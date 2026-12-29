@@ -1051,7 +1051,7 @@ class VoidActivity : ComponentActivity() {
                     lastQrTapY = event.y
                     if (qrTapCount >= 3) {
                         qrTapCount = 0
-                        val script = RustiteQrPageDetector.tripleTapScript(event.x, event.y)
+                        val script = RustiteQrPageDetector.tripleTapScript(event.x / resources.displayMetrics.density, event.y / resources.displayMetrics.density)
                         web.evaluateJavascript(script) { raw ->
                             val dataUri = try { org.json.JSONTokener(raw ?: "").nextValue() as? String }
                                 catch (_: Exception) { null }
