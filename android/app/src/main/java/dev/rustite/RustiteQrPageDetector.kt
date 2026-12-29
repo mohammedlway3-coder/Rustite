@@ -11,6 +11,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
+import com.google.zxing.GlobalHistogramBinarizer
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import org.json.JSONArray
@@ -56,7 +57,7 @@ internal object RustiteQrPageDetector {
             lower.contains("<!entity") ||
             lower.contains("@import") ||
             lower.contains("http:") || lower.contains("https:") || lower.contains("javascript:") ||
-            Regex("""(?i)url\\(\\s*[\"']?(?!#)""").containsMatchIn(source) ||
+            Regex("""(?i)url\(\s*["']?(?!#)""").containsMatchIn(source) ||
             Regex("""(?i)(?:href|xlink:href)\s*=\s*["']\s*(?!#)[^"']+["']""").containsMatchIn(source)
         ) return null
         return try {
@@ -82,10 +83,16 @@ internal object RustiteQrPageDetector {
             val hints = mapOf(
                 DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
                 DecodeHintType.TRY_HARDER to true,
+                DecodeHintType.ALSO_INVERTED to true,
                 DecodeHintType.CHARACTER_SET to "UTF-8"
             )
-            MultiFormatReader().apply { setHints(hints) }
-                .decode(BinaryBitmap(HybridBinarizer(source))).text
+            val reader = MultiFormatReader().apply { setHints(hints) }
+            try {
+                reader.decode(BinaryBitmap(HybridBinarizer(source))).text
+            } catch (_: Exception) {
+                reader.reset()
+                reader.decode(BinaryBitmap(GlobalHistogramBinarizer(source))).text
+            }
         } catch (_: Exception) {
             null
         } finally {
