@@ -161,7 +161,7 @@ class RustiteSentinelActivity : ComponentActivity() {
             packageManager.getApplicationInfo(packageName, 0)
         } catch (error: Exception) {
             checks += Check("SYSTEM INTEGRITY", "Rustite package metadata", "FAILED",
-                "Android could not read the installed package: \${error.javaClass.simpleName}", 3)
+                "Android could not read the installed package: ${error.javaClass.simpleName}", 3)
             return checks
         }
 
@@ -191,7 +191,7 @@ class RustiteSentinelActivity : ComponentActivity() {
                 "PackageManager could not return Rustite's package information.", 3)
         } else {
             checks += Check("SYSTEM INTEGRITY", "Package identity", "PASS",
-                "\${packageInfo.packageName} · version \${packageInfo.versionName ?: "unknown"}")
+                "${packageInfo.packageName} · version ${packageInfo.versionName ?: "unknown"}")
 
             val signers = signingCertificates(packageInfo)
             if (signers.isEmpty()) {
@@ -203,7 +203,7 @@ class RustiteSentinelActivity : ComponentActivity() {
                         .joinToString(":") { "%02X".format(it) }
                 }
                 checks += Check("SYSTEM INTEGRITY", "APK signer metadata", "PASS",
-                    "Android reports \${signers.size} current signer(s). SHA-256: \${fingerprints.joinToString(" · ")}. Android verifies APK signatures during installation; this check does not independently compare the signer to an external Rustite release-key pin.")
+                    "Android reports ${signers.size} current signer(s). SHA-256: ${fingerprints.joinToString(" · ")}. Android verifies APK signatures during installation; this check does not independently compare the signer to an external Rustite release-key pin.")
             }
         }
 
@@ -231,7 +231,7 @@ class RustiteSentinelActivity : ComponentActivity() {
         val missingFiles = apkFiles.filterNot { File(it).isFile }
         checks += if (apkFiles.isNotEmpty() && missingFiles.isEmpty()) {
             Check("SYSTEM INTEGRITY", "Installed APK files", "PASS",
-                "\${apkFiles.size} base/split APK file(s) are present.")
+                "${apkFiles.size} base/split APK file(s) are present.")
         } else {
             Check("SYSTEM INTEGRITY", "Installed APK files", "WARNING",
                 "Could not confirm every installed APK path. Android may restrict access to package files.", 1)
@@ -258,10 +258,10 @@ class RustiteSentinelActivity : ComponentActivity() {
                 getSharedPreferences("rustite_authenticator_vault", MODE_PRIVATE)
             ).list()
             checks += Check("LOCAL DATA", "Authenticator vault", "PASS",
-                "Encrypted vault authenticated successfully. \${entries.size} record(s) are present; secret values were not displayed.")
+                "Encrypted vault authenticated successfully. ${entries.size} record(s) are present; secret values were not displayed.")
         } catch (error: Exception) {
             checks += Check("LOCAL DATA", "Authenticator vault", "WARNING",
-                "The encrypted vault could not be read. Its data was not changed. \${error.javaClass.simpleName}", 1)
+                "The encrypted vault could not be read. Its data was not changed. ${error.javaClass.simpleName}", 1)
         }
 
         checks += Check("MARKETPLACE MODULES", "Installed module audit", "NOT SCANNED",
@@ -285,7 +285,7 @@ class RustiteSentinelActivity : ComponentActivity() {
         val last = prefs.getLong("last_scan_at", 0L)
         if (last == 0L) return
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(last))
-        status.text = "LAST SCAN · $time · \${prefs.getInt("last_scan_checks", 0)} checks · \${prefs.getInt("last_scan_high", 0)} high-risk · \${prefs.getInt("last_scan_warnings", 0)} warning(s)"
+        status.text = "LAST SCAN · $time · ${prefs.getInt("last_scan_checks", 0)} checks · ${prefs.getInt("last_scan_high", 0)} high-risk · ${prefs.getInt("last_scan_warnings", 0)} warning(s)"
         status.setTextColor(muted)
     }
 
@@ -301,7 +301,7 @@ class RustiteSentinelActivity : ComponentActivity() {
                     setPadding(0, dp(10), 0, dp(8))
                 }
                 val title = TextView(this).apply {
-                    text = "\${item.title}  ·  \${item.state}"
+                    text = "${item.title}  ·  ${item.state}"
                     textSize = 13f
                     setTextColor(when {
                         item.risk >= 2 -> red
@@ -320,7 +320,7 @@ class RustiteSentinelActivity : ComponentActivity() {
             })
         }
         content.addView(label(
-            "Completed \${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(stamp))}. Read-only scan: no settings, permissions, files, modules or account data were modified.",
+            "Completed ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(stamp))}. Read-only scan: no settings, permissions, files, modules or account data were modified.",
             11f, muted
         ).apply { setPadding(dp(2), dp(14), dp(2), 0) })
     }
