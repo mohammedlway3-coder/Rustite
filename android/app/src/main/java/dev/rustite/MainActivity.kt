@@ -1378,6 +1378,13 @@ browser = RustiteGeckoBrowserView(
         header.addView(TextView(this).apply { text = "  DEVELOPER CONSOLE"; textSize = 18f; setTextColor(textColor); typeface = android.graphics.Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(0, -2, 1f))
         screen.addView(header)
         screen.addView(TextView(this).apply { text = "On-device diagnostic history · newest entries last · maximum 250 entries"; textSize = 12f; setTextColor(mutedColor); setPadding(0, dp(10), 0, dp(12)) })
+        val marketplaceAcknowledged = getSharedPreferences("rustite_marketplace_policy", MODE_PRIVATE)
+            .getBoolean("marketplace_tos_acknowledged_v1", false)
+        screen.addView(TextView(this).apply {
+            text = "MARKETPLACE TOS ACKNOWLEDGEMENT · " + if (marketplaceAcknowledged) "ACKNOWLEDGED (write-once)" else "NOT ACKNOWLEDGED"
+            textSize = 12f; setTextColor(if (marketplaceAcknowledged) 0xFF80D8A0.toInt() else 0xFFFFC36B.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, dp(12))
+        })
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val copy = makeButton("Copy logs", accentColor, Color.WHITE, 44)
         val clear = makeButton("Clear logs", panelColor, textColor, 44)
