@@ -124,7 +124,12 @@ class RustiteSentinelActivity : ComponentActivity() {
         runButton.text = "SCANNING…"
         status.text = "Inspecting local security state. No files or settings will be changed."
         worker.execute {
-            val checks = performScan()
+            val checks = try {
+                performScan()
+            } catch (error: Exception) {
+                listOf(Check("SYSTEM INTEGRITY", "Deep Scan execution", "FAILED",
+                    "The scan stopped safely: ${error.javaClass.simpleName}", 2))
+            }
             val high = checks.count { it.risk >= 2 }
             val warnings = checks.count { it.risk == 1 }
             val stamp = System.currentTimeMillis()
@@ -160,11 +165,12 @@ class RustiteSentinelActivity : ComponentActivity() {
             return checks
         }
 
+        @Suppress("DEPRECATION")
+        val legacySignerFlag = PackageManager.GET_SIGNATURES
         val signerFlag = if (Build.VERSION.SDK_INT >= 28) {
             PackageManager.GET_SIGNING_CERTIFICATES
         } else {
-            @Suppress("DEPRECATION")
-            PackageManager.GET_SIGNATURES
+            legacySignerFlag
         }
         val packageInfo = try {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -219,10 +225,9 @@ class RustiteSentinelActivity : ComponentActivity() {
         else Check("NETWORK POLICY", "Cleartext traffic", "PASS",
             "The installed package metadata does not opt into cleartext traffic.")
 
-        val apkFiles = buildList {
-            appInfo.sourceDir?.let(::add)
-            appInfo.splitSourceDirs?.forEach(::add)
-        }
+        val apkFiles = mutableListOf<String>()
+        appInfo.sourceDir?.let { apkFiles.add(it) }
+        appInfo.splitSourceDirs?.forEach { apkFiles.add(it) }
         val missingFiles = apkFiles.filterNot { File(it).isFile }
         checks += if (apkFiles.isNotEmpty() && missingFiles.isEmpty()) {
             Check("SYSTEM INTEGRITY", "Installed APK files", "PASS",
