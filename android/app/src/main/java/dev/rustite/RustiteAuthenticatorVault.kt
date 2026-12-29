@@ -47,18 +47,35 @@ internal class RustiteAuthenticatorVault(
     fun list(): List<Entry> = readEntries()
 
     @Synchronized
-    fun add(issuer: String, account: String, secretBase32: String): Entry {
-        val normalized = secretBase32.replace(" ", "").replace("-", "").uppercase()
+    fun add(issuer: String, account: String, secretBase32: String): Entry =
+        add(issuer, account, secretBase32, 6, 30, "SHA1")
+
+    @Synchronized
+    fun add(
+        issuer: String,
+        account: String,
+        secretBase32: String,
+        digits: Int,
+        periodSeconds: Int,
+        algorithm: String
+    ): Entry {
+        val normalized = secretBase32.replace(" ", "").replace("-", "").trimEnd('=').uppercase()
         require(normalized.length <= 256) { "Authenticator secret is too long" }
         val secret = decodeBase32(normalized)
         require(secret.size in 10..128) { "Authenticator secret is too short" }
+        require(digits == 6 || digits == 8) { "Unsupported authenticator code length" }
+        require(periodSeconds in 1..300) { "Unsupported authenticator time period" }
+        require(algorithm in setOf("SHA1", "SHA256", "SHA512")) { "Unsupported authenticator algorithm" }
         val entries = readEntries().toMutableList()
         require(entries.size < MAX_ENTRIES) { "Authenticator vault is full" }
         val entry = Entry(
             id = randomId(),
             issuer = issuer.trim().take(80),
             account = account.trim().take(160),
-            secretBase32 = encodeBase32(secret)
+            secretBase32 = encodeBase32(secret),
+            digits = digits,
+            periodSeconds = periodSeconds,
+            algorithm = algorithm
         )
         require(entry.issuer.isNotBlank() && entry.account.isNotBlank()) {
             "Issuer and account are required"

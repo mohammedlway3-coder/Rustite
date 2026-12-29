@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -22,6 +24,19 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
+import com.google.zxing.common.HybridBinarizer
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
 
 /**
  * Local-only authenticator UI. TOTP seeds stay inside the encrypted Android Keystore vault.
@@ -32,6 +47,10 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
         RustiteAuthenticatorVault(getSharedPreferences("rustite_authenticator_vault", MODE_PRIVATE))
     }
     private val handler = Handler(Looper.getMainLooper())
+    private val imageDecoder = Executors.newSingleThreadExecutor()
+    private val galleryPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) decodeGalleryQr(uri)
+    }
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private val rows = mutableListOf<Row>()
@@ -72,6 +91,10 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
         window.statusBarColor = Color.rgb(10, 10, 14)
         window.navigationBarColor = Color.rgb(10, 10, 14)
         buildScreen()
+        intent.getStringExtra(EXTRA_PROVISIONING_URI)?.let { provisioningUri ->
+            intent.removeExtra(EXTRA_PROVISIONING_URI)
+            window.decorView.post { handleProvisioningUri(provisioningUri) }
+        }
     }
 
     override fun onResume() {
@@ -94,6 +117,7 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        imageDecoder.shutdownNow()
         super.onDestroy()
     }
 
@@ -134,8 +158,14 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
             13f, MUTED
         ).apply { setPadding(0, dp(8), 0, dp(16)) })
 
-        root.addView(actionButton("+  Add account", true) { showAddDialog() },
-            LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(14) })
+        root.addView(actionButton("+  Add account manually", true) { showAddDialog() },
+            LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        val qrActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        qrActions.addView(actionButton("Scan QR with camera", false) { scanQrWithCamera() },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(7) })
+        qrActions.addView(actionButton("Choose QR image", false) { galleryPicker.launch("image/*") },
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(7) })
+        root.addView(qrActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
         status = label("Loading your encrypted vault…", 12f, MUTED)
         root.addView(status)
@@ -183,7 +213,7 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
             }
             empty.addView(label("Your vault is empty", 18f, WHITE))
             empty.addView(label(
-                "Add an account using its setup key. QR-code scanning will be added in a later update.",
+                "Scan an authenticator QR code with your camera, choose a saved QR image, or enter a setup key manually.",
                 13f, MUTED
             ).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) })
             list.addView(empty)
@@ -238,6 +268,141 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
         }
     }
 
+    private fun scanQrWithCamera() {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue
+                if (raw.isNullOrBlank()) {
+                    Toast.makeText(this, "No readable QR data was found.", Toast.LENGTH_LONG).show()
+                } else {
+                    handleProvisioningUri(raw)
+                }
+            }
+            .addOnCanceledListener {
+                // Cancellation is an ordinary user action.
+            }
+            .addOnFailureListener {
+                Toast.makeText(
+                    this,
+                    "Camera scanner is unavailable. Check Google Play services or choose a QR image instead.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+    }
+
+    private fun decodeGalleryQr(uri: Uri) {
+        status.text = "Reading QR image locally…"
+        imageDecoder.execute {
+            val result = try {
+                val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                    val output = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        require(total <= 20 * 1024 * 1024) { "Image is too large to scan safely" }
+                        output.write(buffer, 0, count)
+                    }
+                    output.toByteArray()
+                } ?: throw IllegalArgumentException("Could not open that image")
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Selected file is not a readable image" }
+                val sample = maxOf(1, Integer.highestOneBit(maxOf(bounds.outWidth, bounds.outHeight) / 2048))
+                val bitmap = BitmapFactory.decodeByteArray(
+                    bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                ) ?: throw IllegalArgumentException("Could not decode that image")
+                try {
+                    val width = bitmap.width
+                    val height = bitmap.height
+                    val pixels = IntArray(width * height)
+                    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+                    val source = RGBLuminanceSource(width, height, pixels)
+                    val hints = mapOf(
+                        DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                        DecodeHintType.TRY_HARDER to true,
+                        DecodeHintType.CHARACTER_SET to "UTF-8"
+                    )
+                    val reader = MultiFormatReader().apply { setHints(hints) }
+                    try {
+                        reader.decode(BinaryBitmap(HybridBinarizer(source))).text
+                    } catch (_: Exception) {
+                        reader.reset()
+                        reader.decode(BinaryBitmap(GlobalHistogramBinarizer(source))).text
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            } catch (error: Exception) {
+                "ERROR:${error.message?.take(120) ?: "No QR code could be read"}"
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (result.startsWith("ERROR:")) {
+                    status.text = "No QR code imported"
+                    Toast.makeText(this, result.removePrefix("ERROR:"), Toast.LENGTH_LONG).show()
+                } else {
+                    status.text = "QR image scanned locally"
+                    handleProvisioningUri(result)
+                }
+            }
+        }
+    }
+
+    private fun handleProvisioningUri(raw: String) {
+        val provisioning = try {
+            OtpAuthUriParser.parse(raw)
+        } catch (error: Exception) {
+            Toast.makeText(
+                this,
+                error.message ?: "Unsupported authenticator QR code.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        // The QR payload is intentionally never logged, displayed, or sent to cloud services.
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Add authenticator account?")
+            .setMessage(
+                "Service: ${provisioning.issuer}\n" +
+                    "Account: ${provisioning.account}\n" +
+                    "Code format: ${provisioning.digits} digits\n" +
+                    "Refresh period: ${provisioning.periodSeconds} seconds\n" +
+                    "Algorithm: ${provisioning.algorithm}\n\n" +
+                    "The secret will be saved only in your encrypted local vault."
+            )
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save securely") { _, _ ->
+                try {
+                    vault.add(
+                        provisioning.issuer,
+                        provisioning.account,
+                        provisioning.secretBase32,
+                        provisioning.digits,
+                        provisioning.periodSeconds,
+                        provisioning.algorithm
+                    )
+                    renderVault()
+                    Toast.makeText(this, "Authenticator account added securely.", Toast.LENGTH_SHORT).show()
+                } catch (error: Exception) {
+                    Toast.makeText(
+                        this,
+                        error.message?.take(150) ?: "Could not save this authenticator account.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .show()
+    }
+
     private fun showAddDialog() {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -266,7 +431,7 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
         form.addView(secret, fieldParams())
         form.addView(label(
             "Enter the setup key provided by the service. Spaces and hyphens are ignored. " +
-                "This first version supports standard six-digit, 30-second SHA-1 codes.",
+                "Manual entry uses the standard six-digit, 30-second SHA-1 profile.",
             12f, MUTED
         ).apply { setPadding(0, dp(6), 0, 0) })
 
@@ -373,6 +538,7 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        const val EXTRA_PROVISIONING_URI = "dev.rustite.extra.AUTHENTICATOR_PROVISIONING_URI"
         private val RED = Color.rgb(239, 65, 81)
         private val RED_DARK = Color.rgb(126, 30, 46)
         private val WHITE = Color.rgb(245, 242, 244)

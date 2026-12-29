@@ -107,6 +107,12 @@ class MainActivity : ComponentActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var loadingAnimator: AnimatorSet? = null
     private var pageLoadFailed = false
+    private var detectedQrPayload: String? = null
+    private var qrPageActionButton: Button? = null
+    private var tripleTapCount = 0
+    private var lastTapAt = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
     private val showLoadingOverlay = Runnable { if (!pageLoadFailed && ::pageOverlay.isInitialized) { pageOverlay.visibility = View.VISIBLE; startCraneAnimation() } }
     private val tabs = mutableListOf<TabState>()
     private var activeTab = 0
@@ -348,6 +354,7 @@ browser = RustiteGeckoBrowserView(
                 onNavigationStarted = { url ->
                     runOnUiThread {
                         recordDevEvent("GeckoView", "Navigation started: $url")
+                        hideQrPageAction()
                         pageLoadFailed = false
                         activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
                         syncProtectionSettings()
@@ -379,7 +386,12 @@ browser = RustiteGeckoBrowserView(
                         applySiteControls(url)
                         uiHandler.removeCallbacks(showLoadingOverlay)
                         loadingAnimator?.cancel()
-                        if (!pageLoadFailed) pageOverlay.visibility = View.GONE
+                        if (!pageLoadFailed) {
+                            pageOverlay.visibility = View.GONE
+                            scheduleQrPageScan()
+                        } else {
+                            hideQrPageAction()
+                        }
                         if (tabs.isNotEmpty()) {
                             tabs[activeTab].url = if (url?.startsWith(HOME_URL) == true) "rustite://home" else url.orEmpty()
                             refreshTabRail()
@@ -480,7 +492,26 @@ browser = RustiteGeckoBrowserView(
         var pullRefreshing = false
         browser.setBrowserTouchListener { _, event ->
             when (event.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { pullStartY = event.y; pullRefreshing = false }
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    pullStartY = event.y
+                    pullRefreshing = false
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastTapAt <= 520L &&
+                        kotlin.math.abs(event.x - lastTapX) <= dp(48) &&
+                        kotlin.math.abs(event.y - lastTapY) <= dp(48)) {
+                        tripleTapCount++
+                    } else tripleTapCount = 1
+                    lastTapAt = now
+                    lastTapX = event.x
+                    lastTapY = event.y
+                    if (tripleTapCount >= 3) {
+                        tripleTapCount = 0
+                        detectQrAtPagePoint(event.x, event.y)
+                    }
+                    pullRefreshing = false
+                }
                 android.view.MotionEvent.ACTION_MOVE -> {
                     if (prefs.getBoolean("pull_refresh_enabled", true) && !pullRefreshing &&
                         browser.engine.view.scrollY <= 0 && event.y - pullStartY > dp(112)) {
@@ -489,7 +520,10 @@ browser = RustiteGeckoBrowserView(
                         browser.reload()
                     }
                 }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> pullRefreshing = false
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    pullRefreshing = false
+                    tripleTapCount = 0
+                }
             }
             false
         }
@@ -558,6 +592,14 @@ browser = RustiteGeckoBrowserView(
         }
         pageOverlay.addView(loadingLabel)
         pageFrame.addView(pageOverlay, FrameLayout.LayoutParams(-1, -1))
+        qrPageActionButton = makeButton("QR  ·  OPEN", Color.rgb(35, 20, 25), Color.WHITE, 118).apply {
+            visibility = View.GONE
+            elevation = dp(10).toFloat()
+            setOnClickListener { handleDetectedPageQr() }
+        }
+        pageFrame.addView(qrPageActionButton, FrameLayout.LayoutParams(dp(132), dp(44), Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(0, 0, dp(14), dp(18))
+        })
         fullscreenButtonOverlay = makeButton("⛶", panelColor, accentColor, 48).apply {
             contentDescription = "Restore browser controls"
             visibility = View.GONE
@@ -878,6 +920,97 @@ browser = RustiteGeckoBrowserView(
         }
     }
 
+
+    private fun hideQrPageAction() {
+        detectedQrPayload = null
+        qrPageActionButton?.visibility = View.GONE
+    }
+
+    private fun showQrPageAction(payload: String) {
+        val clean = payload.trim()
+        if (clean.isBlank()) return
+        detectedQrPayload = clean
+        qrPageActionButton?.visibility = View.VISIBLE
+    }
+
+    private fun scheduleQrPageScan() {
+        hideQrPageAction()
+        val pageUrl = browser.url
+        uiHandler.postDelayed({
+            if (isFinishing || isDestroyed || browser.url != pageUrl) return@postDelayed
+            browser.evaluateJavascript(RustiteQrPageDetector.SCAN_PAGE_SCRIPT) { raw ->
+                runOnUiThread {
+                    if (browser.url != pageUrl || isFinishing || isDestroyed) return@runOnUiThread
+                    RustiteQrPageDetector.decodeResults(raw).firstOrNull()?.let(::showQrPageAction)
+                }
+            }
+        }, 900L)
+    }
+
+    private fun detectQrAtPagePoint(x: Float, y: Float) {
+        browser.evaluateJavascript(RustiteQrPageDetector.tripleTapScript(x / resources.displayMetrics.density, y / resources.displayMetrics.density)) { raw ->
+            runOnUiThread {
+                val dataUri = try {
+                    org.json.JSONTokener(raw ?: "").nextValue() as? String
+                } catch (_: Exception) { null }
+                val decoded = dataUri?.let(RustiteQrPageDetector::decodeDataUri)
+                if (decoded != null) {
+                    showQrPageAction(decoded)
+                    Toast.makeText(this, "QR code detected.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(
+                        this,
+                        "No readable QR code in that image. Some cross-origin images cannot be inspected by the page.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun handleDetectedPageQr() {
+        val payload = detectedQrPayload ?: return
+        if (payload.startsWith("otpauth://", ignoreCase = true)) {
+            try {
+                OtpAuthUriParser.parse(payload)
+            } catch (error: Exception) {
+                Toast.makeText(this, error.message ?: "Unsupported authenticator QR code.", Toast.LENGTH_LONG).show()
+                return
+            }
+            startActivity(Intent(this, RustiteAuthenticatorActivity::class.java)
+                .putExtra(RustiteAuthenticatorActivity.EXTRA_PROVISIONING_URI, payload))
+            hideQrPageAction()
+            return
+        }
+
+        val destination = try { Uri.parse(payload) } catch (_: Exception) { null }
+        if (destination == null || destination.scheme !in listOf("http", "https") ||
+            destination.host.isNullOrBlank() || !destination.userInfo.isNullOrBlank()
+        ) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("QR code detected")
+                .setMessage("This QR code does not contain a supported website link or authenticator setup.")
+                .setPositiveButton("Close", null)
+                .show()
+            hideQrPageAction()
+            return
+        }
+        val safeUrl = destination.toString()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Open QR link in a new tab?")
+            .setMessage("Destination:\n${destination.host}\n\nRustite will open this link only after your confirmation.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open new tab") { _, _ ->
+                addTab()
+                browser.loadUrl(safeUrl)
+                if (tabs.isNotEmpty()) {
+                    tabs[activeTab].url = safeUrl
+                    saveBrowserSession()
+                }
+            }
+            .show()
+        hideQrPageAction()
+    }
 
     /** Hides common ad-slot wrappers without rescanning the whole document on every mutation. */
     private fun applyCosmeticAdCleanup() {

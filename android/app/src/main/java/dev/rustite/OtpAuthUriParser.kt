@@ -1,0 +1,80 @@
+package dev.rustite
+
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+
+/**
+ * Strict parser for standard otpauth://totp provisioning URIs.
+ * It never logs or persists the input URI; callers pass the decoded fields directly to the vault.
+ */
+internal object OtpAuthUriParser {
+    data class Provisioning(
+        val issuer: String,
+        val account: String,
+        val secretBase32: String,
+        val algorithm: String,
+        val digits: Int,
+        val periodSeconds: Int
+    )
+
+    fun parse(value: String): Provisioning {
+        require(value.length in 1..4096) { "QR code data is empty or too large" }
+        val uri = try { URI(value.trim()) } catch (_: Exception) {
+            throw IllegalArgumentException("This is not a valid authenticator QR code")
+        }
+        require(uri.scheme.equals("otpauth", ignoreCase = true) &&
+            uri.host.equals("totp", ignoreCase = true) &&
+            uri.rawUserInfo == null && uri.port == -1 && uri.rawFragment == null
+        ) { "Only standard TOTP authenticator QR codes are supported" }
+
+        val rawLabel = uri.rawPath?.removePrefix("/")?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("Authenticator QR code has no account label")
+        val label = decode(rawLabel)
+        val colon = label.indexOf(':')
+        val labelIssuer = if (colon >= 0) label.substring(0, colon).trim() else ""
+        val account = if (colon >= 0) label.substring(colon + 1).trim() else label.trim()
+        require(account.isNotBlank() && account.length <= 160) { "Invalid account label in QR code" }
+
+        val params = linkedMapOf<String, String>()
+        val rawQuery = uri.rawQuery ?: throw IllegalArgumentException("Authenticator QR code has no setup secret")
+        rawQuery.split('&').forEach { part ->
+            if (part.isEmpty()) return@forEach
+            val split = part.indexOf('=')
+            val key = decode(if (split >= 0) part.substring(0, split) else part).lowercase(Locale.ROOT)
+            val paramValue = decode(if (split >= 0) part.substring(split + 1) else "")
+            require(key.isNotBlank() && !params.containsKey(key)) { "Authenticator QR code contains duplicate parameters" }
+            params[key] = paramValue
+        }
+
+        val secret = params["secret"]?.trim()?.replace(" ", "")?.replace("-", "")
+            ?: throw IllegalArgumentException("Authenticator QR code has no setup secret")
+        require(secret.length in 16..256) { "Authenticator QR code has an invalid secret length" }
+        require(secret.all { it.uppercaseChar() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567=" }) {
+            "Authenticator QR code contains an invalid Base32 secret"
+        }
+
+        val queryIssuer = params["issuer"]?.trim().orEmpty()
+        require(labelIssuer.isBlank() || queryIssuer.isBlank() ||
+            labelIssuer.equals(queryIssuer, ignoreCase = true)
+        ) { "Authenticator QR code has conflicting issuer names" }
+        val issuer = (queryIssuer.ifBlank { labelIssuer }).take(80)
+        require(issuer.isNotBlank()) { "Authenticator QR code has no service name" }
+
+        val algorithm = params["algorithm"]?.uppercase(Locale.ROOT) ?: "SHA1"
+        require(algorithm in setOf("SHA1", "SHA256", "SHA512")) {
+            "This authenticator QR code uses an unsupported algorithm"
+        }
+        val digits = params["digits"]?.toIntOrNull() ?: 6
+        require(digits == 6 || digits == 8) { "This authenticator QR code uses an unsupported code length" }
+        val period = params["period"]?.toIntOrNull() ?: 30
+        require(period in 1..300) { "This authenticator QR code uses an unsupported time period" }
+
+        return Provisioning(issuer, account, secret, algorithm, digits, period)
+    }
+
+    private fun decode(value: String): String =
+        try { URLDecoder.decode(value, StandardCharsets.UTF_8.name()) }
+        catch (_: Exception) { throw IllegalArgumentException("Authenticator QR code contains invalid text encoding") }
+}

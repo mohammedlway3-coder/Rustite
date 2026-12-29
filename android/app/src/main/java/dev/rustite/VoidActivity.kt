@@ -1,6 +1,7 @@
 package dev.rustite
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -719,6 +720,40 @@ class VoidActivity : ComponentActivity() {
         header.addView(addressField, 1, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
             marginEnd = dp(5)
         })
+        var detectedQrPayload: String? = null
+        lateinit var qrActionButton: Button
+        qrActionButton = toolButton("QR") {
+            val payload = detectedQrPayload
+            if (!payload.isNullOrBlank()) {
+                if (payload.startsWith("otpauth://", ignoreCase = true)) {
+                    try {
+                        OtpAuthUriParser.parse(payload)
+                        startActivity(Intent(this@VoidActivity, RustiteAuthenticatorActivity::class.java)
+                            .putExtra(RustiteAuthenticatorActivity.EXTRA_PROVISIONING_URI, payload))
+                    } catch (error: Exception) {
+                        Toast.makeText(this@VoidActivity, error.message ?: "Unsupported authenticator QR.", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    val target = try { android.net.Uri.parse(payload) } catch (_: Exception) { null }
+                    if (target != null && target.scheme in listOf("http", "https") &&
+                        !target.host.isNullOrBlank() && target.userInfo.isNullOrBlank()
+                    ) {
+                        android.app.AlertDialog.Builder(this@VoidActivity)
+                            .setTitle("Open QR link as a Void card?")
+                            .setMessage("Destination:\n${target.host}\n\nOpen this website in a new Void card?")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Open card") { _, _ ->
+                                addWebsite(target.toString(), x = card.first.x + dp(38), y = card.first.y + dp(38), dockerId = dockerId)
+                            }.show()
+                    } else {
+                        Toast.makeText(this@VoidActivity, "This QR code is not a supported website or authenticator setup.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                detectedQrPayload = null
+                qrActionButton.visibility = View.GONE
+            }
+        }.apply { visibility = View.GONE }
+        header.addView(qrActionButton, 2, LinearLayout.LayoutParams(dp(44), dp(34)))
         if (dockerId != null && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             card.second.addView(TextView(this).apply {
                 text = "This WebView provider does not support isolated Docker profiles. Update Android System WebView. No page was loaded in the shared profile."
@@ -838,9 +873,26 @@ class VoidActivity : ComponentActivity() {
                     return true
                 }
 
+                override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
+                    detectedQrPayload = null
+                    qrActionButton.visibility = View.GONE
+                    super.onPageStarted(view, pageUrl, favicon)
+                }
+
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
                     if (!addressField.hasFocus() && !pageUrl.isNullOrBlank()) addressField.setText(pageUrl)
+                    view.postDelayed({
+                        if (view.url == pageUrl && !isFinishing && !isDestroyed) {
+                            view.evaluateJavascript(RustiteQrPageDetector.SCAN_PAGE_SCRIPT) { raw ->
+                                val found = RustiteQrPageDetector.decodeResults(raw).firstOrNull()
+                                if (found != null && view.url == pageUrl && !isFinishing && !isDestroyed) {
+                                    detectedQrPayload = found
+                                    qrActionButton.visibility = View.VISIBLE
+                                }
+                            }
+                        }
+                    }, 900L)
                     if (pageUrl?.contains("auth.openai.com", ignoreCase = true) == true) {
                         probeVoidWebAuthnCapabilities(view)
                     }
@@ -964,6 +1016,10 @@ class VoidActivity : ComponentActivity() {
         var refreshStartY = 0f
         var refreshStartedInTopQuarter = false
         var refreshStartedAtPageTop = false
+        var qrTapCount = 0
+        var lastQrTapAt = 0L
+        var lastQrTapX = 0f
+        var lastQrTapY = 0f
         web.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -985,12 +1041,36 @@ class VoidActivity : ComponentActivity() {
                         pullDistance > dp(90) && mostlyVertical && !view.canScrollVertically(-1)) {
                         view.post { (view as? WebView)?.reload() }
                     }
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastQrTapAt <= 520L &&
+                        kotlin.math.abs(event.x - lastQrTapX) <= dp(48) &&
+                        kotlin.math.abs(event.y - lastQrTapY) <= dp(48)) {
+                        qrTapCount++
+                    } else qrTapCount = 1
+                    lastQrTapAt = now
+                    lastQrTapX = event.x
+                    lastQrTapY = event.y
+                    if (qrTapCount >= 3) {
+                        qrTapCount = 0
+                        val script = RustiteQrPageDetector.tripleTapScript(event.x / resources.displayMetrics.density, event.y / resources.displayMetrics.density)
+                        web.evaluateJavascript(script) { raw ->
+                            val dataUri = try { org.json.JSONTokener(raw ?: "").nextValue() as? String }
+                                catch (_: Exception) { null }
+                            val found = dataUri?.let(RustiteQrPageDetector::decodeDataUri)
+                            if (found != null && !isFinishing && !isDestroyed) {
+                                detectedQrPayload = found
+                                qrActionButton.visibility = View.VISIBLE
+                                Toast.makeText(this@VoidActivity, "QR code detected.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
                     refreshStartedInTopQuarter = false
                     refreshStartedAtPageTop = false
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     refreshStartedInTopQuarter = false
                     refreshStartedAtPageTop = false
+                    qrTapCount = 0
                 }
             }
             false
