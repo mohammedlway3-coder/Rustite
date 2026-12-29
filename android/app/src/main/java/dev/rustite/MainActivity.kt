@@ -984,8 +984,8 @@ browser = RustiteGeckoBrowserView(
         }
 
         val destination = try { Uri.parse(payload) } catch (_: Exception) { null }
-        if (destination?.scheme !in listOf("http", "https") || destination.host.isNullOrBlank() ||
-            !destination.userInfo.isNullOrBlank()
+        if (destination == null || destination.scheme !in listOf("http", "https") ||
+            destination.host.isNullOrBlank() || !destination.userInfo.isNullOrBlank()
         ) {
             android.app.AlertDialog.Builder(this)
                 .setTitle("QR code detected")
