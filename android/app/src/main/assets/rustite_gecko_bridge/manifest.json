@@ -15,7 +15,8 @@
     "webRequest",
     "webRequestBlocking",
     "storage",
-    "<all_urls>"
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "scripts": ["background.js"]
