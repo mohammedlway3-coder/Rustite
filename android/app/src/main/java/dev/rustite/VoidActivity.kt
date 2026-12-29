@@ -561,6 +561,10 @@ class VoidActivity : ComponentActivity() {
             startActivity(Intent(this, RustiteAuthenticatorActivity::class.java))
             true
         }
+        menu.menu.add("Rustite Sentinel · Security Centre").setOnMenuItemClickListener {
+            startActivity(Intent(this, RustiteSentinelActivity::class.java))
+            true
+        }
         menu.menu.add("Storage & cache").setOnMenuItemClickListener { showStorageManager(); true }
         menu.menu.add("Settings & updates").setOnMenuItemClickListener {
             startActivity(Intent(this, MainActivity::class.java)
@@ -754,6 +758,17 @@ class VoidActivity : ComponentActivity() {
             }
         }.apply { visibility = View.GONE }
         header.addView(qrActionButton, 2, LinearLayout.LayoutParams(dp(44), dp(34)))
+
+        fun scanQrInWebsite(view: WebView, expectedUrl: String? = view.url) {
+            if (expectedUrl.isNullOrBlank() || view.url != expectedUrl || isFinishing || isDestroyed) return
+            view.evaluateJavascript(RustiteQrPageDetector.SCAN_PAGE_SCRIPT) { raw ->
+                val found = RustiteQrPageDetector.decodeResults(raw).firstOrNull()
+                if (found != null && view.url == expectedUrl && !isFinishing && !isDestroyed) {
+                    detectedQrPayload = found
+                    qrActionButton.visibility = View.VISIBLE
+                }
+            }
+        }
         if (dockerId != null && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             card.second.addView(TextView(this).apply {
                 text = "This WebView provider does not support isolated Docker profiles. Update Android System WebView. No page was loaded in the shared profile."
@@ -882,17 +897,10 @@ class VoidActivity : ComponentActivity() {
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
                     if (!addressField.hasFocus() && !pageUrl.isNullOrBlank()) addressField.setText(pageUrl)
-                    view.postDelayed({
-                        if (view.url == pageUrl && !isFinishing && !isDestroyed) {
-                            view.evaluateJavascript(RustiteQrPageDetector.SCAN_PAGE_SCRIPT) { raw ->
-                                val found = RustiteQrPageDetector.decodeResults(raw).firstOrNull()
-                                if (found != null && view.url == pageUrl && !isFinishing && !isDestroyed) {
-                                    detectedQrPayload = found
-                                    qrActionButton.visibility = View.VISIBLE
-                                }
-                            }
-                        }
-                    }, 900L)
+                    // Retry as lazy images and SVG assets arrive; later scrolls trigger another scan.
+                    listOf(900L, 1900L, 3400L).forEach { delay ->
+                        view.postDelayed({ scanQrInWebsite(view, pageUrl) }, delay)
+                    }
                     if (pageUrl?.contains("auth.openai.com", ignoreCase = true) == true) {
                         probeVoidWebAuthnCapabilities(view)
                     }
@@ -1063,6 +1071,10 @@ class VoidActivity : ComponentActivity() {
                                 Toast.makeText(this@VoidActivity, "QR code detected.", Toast.LENGTH_SHORT).show()
                             }
                         }
+                    }
+                    if (kotlin.math.abs(event.rawY - refreshStartY) > dp(28) ||
+                        kotlin.math.abs(event.rawX - refreshStartX) > dp(28)) {
+                        web.postDelayed({ scanQrInWebsite(web) }, 350L)
                     }
                     refreshStartedInTopQuarter = false
                     refreshStartedAtPageTop = false
