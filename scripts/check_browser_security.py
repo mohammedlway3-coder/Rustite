@@ -37,4 +37,19 @@ assert "allow delete: if false;" in firestore_rules, "Account document deletion 
 assert "request.resource.data.get('marketplaceTosAcknowledged', false)" in firestore_rules and "== resource.data.marketplaceTosAcknowledged" in firestore_rules, "Firestore must prevent changing an existing acknowledgement"
 assert "marketplaceTosAcknowledged" in firestore_rules, "Firestore rules must protect the acknowledgement fields"
 
+assert 'android:name=".RustiteSentinelActivity"' in manifest, "Sentinel Security Centre must be registered"
+assert "RustiteSentinelActivity" in main, "Browser menu must expose Sentinel"
+assert "RustiteSentinelActivity" in read("android/app/src/main/java/dev/rustite/VoidActivity.kt"), "Void menu must expose Sentinel"
+assert "FLAG_DEBUGGABLE" in sentinel and "FLAG_ALLOW_BACKUP" in sentinel, "Sentinel package-flag checks are missing"
+assert "FLAG_USES_CLEARTEXT_TRAFFIC" in sentinel, "Sentinel cleartext-policy check is missing"
+assert "RustiteAuthenticatorVault" in sentinel, "Sentinel must check local vault readability"
+assert "not yet inventory" in sentinel and "not included in this first Sentinel scan" in sentinel, "Sentinel limitations must be explicit"
+assert "uninstall" not in sentinel.lower() and "delete(" not in sentinel.lower(), "Initial Sentinel scan must remain read-only"
+
+assert "rasterizeInlineSvg" in qr_detector and "image/svg+xml" in qr_detector, "Inline SVG QR decoding is missing"
+assert "document.querySelectorAll('img,canvas,svg')" in qr_detector, "QR scan must inspect image, canvas and inline SVG elements"
+assert ".slice(0,24)" not in qr_detector, "QR scan must not truncate candidates before visibility checks"
+assert "ALSO_INVERTED" in qr_detector, "QR scan should support inverted QR designs"
+assert "listOf(900L, 1900L, 3400L)" in main, "Browser QR scan retry schedule is missing"
+
 print("Rustite browser security baseline checks passed.")
