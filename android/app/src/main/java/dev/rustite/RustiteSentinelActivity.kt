@@ -38,7 +38,7 @@ class RustiteSentinelActivity : ComponentActivity() {
 
     private val worker = Executors.newSingleThreadExecutor()
     private val red = android.graphics.Color.rgb(229, 57, 69)
-    private val background = android.graphics.Color.rgb(10, 10, 14)
+    private val backgroundColor = android.graphics.Color.rgb(10, 10, 14)
     private val panel = android.graphics.Color.rgb(24, 24, 29)
     private val white = android.graphics.Color.rgb(242, 242, 245)
     private val muted = android.graphics.Color.rgb(166, 158, 164)
@@ -49,8 +49,8 @@ class RustiteSentinelActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = background
-        window.navigationBarColor = background
+        window.statusBarColor = backgroundColor
+        window.navigationBarColor = backgroundColor
         buildScreen()
         showPreviousScan()
     }
@@ -62,7 +62,7 @@ class RustiteSentinelActivity : ComponentActivity() {
 
     private fun buildScreen() {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(background)
+            setBackgroundColor(backgroundColor)
             isFillViewport = true
         }
         content = LinearLayout(this).apply {
@@ -328,7 +328,7 @@ class RustiteSentinelActivity : ComponentActivity() {
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14), dp(14), dp(14), dp(14))
-        background = android.graphics.drawable.GradientDrawable().apply {
+        backgroundColor = android.graphics.drawable.GradientDrawable().apply {
             setColor(panel)
             cornerRadius = dp(14).toFloat()
             setStroke(dp(1), android.graphics.Color.rgb(65, 31, 38))
@@ -347,7 +347,7 @@ class RustiteSentinelActivity : ComponentActivity() {
         isAllCaps = false
         textSize = 13f
         setTextColor(white)
-        background = android.graphics.drawable.GradientDrawable().apply {
+        backgroundColor = android.graphics.drawable.GradientDrawable().apply {
             setColor(if (primary) red else panel)
             cornerRadius = dp(11).toFloat()
         }
