@@ -34,6 +34,7 @@ class ComponentStoreActivity : ComponentActivity() {
     private lateinit var status: TextView
     private var components: List<VerifiedComponent> = emptyList()
     private var busy = false
+    private val marketplacePolicy by lazy { getSharedPreferences("rustite_marketplace_policy", MODE_PRIVATE) }
 
     private data class VerifiedComponent(
         val id: String,
@@ -92,7 +93,7 @@ class ComponentStoreActivity : ComponentActivity() {
         }
         root.addView(status)
         setContentView(root)
-        loadCatalog()
+        if (marketplacePolicy.getBoolean(KEY_TOS_ACKNOWLEDGED, false)) loadCatalog() else showMarketplaceNotice()
     }
 
     override fun onResume() {
@@ -100,6 +101,58 @@ class ComponentStoreActivity : ComponentActivity() {
         if (::body.isInitialized && components.isNotEmpty() && !busy) renderCatalog()
     }
 
+    /** The acknowledgement is write-once: the app only ever stores true and exposes no reset path. */
+    private fun showMarketplaceNotice() {
+        if (isFinishing || isDestroyed) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Rustite Marketplace safety notice")
+            .setMessage("Rustite Marketplace contains third-party modules that may not be fully reviewed or guaranteed safe. " +
+                "Rustite moderators and automated security checks may miss malicious software. " +
+                "Review module permissions and only activate modules you trust.")
+            .setCancelable(false)
+            .setNeutralButton("View TOS") { _, _ -> showMarketplaceTos() }
+            .setNegativeButton("No Thanks") { _, _ -> finish() }
+            .setPositiveButton("Acknowledge") { _, _ ->
+                if (marketplacePolicy.getBoolean(KEY_TOS_ACKNOWLEDGED, false)) { loadCatalog(); return@setPositiveButton }
+                val saved = marketplacePolicy.edit()
+                    .putBoolean(KEY_TOS_ACKNOWLEDGED, true)
+                    .putLong(KEY_TOS_ACKNOWLEDGED_AT, System.currentTimeMillis())
+                    .commit()
+                if (saved) { appendAcknowledgementAudit(); loadCatalog() }
+                else {
+                    Toast.makeText(this, "Could not save the acknowledgement. Marketplace remains locked.", Toast.LENGTH_LONG).show()
+                    showMarketplaceNotice()
+                }
+            }
+            .show()
+    }
+
+    private fun showMarketplaceTos() {
+        val content = TextView(this).apply {
+            text = MARKETPLACE_TOS; textSize = 14f; setTextColor(0xFFE6E6EA.toInt())
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        val scroll = ScrollView(this).apply { addView(content) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Rustite Marketplace Terms of Use")
+            .setView(scroll)
+            .setCancelable(false)
+            .setPositiveButton("Back to Marketplace") { _, _ -> showMarketplaceNotice() }
+            .show()
+    }
+
+    private fun appendAcknowledgementAudit() {
+        try {
+            val store = getSharedPreferences("rustite_dev_console", MODE_PRIVATE)
+            val logs = JSONArray(store.getString("entries", "[]") ?: "[]")
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+            logs.put(JSONObject().put("time", stamp).put("level", "INFO").put("source", "Marketplace")
+                .put("detail", "MARKETPLACE_TOS_ACKNOWLEDGED=true (write-once flag)"))
+            val trimmed = JSONArray()
+            for (i in maxOf(0, logs.length() - 250) until logs.length()) trimmed.put(logs.getJSONObject(i))
+            store.edit().putString("entries", trimmed.toString()).apply()
+        } catch (_: Exception) { }
+    }
     private fun loadCatalog() {
         if (busy) return
         busy = true
@@ -489,6 +542,31 @@ class ComponentStoreActivity : ComponentActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val KEY_TOS_ACKNOWLEDGED = "marketplace_tos_acknowledged_v1"
+        private const val KEY_TOS_ACKNOWLEDGED_AT = "marketplace_tos_acknowledged_at_v1"
+        private const val MARKETPLACE_TOS = """
+RUSTITE MARKETPLACE TERMS OF USE
+
+1. Third-party software
+Marketplace modules may be created and maintained by independent developers. Rustite does not control every module's development or behaviour.
+
+2. Review is not a guarantee
+Rustite moderators and automated checks make reasonable efforts to identify malicious or unsafe modules. They may miss threats. A verified signature or marketplace listing confirms provenance and integrity checks, not that software is harmless.
+
+3. Permission review
+Before activating a module, review every permission it requests and decide whether those permissions are appropriate for its stated purpose. Do not activate modules you do not trust. If an update requests additional permissions, review the new request before allowing it.
+
+4. User choice and responsibility
+You choose which third-party modules to download, install and activate. Android may show additional installation or permission prompts. Never approve a request you do not understand.
+
+5. Reporting problems
+Report suspicious modules, unexpected behaviour and security vulnerabilities through the Rustite project's official issue or security-reporting channels. Include the module name and version when possible, but do not publish private information or secrets.
+
+6. Availability and liability
+Rustite aims to operate a safer marketplace but cannot guarantee that every third-party module is safe, available or compatible. These terms do not remove consumer rights or protections that applicable law does not allow to be excluded.
+
+By selecting Acknowledge, you confirm that you have seen this notice and understand the risks described above. This acknowledgement is stored locally on this installation and is not an endorsement of any individual module.
+"""
         private const val KEY_ID = "rustite-marketplace-2026-12"
         private const val PINNED_PUBLIC_KEY = "MCowBQYDK2VwAyEAzSPRd1TMs62NQFvv4ah5tvBZirVhQLdqewDHMlT8rQo="
         private const val CATALOG_URL = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite-Modules/main/index.json"
