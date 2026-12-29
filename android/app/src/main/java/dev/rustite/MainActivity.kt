@@ -510,6 +510,10 @@ browser = RustiteGeckoBrowserView(
                         tripleTapCount = 0
                         detectQrAtPagePoint(event.x, event.y)
                     }
+                    if (kotlin.math.abs(event.y - pullStartY) > dp(28)) {
+                        val pageUrl = browser.url
+                        uiHandler.postDelayed({ scanQrPage(pageUrl) }, 350L)
+                    }
                     pullRefreshing = false
                 }
                 android.view.MotionEvent.ACTION_MOVE -> {
@@ -936,15 +940,20 @@ browser = RustiteGeckoBrowserView(
     private fun scheduleQrPageScan() {
         hideQrPageAction()
         val pageUrl = browser.url
-        uiHandler.postDelayed({
-            if (isFinishing || isDestroyed || browser.url != pageUrl) return@postDelayed
-            browser.evaluateJavascript(RustiteQrPageDetector.SCAN_PAGE_SCRIPT) { raw ->
-                runOnUiThread {
-                    if (browser.url != pageUrl || isFinishing || isDestroyed) return@runOnUiThread
-                    RustiteQrPageDetector.decodeResults(raw).firstOrNull()?.let(::showQrPageAction)
-                }
+        // Images below the fold and lazy-loaded SVGs may not exist at first paint.
+        listOf(900L, 1900L, 3400L).forEach { delay ->
+            uiHandler.postDelayed({ scanQrPage(pageUrl) }, delay)
+        }
+    }
+
+    private fun scanQrPage(pageUrl: String?) {
+        if (pageUrl.isNullOrBlank() || isFinishing || isDestroyed || browser.url != pageUrl) return
+        browser.evaluateJavascript(RustiteQrPageDetector.SCAN_PAGE_SCRIPT) { raw ->
+            runOnUiThread {
+                if (browser.url != pageUrl || isFinishing || isDestroyed) return@runOnUiThread
+                RustiteQrPageDetector.decodeResults(raw).firstOrNull()?.let(::showQrPageAction)
             }
-        }, 900L)
+        }
     }
 
     private fun detectQrAtPagePoint(x: Float, y: Float) {
@@ -1419,6 +1428,7 @@ browser = RustiteGeckoBrowserView(
         entries.add("Rustite Relay inbox" to { showRelayInbox() })
         entries.add("Rustite Marketplace" to { startActivity(Intent(this, ComponentStoreActivity::class.java)) })
         entries.add("Rustite Authenticator" to { startActivity(Intent(this, RustiteAuthenticatorActivity::class.java)) })
+        entries.add("Rustite Sentinel · Security Centre" to { startActivity(Intent(this, RustiteSentinelActivity::class.java)) })
         entries.add("Developer console" to { showDeveloperConsole() })
         entries.add("Home" to { loadHome() })
         entries.add("Find in page" to { browser.showFindDialog(null, true) })
