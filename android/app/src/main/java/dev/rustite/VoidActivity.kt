@@ -720,7 +720,8 @@ class VoidActivity : ComponentActivity() {
             marginEnd = dp(5)
         })
         var detectedQrPayload: String? = null
-        val qrActionButton = toolButton("QR") {
+        lateinit var qrActionButton: Button
+        qrActionButton = toolButton("QR") {
             val payload = detectedQrPayload
             if (!payload.isNullOrBlank()) {
                 if (payload.startsWith("otpauth://", ignoreCase = true)) {
