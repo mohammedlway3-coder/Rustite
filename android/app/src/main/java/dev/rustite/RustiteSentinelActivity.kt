@@ -328,7 +328,7 @@ class RustiteSentinelActivity : ComponentActivity() {
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14), dp(14), dp(14), dp(14))
-        backgroundColor = android.graphics.drawable.GradientDrawable().apply {
+        background = android.graphics.drawable.GradientDrawable().apply {
             setColor(panel)
             cornerRadius = dp(14).toFloat()
             setStroke(dp(1), android.graphics.Color.rgb(65, 31, 38))
