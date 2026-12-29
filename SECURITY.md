@@ -34,3 +34,9 @@ Examples of in-scope issues include:
 - Security-sensitive data leakage or privilege escalation caused by Rustite.
 
 Please avoid reporting ordinary website vulnerabilities that do not involve Rustite, unsupported-device issues without a security impact, or findings that rely solely on a compromised Android operating system.
+
+## Dependency and GeckoView maintenance
+
+Automated dependency update checks are configured weekly for Android/Gradle, Rust/Cargo, and GitHub Actions dependencies. GeckoView is bundled into Rustite, so a GeckoView update requires an app release rather than a server-side change.
+
+The maintainer should review Mozilla's Firefox and GeckoView security advisories at least weekly, triage any critical or high-severity issue affecting the bundled GeckoView version, and prioritize a tested Rustite release. Dependency update pull requests should be reviewed for compatibility and security impact before merging; automated updates are not automatically trusted.
