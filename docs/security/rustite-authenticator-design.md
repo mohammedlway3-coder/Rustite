@@ -13,14 +13,15 @@ These capabilities must remain separate. A local TOTP vault must never upload it
 
 The initial implementation is `RustiteAuthenticatorVault`.
 
-- TOTP follows RFC 6238 with 30-second periods, six digits and HMAC-SHA1.
+- TOTP generation is isolated as a pure function and supports validated SHA-1, SHA-256, and SHA-512 parameters; newly added entries currently use the common 30-second, six-digit, SHA-1 profile.
 - Secrets are stored in one authenticated AES-256-GCM encrypted payload.
 - The AES key is generated and retained by Android Keystore.
 - Ciphertext and IV are stored in private app preferences.
-- Authentication/decryption failures fail closed. The vault must not silently reset or overwrite unreadable data.
+- Authentication/decryption failures fail closed. If ciphertext exists but its Keystore key is missing, reads fail without creating a replacement key or overwriting the ciphertext.
+- Stored records are validated for entry count, identifier/label presence, supported algorithm, digit count, period bounds, and secret encoding before use.
 - The vault is local-only. Device migration/export must be a separate explicit encrypted-backup feature, never ordinary Firestore sync.
 
-The first implementation is a storage and cryptographic foundation, not yet a user-facing authenticator screen. UI, QR provisioning, manual entry, secure clipboard handling, and RFC test vectors must be added and tested before release.
+The first implementation is a storage and cryptographic foundation, not yet a user-facing authenticator screen. UI, QR provisioning, manual entry, secure clipboard handling, and Android-device lifecycle testing remain release gates. JVM regression tests cover RFC 6238 vectors for SHA-1/SHA-256/SHA-512, invalid parameters, time windows, and AES-GCM tamper rejection.
 
 ## Rustite account two-factor authentication
 
