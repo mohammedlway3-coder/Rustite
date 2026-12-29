@@ -70,7 +70,7 @@ internal object RustiteQrPageDetector {
       (function(){
         const out=[];
         const seen=new Set();
-        const nodes=[...document.images,...document.querySelectorAll('canvas')].slice(0,40);
+        const nodes=[...document.images,...document.querySelectorAll('canvas')].slice(0,24);
         for(const node of nodes){
           try{
             const w=node instanceof HTMLImageElement?node.naturalWidth:node.width;
@@ -85,9 +85,9 @@ internal object RustiteQrPageDetector {
             const ctx=canvas.getContext('2d',{willReadFrequently:true});
             ctx.drawImage(node,0,0,canvas.width,canvas.height);
             const data=canvas.toDataURL('image/png');
-            if(data.length<100||data.length>1000000||seen.has(data)) continue;
+            if(data.length<100||data.length>300000||seen.has(data)) continue;
             seen.add(data);out.push(data);
-            if(out.length>=8) break;
+            if(out.length>=3) break;
           }catch(_){}
         }
         return JSON.stringify(out);
