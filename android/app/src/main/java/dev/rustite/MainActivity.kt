@@ -1399,7 +1399,7 @@ browser = RustiteGeckoBrowserView(
                             android.app.AlertDialog.Builder(this@MainActivity)
                                 .setTitle("Marketplace TOS status")
                                 .setMessage(localLine + "\nFirestore acknowledgement: " +
-                                    if (cloudAccepted) "RECORDED" else "NOT RECORDED" +
+                                    (if (cloudAccepted) "RECORDED" else "NOT RECORDED") +
                                     "\nPending cloud sync: " + pending)
                                 .setPositiveButton("OK", null).show()
                         }
