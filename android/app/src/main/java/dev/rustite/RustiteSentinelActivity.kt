@@ -279,7 +279,7 @@ class RustiteSentinelActivity : ComponentActivity() {
     }
 
     private fun renderChecks(checks: List<Check>, stamp: Long) {
-        content.removeViews(3, content.childCount - 3)
+        content.removeViews(6, content.childCount - 6)
         val grouped = checks.groupBy { it.section }
         grouped.forEach { (section, items) ->
             val box = card()
