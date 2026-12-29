@@ -109,7 +109,6 @@ class MainActivity : ComponentActivity() {
     private var pageLoadFailed = false
     private var detectedQrPayload: String? = null
     private var qrPageActionButton: Button? = null
-    private var lastPageQrScanAt = 0L
     private var tripleTapCount = 0
     private var lastTapAt = 0L
     private var lastTapX = 0f
@@ -949,7 +948,7 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun detectQrAtPagePoint(x: Float, y: Float) {
-        browser.evaluateJavascript(RustiteQrPageDetector.tripleTapScript(x, y)) { raw ->
+        browser.evaluateJavascript(RustiteQrPageDetector.tripleTapScript(x / resources.displayMetrics.density, y / resources.displayMetrics.density)) { raw ->
             runOnUiThread {
                 val dataUri = try {
                     org.json.JSONTokener(raw ?: "").nextValue() as? String
