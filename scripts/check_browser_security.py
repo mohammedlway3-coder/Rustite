@@ -25,6 +25,13 @@ assert "MIXED_CONTENT_NEVER_ALLOW" in main, "Mini WebView must block mixed conte
 assert "settings.safeBrowsingEnabled = true" in main, "Mini WebView Safe Browsing must stay enabled"
 assert "setAcceptThirdPartyCookies(this, false)" in main, "Mini WebView must block third-party cookies"
 assert "settings.allowFileAccess = false" in main and "settings.allowContentAccess = false" in main, "Mini WebView local file/content access must stay disabled"
+void = read("android/app/src/main/java/dev/rustite/VoidActivity.kt")
+assert "settings.allowFileAccess = false" in void and "settings.allowContentAccess = false" in void, "Void WebView local file/content access must stay disabled"
+assert "settings.allowUniversalAccessFromFileURLs = false" in void, "Void WebView universal file URL access must stay disabled"
+assert "handler?.cancel()" in void and "handler?.proceed()" not in void, "Void WebView must cancel TLS certificate errors"
+assert "Allow website access?" in void and "request.origin" in void, "Void WebView permissions must require per-origin consent"
+assert "if (!isUserGesture) return false" in void, "Void WebView popups must require a user gesture"
+assert "onReceivedSslError" in void, "Void WebView must explicitly handle TLS errors"
 assert 'scheme == "http" || scheme == "https"' in engine, "Gecko navigation must keep its explicit web-scheme allowlist"
 assert 'setOf("mailto", "tel", "sms", "geo")' in main, "External protocol allowlist changed; review before widening"
 
