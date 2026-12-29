@@ -36,3 +36,9 @@ The signing workflow expects a repository Actions secret named `RUSTITE_MARKETPL
 - Web components may be described in metadata but cannot yet execute in a restricted runtime.
 - Downloads are full artifacts; delta updates are not implemented.
 - Firebase identity hand-off and COMMS-O1 integration are not part of this system.
+
+## Marketplace terms acknowledgement
+
+On the first Marketplace entry, Rustite presents a non-dismissible three-sentence safety summary with a link to these terms. **Acknowledge** stores a write-once local boolean and timestamp; the app provides no reset control. The Developer Console displays the current flag state. **No Thanks** closes the Marketplace activity, returning to the activity that opened it. Opening the full terms returns the user to the summary before a decision can be made.
+
+The acknowledgement is local to the current app installation. Clearing Rustite's app data or reinstalling the app can remove local preferences; it is not a tamper-proof legal signature or a server-side identity record.
