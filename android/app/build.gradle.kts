@@ -55,6 +55,8 @@ android {
 dependencies {
     implementation("org.mozilla.geckoview:geckoview:$geckoviewVersion")
     implementation("org.bouncycastle:bcprov-jdk18on:1.80")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     implementation(platform("com.google.firebase:firebase-bom:33.9.0"))
     implementation("com.google.firebase:firebase-auth")
