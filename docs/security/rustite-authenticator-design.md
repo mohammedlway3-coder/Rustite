@@ -21,7 +21,7 @@ The initial implementation is `RustiteAuthenticatorVault`.
 - Stored records are validated for entry count, identifier/label presence, supported algorithm, digit count, period bounds, and secret encoding before use.
 - The vault is local-only. Device migration/export must be a separate explicit encrypted-backup feature, never ordinary Firestore sync.
 
-The authenticator screen supports manual setup-key entry, camera scanning through Google Play services Code Scanner, and local QR decoding from gallery images using ZXing. Provisioning URIs are parsed and validated before the user confirms import. QR payloads are not logged, displayed, or sent to Firebase. Imported TOTP secrets are encrypted into the same Android Keystore-backed local vault. Gallery image input is size-limited and decoded off the main thread. Secure clipboard handling and Android-device lifecycle testing remain release gates. JVM regression tests cover RFC 6238 vectors for SHA-1/SHA-256/SHA-512, invalid parameters, time windows, and AES-GCM tamper rejection.
+The authenticator screen supports manual setup-key entry, camera scanning through Google Play services Code Scanner, and local QR decoding from gallery images using ZXing. The browser also detects QR codes in page images/canvases where the page's same-origin canvas rules allow pixel access, and supports triple-tap inspection of an image. A small QR action opens authenticator provisioning in the local vault or offers a website QR destination in a new browser tab/Void card. Provisioning URIs are parsed and validated before the user confirms import. QR payloads are not logged, displayed as raw data, or sent to Firebase. Imported TOTP secrets are encrypted into the same Android Keystore-backed local vault. Gallery and page image input is size-limited and decoded locally. Secure clipboard handling and Android-device lifecycle testing remain release gates. JVM regression tests cover RFC 6238 vectors for SHA-1/SHA-256/SHA-512, invalid parameters, time windows, and AES-GCM tamper rejection.
 
 ## Rustite account two-factor authentication
 
@@ -44,4 +44,4 @@ Before implementation, verify the exact Firebase Android SDK API support availab
 
 ## Current status
 
-The encrypted local vault, manual-entry UI, camera QR scanning, and gallery QR import are implemented in the current development branch. Firebase account MFA remains unimplemented. The QR import path still requires Android-device testing before release.
+The encrypted local vault, manual-entry UI, camera QR scanning, gallery QR import, and browser/Void page QR actions are implemented in the current development branch. Page scanning is limited by browser same-origin canvas protections, so some cross-origin images may require saving the image and using gallery import. Firebase account MFA remains unimplemented. The QR import and page-action flows still require Android-device testing before release.
