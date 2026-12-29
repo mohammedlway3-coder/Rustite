@@ -558,7 +558,7 @@ class ComponentStoreActivity : ComponentActivity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private companion object {
+    companion object {
         private const val MARKETPLACE_TOS = """RUSTITE MARKETPLACE TERMS AND SAFETY NOTICE
 
 1. Third-party modules are independently developed and are not necessarily created, maintained, or controlled by the Rustite team.
@@ -570,8 +570,7 @@ class ComponentStoreActivity : ComponentActivity() {
 4. Module permissions and material permission changes must be presented for review before activation. Users should report suspicious modules and security issues to the Rustite team.
 
 5. Rustite cannot guarantee the behaviour of independently developed software. Nothing in these terms removes rights or protections that cannot legally be excluded."""
-    }
-    companion object {
+
         private const val KEY_ID = "rustite-marketplace-2026-12"
         private const val PINNED_PUBLIC_KEY = "MCowBQYDK2VwAyEAzSPRd1TMs62NQFvv4ah5tvBZirVhQLdqewDHMlT8rQo="
         private const val CATALOG_URL = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite-Modules/main/index.json"
