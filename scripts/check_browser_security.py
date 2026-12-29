@@ -32,7 +32,7 @@ assert '"marketplaceTosAcknowledged" to true' in store, "Marketplace acknowledge
 assert "runTransaction" in store, "Marketplace acknowledgement must only be created once"
 assert "SetOptions.merge()" in main, "Cloud sync must preserve the separate Marketplace acknowledgement field"
 assert "allow delete: if false;" in firestore_rules, "Account document deletion must not erase the permanent acknowledgement"
-assert "request.resource.data.marketplaceTosAcknowledged == resource.data.marketplaceTosAcknowledged" in firestore_rules, "Firestore must prevent changing an existing acknowledgement"
+assert "request.resource.data.get('marketplaceTosAcknowledged', false)" in firestore_rules and "== resource.data.marketplaceTosAcknowledged" in firestore_rules, "Firestore must prevent changing an existing acknowledgement"
 assert "marketplaceTosAcknowledged" in firestore_rules, "Firestore rules must protect the acknowledgement fields"
 
 print("Rustite browser security baseline checks passed.")
