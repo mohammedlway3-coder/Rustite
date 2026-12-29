@@ -355,6 +355,7 @@ browser = RustiteGeckoBrowserView(
                 onNavigationStarted = { url ->
                     runOnUiThread {
                         recordDevEvent("GeckoView", "Navigation started: $url")
+                        hideQrPageAction()
                         pageLoadFailed = false
                         activePageHost = try { Uri.parse(url).host?.lowercase().orEmpty() } catch (_: Exception) { "" }
                         syncProtectionSettings()
@@ -920,6 +921,97 @@ browser = RustiteGeckoBrowserView(
         }
     }
 
+
+    private fun hideQrPageAction() {
+        detectedQrPayload = null
+        qrPageActionButton?.visibility = View.GONE
+    }
+
+    private fun showQrPageAction(payload: String) {
+        val clean = payload.trim()
+        if (clean.isBlank()) return
+        detectedQrPayload = clean
+        qrPageActionButton?.visibility = View.VISIBLE
+    }
+
+    private fun scheduleQrPageScan() {
+        hideQrPageAction()
+        val pageUrl = browser.url
+        uiHandler.postDelayed({
+            if (isFinishing || isDestroyed || browser.url != pageUrl) return@postDelayed
+            browser.evaluateJavascript(RustiteQrPageDetector.SCAN_PAGE_SCRIPT) { raw ->
+                runOnUiThread {
+                    if (browser.url != pageUrl || isFinishing || isDestroyed) return@runOnUiThread
+                    RustiteQrPageDetector.decodeResults(raw).firstOrNull()?.let(::showQrPageAction)
+                }
+            }
+        }, 900L)
+    }
+
+    private fun detectQrAtPagePoint(x: Float, y: Float) {
+        browser.evaluateJavascript(RustiteQrPageDetector.tripleTapScript(x, y)) { raw ->
+            runOnUiThread {
+                val dataUri = try {
+                    org.json.JSONTokener(raw ?: "").nextValue() as? String
+                } catch (_: Exception) { null }
+                val decoded = dataUri?.let(RustiteQrPageDetector::decodeDataUri)
+                if (decoded != null) {
+                    showQrPageAction(decoded)
+                    Toast.makeText(this, "QR code detected.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(
+                        this,
+                        "No readable QR code in that image. Some cross-origin images cannot be inspected by the page.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun handleDetectedPageQr() {
+        val payload = detectedQrPayload ?: return
+        if (payload.startsWith("otpauth://", ignoreCase = true)) {
+            try {
+                OtpAuthUriParser.parse(payload)
+            } catch (error: Exception) {
+                Toast.makeText(this, error.message ?: "Unsupported authenticator QR code.", Toast.LENGTH_LONG).show()
+                return
+            }
+            startActivity(Intent(this, RustiteAuthenticatorActivity::class.java)
+                .putExtra(RustiteAuthenticatorActivity.EXTRA_PROVISIONING_URI, payload))
+            hideQrPageAction()
+            return
+        }
+
+        val destination = try { Uri.parse(payload) } catch (_: Exception) { null }
+        if (destination?.scheme !in listOf("http", "https") || destination.host.isNullOrBlank() ||
+            !destination.userInfo.isNullOrBlank()
+        ) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("QR code detected")
+                .setMessage("This QR code does not contain a supported website link or authenticator setup.")
+                .setPositiveButton("Close", null)
+                .show()
+            hideQrPageAction()
+            return
+        }
+        val safeUrl = destination.toString()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Open QR link in a new tab?")
+            .setMessage("Destination:\n${destination.host}\n\nRustite will open this link only after your confirmation.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open new tab") { _, _ ->
+                addTab()
+                browser.loadUrl(safeUrl)
+                if (tabs.isNotEmpty()) {
+                    tabs[activeTab].url = safeUrl
+                    saveBrowserSession()
+                }
+            }
+            .show()
+        hideQrPageAction()
+    }
 
     /** Hides common ad-slot wrappers without rescanning the whole document on every mutation. */
     private fun applyCosmeticAdCleanup() {
