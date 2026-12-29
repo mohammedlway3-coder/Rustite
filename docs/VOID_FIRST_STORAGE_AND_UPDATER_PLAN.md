@@ -58,30 +58,29 @@ Work stays on `integration/geckoview-browser-shell`. Do not modify `main` direct
 - Keep cosmetic ad cleanup incremental and bounded; never repeatedly scan the full document on every mutation.
 - Keep GeckoView recovery as a separate secondary-browser track.
 
-## Phase 5: Storage optimization
+## Phase 5: Storage policy
 
-### Durable data (never auto-clean)
-- Void board and nets JSON.
-- Notes, card positions/sizes, pinned image references, and URI permission grants.
-- User bookmarks, history, saved tabs/session state, and recently closed tabs.
-- Downloaded user files and DownloadManager records.
-- App preferences, privacy choices, account/sync configuration, and Firebase identity.
-- Website cookies, localStorage, IndexedDB, service-worker registrations, and website databases unless the user explicitly clears site data.
+### Persistent data: account data and user data only
+- Firebase identity and account/sync configuration.
+- User preferences and privacy choices.
+- Browser tabs/session metadata, bookmarks, history, and recently closed tabs.
+- User-created Void boards, nets, notes, card layouts, pinned image references, and URI permission grants.
+- User downloads and DownloadManager records.
+- Website sign-in data and site storage (cookies, localStorage, IndexedDB, service-worker registrations, and website databases), because these may contain account sessions or user-created site data. Remove them only through an explicit user-requested site-data clear.
 
-### Eligible cache/temp (allowlisted only)
-- WebView HTTP/resource cache.
-- Explicitly temporary thumbnails/previews that can be regenerated.
-- Stale update delta files, reconstructed APKs after install/failure, and incomplete update downloads.
-- Bounded diagnostic/event logs after preserving a useful recent window.
-- Other generated files only after their ownership and regeneration path are proven.
+### Everything else: standard cache
+- Website images, scripts, stylesheets, HTTP responses, and other regenerable page resources belong in the browser engine's normal cache.
+- Regenerable previews and temporary working files belong in Android's standard cache directories.
+- Do not copy ordinary browsing resources into SharedPreferences, Firestore, app databases, or permanent files.
+- Do not create a second Rustite-specific cache store or sync ordinary cache contents to the cloud.
 
-### Cache budgets and cleanup
-- Measure category sizes before selecting limits; do not guess a device-wide app-data cap.
-- Use a configurable soft budget and a higher hard ceiling with LRU eviction of eligible cache only.
-- Run lightweight cleanup on app startup when over budget, on low-storage signals, and optionally on a user-selected schedule.
-- Do not run expensive full-directory scans on every launch.
-- Report what was removed and how much space was reclaimed.
-- Keep user-triggered "clear website data" separate from cache cleanup and require a clear confirmation.
+### Cache management
+- Let Android and the browser engine manage ordinary cache eviction.
+- Do not recursively scan caches or purge them during normal app startup.
+- Do not impose arbitrary custom soft limits that clear the browser's resource cache during routine browsing.
+- Keep an explicit, user-triggered "Clear website resource cache" action. It must clear regenerable resources only, never cookies, sign-ins, site databases, bookmarks, downloads, notes, or workspace metadata.
+- Cache size reporting is informational. It must not trigger cleanup by itself.
+
 
 ## Phase 6: Release gates
 
