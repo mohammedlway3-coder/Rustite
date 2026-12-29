@@ -91,6 +91,10 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
         window.statusBarColor = Color.rgb(10, 10, 14)
         window.navigationBarColor = Color.rgb(10, 10, 14)
         buildScreen()
+        intent.getStringExtra(EXTRA_PROVISIONING_URI)?.let { provisioningUri ->
+            intent.removeExtra(EXTRA_PROVISIONING_URI)
+            window.decorView.post { handleProvisioningUri(provisioningUri) }
+        }
     }
 
     override fun onResume() {
@@ -534,6 +538,7 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        const val EXTRA_PROVISIONING_URI = "dev.rustite.extra.AUTHENTICATOR_PROVISIONING_URI"
         private val RED = Color.rgb(239, 65, 81)
         private val RED_DARK = Color.rgb(126, 30, 46)
         private val WHITE = Color.rgb(245, 242, 244)
