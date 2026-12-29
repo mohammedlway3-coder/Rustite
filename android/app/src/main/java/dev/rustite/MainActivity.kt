@@ -2082,7 +2082,7 @@ browser = RustiteGeckoBrowserView(
 
     private fun uploadCloudData(showMessage: Boolean = true) {
         try {
-            cloudDocument().set(cloudPayload()).addOnSuccessListener {
+            cloudDocument().set(cloudPayload(), com.google.firebase.firestore.SetOptions.merge()).addOnSuccessListener {
                 prefs.edit().putBoolean("cloud_sync_enabled", true).apply()
                 cloudSyncEnabled = true
                 if (showMessage) Toast.makeText(this, "Rustite data uploaded. Sync is enabled on this device.", Toast.LENGTH_LONG).show()
