@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.os.HandlerThread
 import android.util.Log
 import android.view.View
@@ -87,6 +88,7 @@ class GeckoBrowserEngine(
     private val appContext = context.applicationContext
     private val preferenceThread = HandlerThread("Rustite-GeckoPreferences").apply { start() }
     private val preferenceHandler = Handler(preferenceThread.looper)
+    private val callbackHandler = Handler(Looper.getMainLooper())
     private val geckoView = GeckoView(context)
     private var session = GeckoSession(
         GeckoSessionSettings.Builder()
@@ -129,6 +131,7 @@ class GeckoBrowserEngine(
     private var activityDelegate: GeckoRuntime.ActivityDelegate? = null
     private val pendingJavaScript = ConcurrentHashMap<String, (String?) -> Unit>()
     private val pendingJavaScriptSessions = ConcurrentHashMap<String, GeckoSession>()
+    private val pendingJavaScriptTimeouts = ConcurrentHashMap<String, Runnable>()
     private val pendingBridgeMessages = ConcurrentHashMap<GeckoSession, ConcurrentHashMap<String, JSONObject>>()
 
     override val view: View
@@ -436,9 +439,16 @@ class GeckoBrowserEngine(
                         bridgeReady = true
                     }
                     pendingBridgeMessages.remove(target)?.values?.forEach { message ->
+                        val id = message.optString("id")
+                        // A queued callback request may have timed out while the extension
+                        // was starting. Never execute an already-expired page script.
+                        if (message.optBoolean("expectsResult") && !pendingJavaScript.containsKey(id)) {
+                            return@forEach
+                        }
                         try {
                             port.postMessage(message)
                         } catch (error: Exception) {
+                            completePendingJavaScript(id, null)
                             Log.w(TAG, "Could not flush queued page-tool message to its tab", error)
                         }
                     }
@@ -447,9 +457,10 @@ class GeckoBrowserEngine(
                             val payload = message as? JSONObject ?: return
                             val id = payload.optString("id")
                             if (id.isBlank()) return
-                            pendingJavaScriptSessions.remove(id)
-                            val callback = pendingJavaScript.remove(id) ?: return
-                            callback(payload.optString("result").takeIf { payload.has("result") })
+                            completePendingJavaScript(
+                                id,
+                                payload.optString("result").takeIf { payload.has("result") && !payload.has("error") }
+                            )
                         }
 
                         override fun onDisconnect(port: WebExtension.Port) {
@@ -461,10 +472,7 @@ class GeckoBrowserEngine(
                             pendingJavaScriptSessions.entries
                                 .filter { it.value === target }
                                 .map { it.key }
-                                .forEach { id ->
-                                    pendingJavaScriptSessions.remove(id)
-                                    pendingJavaScript.remove(id)?.invoke(null)
-                                }
+                                .forEach { id -> completePendingJavaScript(id, null) }
                         }
                     })
                 }
@@ -505,17 +513,11 @@ class GeckoBrowserEngine(
             sessionJavaScriptStates.remove(target)
             sessionTrackingProtectionStates.remove(target)
             bridgePorts.remove(target)
-            pendingBridgeMessages.remove(target)?.keys?.forEach { id ->
-                pendingJavaScriptSessions.remove(id)
-                pendingJavaScript.remove(id)?.invoke(null)
-            }
+            pendingBridgeMessages.remove(target)?.keys?.forEach { id -> completePendingJavaScript(id, null) }
             pendingJavaScriptSessions.entries
                 .filter { it.value === target }
                 .map { it.key }
-                .forEach { id ->
-                    pendingJavaScriptSessions.remove(id)
-                    pendingJavaScript.remove(id)?.invoke(null)
-                }
+                .forEach { id -> completePendingJavaScript(id, null) }
             try { target.setActive(false) } catch (_: Exception) { }
             try { target.close() } catch (error: Exception) {
                 Log.w(TAG, "Could not close inactive tab session", error)
@@ -573,7 +575,8 @@ class GeckoBrowserEngine(
      * WebView's evaluateJavascript API, which GeckoView does not provide.
      */
     fun evaluateJavascript(script: String, callback: ((String?) -> Unit)? = null) {
-        if (!opened || closed) {
+        if (!opened || closed || script.length > MAX_PAGE_SCRIPT_CHARS ||
+            (callback != null && pendingJavaScript.size >= MAX_PENDING_JAVASCRIPT_REQUESTS)) {
             callback?.invoke(null)
             return
         }
@@ -581,24 +584,30 @@ class GeckoBrowserEngine(
         if (callback != null) {
             pendingJavaScript[id] = callback
             pendingJavaScriptSessions[id] = session
+            val timeout = Runnable { completePendingJavaScript(id, null) }
+            pendingJavaScriptTimeouts[id] = timeout
+            callbackHandler.postDelayed(timeout, PENDING_JAVASCRIPT_TIMEOUT_MS)
         }
         val message = JSONObject()
             .put("type", "evaluate")
             .put("id", id)
+            .put("expectsResult", callback != null)
             .put("code", script)
         val port = bridgePorts[session]
         if (port == null) {
-            pendingBridgeMessages.computeIfAbsent(session) { ConcurrentHashMap() }[id] = message
+            val queued = pendingBridgeMessages.computeIfAbsent(session) { ConcurrentHashMap() }
+            if (queued.size >= MAX_PENDING_BRIDGE_MESSAGES) {
+                completePendingJavaScript(id, null)
+                return
+            }
+            queued[id] = message
             return
         }
         try {
             port.postMessage(message)
         } catch (error: Exception) {
-            pendingJavaScript.remove(id)
-            pendingJavaScriptSessions.remove(id)
-            pendingBridgeMessages[session]?.remove(id)
+            completePendingJavaScript(id, null)
             Log.w(TAG, "Could not dispatch page script through Gecko bridge", error)
-            callback?.invoke(null)
         }
     }
 
@@ -835,10 +844,20 @@ class GeckoBrowserEngine(
         pendingRestoreState = null
         deferredNavigation.clear()
         pendingBridgeMessages.clear()
-        pendingJavaScript.values.forEach { it(null) }
+        pendingJavaScript.keys.toList().forEach { id -> completePendingJavaScript(id, null) }
+        pendingJavaScriptTimeouts.values.forEach { callbackHandler.removeCallbacks(it) }
+        pendingJavaScriptTimeouts.clear()
         pendingJavaScript.clear()
         pendingJavaScriptSessions.clear()
         preferenceThread.quitSafely()
+    }
+
+    private fun completePendingJavaScript(id: String, result: String?) {
+        pendingJavaScriptSessions.remove(id)?.let { target ->
+            pendingBridgeMessages[target]?.remove(id)
+        }
+        pendingJavaScriptTimeouts.remove(id)?.let(callbackHandler::removeCallbacks)
+        pendingJavaScript.remove(id)?.invoke(result)
     }
 
     private fun ensureOpen() {
@@ -871,7 +890,9 @@ class GeckoBrowserEngine(
 
             bridgeReady = false
             bridgePort = null
-            pendingJavaScript.values.forEach { it(null) }
+            pendingJavaScript.keys.toList().forEach { id -> completePendingJavaScript(id, null) }
+            pendingJavaScriptTimeouts.values.forEach { callbackHandler.removeCallbacks(it) }
+            pendingJavaScriptTimeouts.clear()
             pendingJavaScript.clear()
             pendingJavaScriptSessions.clear()
             pendingBridgeMessages.clear()
@@ -957,6 +978,10 @@ class GeckoBrowserEngine(
         private const val BRIDGE_EXTENSION_URI = "resource://android/assets/rustite_gecko_bridge/"
         private const val BRIDGE_EXTENSION_ID = "rustite-gecko-bridge@example.com"
         private const val BRIDGE_NATIVE_APP = "rustite"
+        private const val MAX_PAGE_SCRIPT_CHARS = 65_536
+        private const val MAX_PENDING_BRIDGE_MESSAGES = 64
+        private const val MAX_PENDING_JAVASCRIPT_REQUESTS = 64
+        private const val PENDING_JAVASCRIPT_TIMEOUT_MS = 30_000L
 
         @Volatile
         private var sharedRuntime: GeckoRuntime? = null
