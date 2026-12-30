@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
@@ -59,27 +60,36 @@ internal class RustiteAuthenticatorVault(
         periodSeconds: Int,
         algorithm: String
     ): Entry {
-        val normalized = secretBase32.replace(" ", "").replace("-", "").trimEnd('=').uppercase()
-        require(normalized.length <= 256) { "Authenticator secret is too long" }
+        val normalized = normalizeBase32Secret(secretBase32)
         val secret = decodeBase32(normalized)
-        require(secret.size in 10..128) { "Authenticator secret is too short" }
+        val secretSize = secret.size
+        val encodedSecret = try { encodeBase32(secret) } finally { secret.fill(0) }
+        require(secretSize in 10..128) { "Authenticator secret must decode to 10 to 128 bytes" }
+        val normalizedIssuer = issuer.trim()
+        val normalizedAccount = account.trim()
+        require(normalizedIssuer.isNotBlank() && normalizedIssuer.length <= 80 &&
+            normalizedIssuer.none { it.isISOControl() }) {
+            "Issuer must contain 1 to 80 characters"
+        }
+        require(normalizedAccount.isNotBlank() && normalizedAccount.length <= 160 &&
+            normalizedAccount.none { it.isISOControl() }) {
+            "Account must contain 1 to 160 characters"
+        }
         require(digits == 6 || digits == 8) { "Unsupported authenticator code length" }
         require(periodSeconds in 1..300) { "Unsupported authenticator time period" }
-        require(algorithm in setOf("SHA1", "SHA256", "SHA512")) { "Unsupported authenticator algorithm" }
+        val normalizedAlgorithm = algorithm.uppercase(Locale.ROOT)
+        require(normalizedAlgorithm in setOf("SHA1", "SHA256", "SHA512")) { "Unsupported authenticator algorithm" }
         val entries = readEntries().toMutableList()
         require(entries.size < MAX_ENTRIES) { "Authenticator vault is full" }
         val entry = Entry(
             id = randomId(),
-            issuer = issuer.trim().take(80),
-            account = account.trim().take(160),
-            secretBase32 = encodeBase32(secret),
+            issuer = normalizedIssuer,
+            account = normalizedAccount,
+            secretBase32 = encodedSecret,
             digits = digits,
             periodSeconds = periodSeconds,
-            algorithm = algorithm
+            algorithm = normalizedAlgorithm
         )
-        require(entry.issuer.isNotBlank() && entry.account.isNotBlank()) {
-            "Issuer and account are required"
-        }
         entries.add(entry)
         writeEntries(entries)
         return entry
@@ -98,8 +108,29 @@ internal class RustiteAuthenticatorVault(
         val entry = readEntries().firstOrNull { it.id == id }
             ?: throw IllegalArgumentException("Authenticator entry not found")
         val secret = decodeBase32(entry.secretBase32)
-        val value = Totp.generate(secret, epochSeconds, entry.digits, entry.periodSeconds, entry.algorithm)
+        val value = try {
+            Totp.generate(secret, epochSeconds, entry.digits, entry.periodSeconds, entry.algorithm)
+        } finally {
+            secret.fill(0)
+        }
         return Code(value, (entry.periodSeconds - (epochSeconds % entry.periodSeconds)).toInt())
+    }
+
+    @Synchronized
+    fun codes(epochSeconds: Long = System.currentTimeMillis() / 1000L): Map<String, Code> {
+        require(epochSeconds >= 0) { "TOTP time cannot be negative" }
+        return readEntries().associate { entry ->
+            val secret = decodeBase32(entry.secretBase32)
+            val value = try {
+                Totp.generate(secret, epochSeconds, entry.digits, entry.periodSeconds, entry.algorithm)
+            } finally {
+                secret.fill(0)
+            }
+            entry.id to Code(
+                value,
+                (entry.periodSeconds - (epochSeconds % entry.periodSeconds)).toInt()
+            )
+        }
     }
 
     data class Code(val value: String, val secondsRemaining: Int)
@@ -115,7 +146,8 @@ internal class RustiteAuthenticatorVault(
             require(iv.size == 12) { "Invalid authenticator vault IV" }
             require(ciphertext.size >= 16) { "Authenticator vault ciphertext is truncated" }
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(createIfMissing = false), GCMParameterSpec(128, iv))
-            val json = String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+            val plaintext = cipher.doFinal(ciphertext)
+            val json = try { String(plaintext, Charsets.UTF_8) } finally { plaintext.fill(0) }
             val array = JSONArray(json)
             require(array.length() <= MAX_ENTRIES) { "Authenticator vault has too many entries" }
             buildList {
@@ -130,11 +162,19 @@ internal class RustiteAuthenticatorVault(
                         periodSeconds = item.optInt("period", 30),
                         algorithm = item.optString("algorithm", "SHA1")
                     )
-                    require(entry.id.isNotBlank() && entry.issuer.isNotBlank() && entry.account.isNotBlank())
+                    require(entry.id.isNotBlank() && entry.issuer.isNotBlank() && entry.issuer.length <= 80 &&
+                        entry.issuer.none { it.isISOControl() } &&
+                        entry.account.isNotBlank() && entry.account.length <= 160 &&
+                        entry.account.none { it.isISOControl() })
                     require(entry.digits == 6 || entry.digits == 8)
                     require(entry.periodSeconds in 1..300)
                     require(entry.algorithm in setOf("SHA1", "SHA256", "SHA512"))
-                    require(decodeBase32(entry.secretBase32).size in 10..128)
+                    val decodedSecret = decodeBase32(entry.secretBase32)
+                    try {
+                        require(decodedSecret.size in 10..128)
+                    } finally {
+                        decodedSecret.fill(0)
+                    }
                     add(entry)
                 }
             }
@@ -157,7 +197,8 @@ internal class RustiteAuthenticatorVault(
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(createIfMissing = true))
-        val encrypted = cipher.doFinal(array.toString().toByteArray(Charsets.UTF_8))
+        val plaintext = array.toString().toByteArray(Charsets.UTF_8)
+        val encrypted = try { cipher.doFinal(plaintext) } finally { plaintext.fill(0) }
         val editor = preferences.edit()
             .putString(PREF_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .putString(PREF_CIPHERTEXT, Base64.encodeToString(encrypted, Base64.NO_WRAP))
@@ -188,10 +229,8 @@ internal class RustiteAuthenticatorVault(
     private fun decodeBase32(value: String): ByteArray {
         val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
         require(value.length <= 256) { "Base32 secret is too long" }
-        val clean = value.trimEnd('=')
+        val clean = normalizeBase32Secret(value)
         require(clean.isNotEmpty() && clean.all { it in alphabet }) { "Invalid Base32 secret" }
-        require(value.drop(clean.length).all { it == '=' }) { "Invalid Base32 padding" }
-        require(clean.length % 8 in setOf(0, 2, 4, 5, 7)) { "Invalid Base32 length" }
         val output = ArrayList<Byte>()
         var buffer = 0
         var bits = 0
@@ -244,12 +283,17 @@ internal object Totp {
         val mac = Mac.getInstance(macAlgorithm)
         mac.init(javax.crypto.spec.SecretKeySpec(secret, macAlgorithm))
         val hash = mac.doFinal(counterBytes)
-        val offset = hash[hash.lastIndex].toInt() and 0x0f
-        val binary = ((hash[offset].toInt() and 0x7f) shl 24) or
-            ((hash[offset + 1].toInt() and 0xff) shl 16) or
-            ((hash[offset + 2].toInt() and 0xff) shl 8) or
-            (hash[offset + 3].toInt() and 0xff)
-        val modulus = if (digits == 6) 1_000_000 else 100_000_000
-        return (binary % modulus).toString().padStart(digits, '0')
+        return try {
+            val offset = hash[hash.lastIndex].toInt() and 0x0f
+            val binary = ((hash[offset].toInt() and 0x7f) shl 24) or
+                ((hash[offset + 1].toInt() and 0xff) shl 16) or
+                ((hash[offset + 2].toInt() and 0xff) shl 8) or
+                (hash[offset + 3].toInt() and 0xff)
+            val modulus = if (digits == 6) 1_000_000 else 100_000_000
+            (binary % modulus).toString().padStart(digits, '0')
+        } finally {
+            hash.fill(0)
+            counterBytes.fill(0)
+        }
     }
 }

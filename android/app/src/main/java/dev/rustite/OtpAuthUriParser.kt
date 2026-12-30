@@ -24,18 +24,20 @@ internal object OtpAuthUriParser {
         val uri = try { URI(value.trim()) } catch (_: Exception) {
             throw IllegalArgumentException("This is not a valid authenticator QR code")
         }
-        require(uri.scheme.equals("otpauth", ignoreCase = true) &&
-            uri.host.equals("totp", ignoreCase = true) &&
+        require(uri.scheme?.equals("otpauth", ignoreCase = true) == true &&
+            uri.host?.equals("totp", ignoreCase = true) == true &&
             uri.rawUserInfo == null && uri.port == -1 && uri.rawFragment == null
         ) { "Only standard TOTP authenticator QR codes are supported" }
 
         val rawLabel = uri.rawPath?.removePrefix("/")?.takeIf { it.isNotBlank() }
             ?: throw IllegalArgumentException("Authenticator QR code has no account label")
-        val label = decode(rawLabel)
+        val label = decodePath(rawLabel)
         val colon = label.indexOf(':')
         val labelIssuer = if (colon >= 0) label.substring(0, colon).trim() else ""
         val account = if (colon >= 0) label.substring(colon + 1).trim() else label.trim()
-        require(account.isNotBlank() && account.length <= 160) { "Invalid account label in QR code" }
+        require(account.isNotBlank() && account.length <= 160 && account.none { it.isISOControl() }) {
+            "Invalid account label in QR code"
+        }
 
         val params = linkedMapOf<String, String>()
         val rawQuery = uri.rawQuery ?: throw IllegalArgumentException("Authenticator QR code has no setup secret")
@@ -48,19 +50,19 @@ internal object OtpAuthUriParser {
             params[key] = paramValue
         }
 
-        val secret = params["secret"]?.trim()?.replace(" ", "")?.replace("-", "")
+        val secretValue = params["secret"]
             ?: throw IllegalArgumentException("Authenticator QR code has no setup secret")
+        val secret = normalizeBase32Secret(secretValue)
         require(secret.length in 16..256) { "Authenticator QR code has an invalid secret length" }
-        require(secret.all { it.uppercaseChar() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567=" }) {
-            "Authenticator QR code contains an invalid Base32 secret"
-        }
 
         val queryIssuer = params["issuer"]?.trim().orEmpty()
         require(labelIssuer.isBlank() || queryIssuer.isBlank() ||
             labelIssuer.equals(queryIssuer, ignoreCase = true)
         ) { "Authenticator QR code has conflicting issuer names" }
-        val issuer = (queryIssuer.ifBlank { labelIssuer }).take(80)
-        require(issuer.isNotBlank()) { "Authenticator QR code has no service name" }
+        val issuer = queryIssuer.ifBlank { labelIssuer }
+        require(issuer.isNotBlank() && issuer.length <= 80 && issuer.none { it.isISOControl() }) {
+            "Authenticator QR code has an invalid service name"
+        }
 
         val algorithm = params["algorithm"]?.uppercase(Locale.ROOT) ?: "SHA1"
         require(algorithm in setOf("SHA1", "SHA256", "SHA512")) {
@@ -74,7 +76,45 @@ internal object OtpAuthUriParser {
         return Provisioning(issuer, account, secret, algorithm, digits, period)
     }
 
+    private fun decodePath(value: String): String = decode(value.replace("+", "%2B"))
+
     private fun decode(value: String): String =
         try { URLDecoder.decode(value, StandardCharsets.UTF_8.name()) }
         catch (_: Exception) { throw IllegalArgumentException("Authenticator QR code contains invalid text encoding") }
+}
+
+internal fun normalizeBase32Secret(value: String): String {
+    val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+    val compactRaw = value.filterNot { it == ' ' || it == '-' }
+    require(compactRaw.length in 1..256 &&
+        compactRaw.all { it in alphabet || it in "abcdefghijklmnopqrstuvwxyz" || it == '=' }
+    ) { "Base32 secret contains invalid characters or length" }
+    val compact = compactRaw.uppercase(Locale.ROOT)
+    val clean = compact.trimEnd('=')
+    val padding = compact.length - clean.length
+    require(clean.isNotEmpty() && clean.all { it in alphabet }) { "Invalid Base32 secret" }
+    require(compact.drop(clean.length).all { it == '=' }) { "Invalid Base32 padding" }
+
+    val remainder = clean.length % 8
+    require(remainder in setOf(0, 2, 4, 5, 7)) { "Invalid Base32 length" }
+    val expectedPadding = when (remainder) {
+        0 -> 0
+        2 -> 6
+        4 -> 4
+        5 -> 3
+        7 -> 1
+        else -> error("Invalid Base32 length")
+    }
+    require(padding == 0 || (padding == expectedPadding && compact.length % 8 == 0)) {
+        "Invalid Base32 padding length"
+    }
+
+    val remainingBits = (clean.length * 5) % 8
+    if (remainingBits > 0) {
+        val lastValue = alphabet.indexOf(clean.last())
+        require((lastValue and ((1 shl remainingBits) - 1)) == 0) {
+            "Non-canonical Base32 encoding"
+        }
+    }
+    return clean
 }
