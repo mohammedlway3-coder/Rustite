@@ -115,6 +115,7 @@ class VoidActivity : ComponentActivity() {
         }
     }
     private var fileChooserCallback: android.webkit.ValueCallback<Array<android.net.Uri>>? = null
+    private var pendingWorkspaceImport: VoidWorkspaceArchive.Workspace? = null
     private val webFilePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         fileChooserCallback?.onReceiveValue(if (uri == null) null else arrayOf(uri))
         fileChooserCallback = null
@@ -464,12 +465,22 @@ class VoidActivity : ComponentActivity() {
                     ?: throw IllegalStateException("Could not read the selected file.")
                 val workspace = VoidWorkspaceArchive.read(this, input, password)
                 runOnUiThread {
-                    android.app.AlertDialog.Builder(this)
+                    if (isFinishing || isDestroyed) {
+                        VoidWorkspaceArchive.discard(workspace)
+                        return@runOnUiThread
+                    }
+                    pendingWorkspaceImport = workspace
+                    val dialog = android.app.AlertDialog.Builder(this)
                         .setTitle("Replace current Void board?")
                         .setMessage("The imported workspace contains ${workspace.cards.length()} cards. Your current board will be replaced only after confirmation. Website sign-ins are not included in the file.")
-                        .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Replace board") { _, _ -> applyImportedWorkspace(workspace) }
-                        .show()
+                        .setNegativeButton("Cancel") { _, _ -> discardPendingWorkspace(workspace) }
+                        .setPositiveButton("Replace board") { _, _ ->
+                            if (pendingWorkspaceImport === workspace) pendingWorkspaceImport = null
+                            applyImportedWorkspace(workspace)
+                        }
+                        .setOnCancelListener { discardPendingWorkspace(workspace) }
+                        .create()
+                    dialog.show()
                 }
             } catch (error: Exception) {
                 runOnUiThread { Toast.makeText(this, "Import failed: ${error.message ?: "unknown error"}", Toast.LENGTH_LONG).show() }
@@ -477,6 +488,11 @@ class VoidActivity : ComponentActivity() {
                 password.fill('\u0000')
             }
         }.start()
+    }
+
+    private fun discardPendingWorkspace(workspace: VoidWorkspaceArchive.Workspace) {
+        if (pendingWorkspaceImport === workspace) pendingWorkspaceImport = null
+        VoidWorkspaceArchive.discard(workspace)
     }
 
     private fun applyImportedWorkspace(workspace: VoidWorkspaceArchive.Workspace) {
@@ -1832,6 +1848,8 @@ class VoidActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pendingWorkspaceImport?.let { VoidWorkspaceArchive.discard(it) }
+        pendingWorkspaceImport = null
         webViews.forEach { it.stopLoading(); it.destroy() }
         webViews.clear()
         cardWebViews.clear()
