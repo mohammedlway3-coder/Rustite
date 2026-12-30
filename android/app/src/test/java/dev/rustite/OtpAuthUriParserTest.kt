@@ -85,4 +85,17 @@ class OtpAuthUriParserTest {
         }
     }
 
+    @Test fun rejectsControlCharactersInLabels() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OtpAuthUriParser.parse(
+                "otpauth://totp/Service%3Aalice%0Aadmin?secret=JBSWY3DPEHPK3PXP&issuer=Service"
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OtpAuthUriParser.parse(
+                "otpauth://totp/alice?secret=JBSWY3DPEHPK3PXP&issuer=Service%0Aadmin"
+            )
+        }
+    }
+
 }
