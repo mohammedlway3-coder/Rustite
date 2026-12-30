@@ -36,6 +36,7 @@ import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import java.io.ByteArrayOutputStream
+import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
@@ -56,6 +57,7 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
     private val rows = mutableListOf<Row>()
     private var foreground = false
     private var copiedCode: String? = null
+    private var copiedClipLabel: String? = null
 
     private data class Row(
         val entry: RustiteAuthenticatorVault.Entry,
@@ -72,14 +74,19 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
     }
 
     private val clearClipboard = Runnable {
-        val expected = copiedCode
-        if (expected != null) {
+        val expectedCode = copiedCode
+        val expectedLabel = copiedClipLabel
+        if (expectedCode != null && expectedLabel != null) {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val current = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
-                ?.getItemAt(0)?.coerceToText(this)?.toString()
-            if (current == expected) clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
-            copiedCode = null
+            val clip = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+            val currentLabel = clip?.description?.label?.toString()
+            val currentText = clip?.getItemAt(0)?.coerceToText(this)?.toString()
+            if (currentLabel == expectedLabel && currentText == expectedCode) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
         }
+        copiedCode = null
+        copiedClipLabel = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -117,6 +124,7 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        clearClipboard.run()
         imageDecoder.shutdownNow()
         super.onDestroy()
     }
@@ -256,14 +264,15 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
 
     private fun updateCodes() {
         if (!foreground) return
+        val codes = try { vault.codes() } catch (_: Exception) { emptyMap() }
         rows.forEach { row ->
-            try {
-                val result = vault.code(row.entry.id)
-                row.code.text = result.value
-                row.timer.text = "Refreshes in ${result.secondsRemaining}s"
-            } catch (_: Exception) {
+            val result = codes[row.entry.id]
+            if (result == null) {
                 row.code.text = "••••••"
                 row.timer.text = "Code temporarily unavailable"
+            } else {
+                row.code.text = result.value
+                row.timer.text = "Refreshes in ${result.secondsRemaining}s"
             }
         }
     }
@@ -487,7 +496,8 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
             Toast.makeText(this, "Code unavailable.", Toast.LENGTH_SHORT).show()
             return
         }
-        val clip = ClipData.newPlainText("Rustite one-time code", code)
+        val clipLabel = "Rustite one-time code:${UUID.randomUUID()}"
+        val clip = ClipData.newPlainText(clipLabel, code)
         clip.description.extras = PersistableBundle().apply {
             putBoolean(
                 if (Build.VERSION.SDK_INT >= 33) android.content.ClipDescription.EXTRA_IS_SENSITIVE
@@ -498,6 +508,7 @@ class RustiteAuthenticatorActivity : ComponentActivity() {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(clip)
         copiedCode = code
+        copiedClipLabel = clipLabel
         handler.removeCallbacks(clearClipboard)
         handler.postDelayed(clearClipboard, 30_000L)
         Toast.makeText(this, "Code copied. Clipboard copy clears after 30 seconds.", Toast.LENGTH_SHORT).show()
