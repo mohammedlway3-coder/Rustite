@@ -46,20 +46,7 @@ internal object RustiteQrPageDetector {
     private fun rasterizeInlineSvg(bytes: ByteArray): Bitmap? {
         if (bytes.size > 512 * 1024) return null
         val source = try { String(bytes, Charsets.UTF_8) } catch (_: Exception) { return null }
-        val lower = source.lowercase()
-        // SVG is untrusted page input. Accept vector paths/shapes only, not active
-        // content, embedded documents, external images, or external references.
-        if (!lower.contains("<svg") ||
-            lower.contains("<script") ||
-            lower.contains("<foreignobject") ||
-            lower.contains("<image") ||
-            lower.contains("<!doctype") ||
-            lower.contains("<!entity") ||
-            lower.contains("@import") ||
-            lower.contains("http:") || lower.contains("https:") || lower.contains("javascript:") ||
-            Regex("""(?i)url\(\s*["']?(?!#)""").containsMatchIn(source) ||
-            Regex("""(?i)(?:href|xlink:href)\s*=\s*["']\s*(?!#)[^"']+["']""").containsMatchIn(source)
-        ) return null
+        if (!isBoundedSafeSvg(source)) return null
         return try {
             val svg = SVG.getFromString(source)
             val bitmap = Bitmap.createBitmap(1024, 1024, Bitmap.Config.ARGB_8888)
@@ -69,6 +56,80 @@ internal object RustiteQrPageDetector {
             bitmap
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Parse untrusted SVG structurally before handing it to the renderer.
+     * This is a deliberately small QR-oriented subset, not a general SVG sanitizer.
+     */
+    private fun isBoundedSafeSvg(source: String): Boolean {
+        val allowedElements = setOf("svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon")
+        val allowedAttributes = setOf(
+            "id", "x", "y", "width", "height", "viewBox", "fill", "fill-rule",
+            "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
+            "stroke-dasharray", "stroke-dashoffset", "opacity", "fill-opacity",
+            "stroke-opacity", "transform", "d", "points", "cx", "cy", "r",
+            "rx", "ry", "x1", "x2", "y1", "y2", "version", "xmlns",
+            "preserveAspectRatio"
+        )
+        return try {
+            val factory = org.xmlpull.v1.XmlPullParserFactory.newInstance()
+            factory.isNamespaceAware = true
+            val parser = factory.newPullParser()
+            parser.setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+            parser.setInput(java.io.StringReader(source))
+            var nodes = 0
+            var depth = 0
+            var totalAttributeChars = 0
+            var rootSeen = false
+            var rootClosed = false
+            var event = parser.eventType
+            while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    org.xmlpull.v1.XmlPullParser.DOCDECL,
+                    org.xmlpull.v1.XmlPullParser.ENTITY_REF -> return false
+                    org.xmlpull.v1.XmlPullParser.START_TAG -> {
+                        nodes++
+                        depth++
+                        if (nodes > 5000 || depth > 32) return false
+                        val name = parser.name?.lowercase() ?: return false
+                        if (name !in allowedElements) return false
+                        if (!rootSeen) {
+                            if (name != "svg") return false
+                            rootSeen = true
+                        }
+                        if (parser.attributeCount > 30) return false
+                        for (index in 0 until parser.attributeCount) {
+                            val attrName = parser.getAttributeName(index)
+                            val value = parser.getAttributeValue(index) ?: ""
+                            if (attrName !in allowedAttributes || value.length > 8192) return false
+                            totalAttributeChars += value.length
+                            if (totalAttributeChars > 128 * 1024) return false
+                            val lowerValue = value.lowercase()
+                            if (lowerValue.contains("url(") ||
+                                lowerValue.contains("javascript:") ||
+                                lowerValue.contains("http:") ||
+                                lowerValue.contains("https:") ||
+                                lowerValue.contains("data:") ||
+                                lowerValue.contains("@import") ||
+                                lowerValue.contains("\\\\")) return false
+                        }
+                    }
+                    org.xmlpull.v1.XmlPullParser.END_TAG -> {
+                        depth--
+                        if (depth < 0) return false
+                        if (depth == 0) rootClosed = true
+                    }
+                    org.xmlpull.v1.XmlPullParser.TEXT -> {
+                        if (!parser.isWhitespace) return false
+                    }
+                }
+                event = parser.next()
+            }
+            rootSeen && rootClosed && depth == 0
+        } catch (_: Exception) {
+            false
         }
     }
 

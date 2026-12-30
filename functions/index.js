@@ -126,8 +126,27 @@ exports.requestPasswordResetCode = onCall(
       try {
         await sendResetEmail(email, code);
       } catch (error) {
-        await ref.delete().catch(() => {});
-        throw new HttpsError("unavailable", "Email delivery is temporarily unavailable. Try again later.");
+        // Invalidate the one-time code but retain send cooldown and hourly counters.
+        // Deleting the document here would let repeated delivery failures bypass limits.
+        await db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists) return;
+          tx.update(ref, {
+            codeHash: FieldValue.delete(),
+            expiresAt: FieldValue.delete(),
+            attempts: FieldValue.delete(),
+            consumed: true,
+            deliveryFailedAt: FieldValue.serverTimestamp()
+          });
+        }).catch((cleanupError) => {
+          logger.error("Could not invalidate failed password reset challenge", {
+            code: cleanupError.code || "unknown"
+          });
+        });
+        // Keep the public response indistinguishable from the normal request path.
+        logger.warn("Password reset request could not be delivered", {
+          reason: error && error.message ? String(error.message).slice(0, 120) : "unknown"
+        });
       }
     }
 
