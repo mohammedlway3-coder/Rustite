@@ -26,11 +26,17 @@ internal object RustiteLogSanitizer {
 
     fun sanitizeUrl(value: String): String {
         val uri = runCatching { URI(value) }.getOrNull()
-        val host = uri?.host
-        if (uri != null && !host.isNullOrBlank()) {
-            val port = if (uri.port >= 0) ":" + uri.port else ""
-            return (uri.scheme ?: "https") + "://" + host + port + (uri.rawPath ?: "")
+        val scheme = uri?.scheme?.lowercase()
+        if (uri != null && (scheme == "http" || scheme == "https")) {
+            val host = uri.host
+            if (!host.isNullOrBlank()) {
+                val port = if (uri.port >= 0) ":" + uri.port else ""
+                return scheme + "://" + host + port + (uri.rawPath ?: "")
+            }
         }
+        // Non-web URLs may contain an entire HTML document or other sensitive payload.
+        // Log only the scheme, never the data/file URI body.
+        if (!scheme.isNullOrBlank()) return "$scheme:[redacted]"
         return value.substringBefore('?').substringBefore('#')
             .replace(Regex("(?i)(https?://)[^/@\\s]+@"), "$1")
     }
