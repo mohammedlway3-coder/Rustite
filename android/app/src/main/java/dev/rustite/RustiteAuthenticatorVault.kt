@@ -116,6 +116,23 @@ internal class RustiteAuthenticatorVault(
         return Code(value, (entry.periodSeconds - (epochSeconds % entry.periodSeconds)).toInt())
     }
 
+    @Synchronized
+    fun codes(epochSeconds: Long = System.currentTimeMillis() / 1000L): Map<String, Code> {
+        require(epochSeconds >= 0) { "TOTP time cannot be negative" }
+        return readEntries().associate { entry ->
+            val secret = decodeBase32(entry.secretBase32)
+            val value = try {
+                Totp.generate(secret, epochSeconds, entry.digits, entry.periodSeconds, entry.algorithm)
+            } finally {
+                secret.fill(0)
+            }
+            entry.id to Code(
+                value,
+                (entry.periodSeconds - (epochSeconds % entry.periodSeconds)).toInt()
+            )
+        }
+    }
+
     data class Code(val value: String, val secondsRemaining: Int)
 
     private fun readEntries(): List<Entry> {
@@ -266,12 +283,17 @@ internal object Totp {
         val mac = Mac.getInstance(macAlgorithm)
         mac.init(javax.crypto.spec.SecretKeySpec(secret, macAlgorithm))
         val hash = mac.doFinal(counterBytes)
-        val offset = hash[hash.lastIndex].toInt() and 0x0f
-        val binary = ((hash[offset].toInt() and 0x7f) shl 24) or
-            ((hash[offset + 1].toInt() and 0xff) shl 16) or
-            ((hash[offset + 2].toInt() and 0xff) shl 8) or
-            (hash[offset + 3].toInt() and 0xff)
-        val modulus = if (digits == 6) 1_000_000 else 100_000_000
-        return (binary % modulus).toString().padStart(digits, '0')
+        return try {
+            val offset = hash[hash.lastIndex].toInt() and 0x0f
+            val binary = ((hash[offset].toInt() and 0x7f) shl 24) or
+                ((hash[offset + 1].toInt() and 0xff) shl 16) or
+                ((hash[offset + 2].toInt() and 0xff) shl 8) or
+                (hash[offset + 3].toInt() and 0xff)
+            val modulus = if (digits == 6) 1_000_000 else 100_000_000
+            (binary % modulus).toString().padStart(digits, '0')
+        } finally {
+            hash.fill(0)
+            counterBytes.fill(0)
+        }
     }
 }
