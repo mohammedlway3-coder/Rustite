@@ -44,6 +44,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import org.mozilla.geckoview.GeckoResult
@@ -126,6 +127,7 @@ class MainActivity : ComponentActivity() {
     private var versionTapReset = Handler(Looper.getMainLooper())
     private var accountStatusRefresh: (() -> Unit)? = null
     private var cloudSyncEnabled = false
+    @Volatile private var browserPasswordVerificationInProgress = false
     private var pendingUpdateDownloadId = -1L
     private var pendingUpdateSha256: String? = null
     private fun restorePendingUpdateDownload() {
@@ -220,6 +222,11 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (::browser.isInitialized && browser.canGoBack) browser.goBack() else finish()
+            }
+        })
         // A fresh launcher-icon launch starts a new lock session. Internal Void/browser
         // navigation does not carry CATEGORY_LAUNCHER and keeps the current grant.
         if (intent.action == Intent.ACTION_MAIN &&
@@ -1692,7 +1699,8 @@ browser = RustiteGeckoBrowserView(
             uiHandler.postDelayed({
                 val current = clipboard.primaryClip
                 if (current?.description?.label == "Rustite diagnostic logs") {
-                    clipboard.clearPrimaryClip()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) clipboard.clearPrimaryClip()
+                    else clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
                 }
             }, 30_000)
             Toast.makeText(this, "Diagnostic logs copied. Clipboard clears after 30 seconds.", Toast.LENGTH_SHORT).show()
@@ -2263,7 +2271,6 @@ browser = RustiteGeckoBrowserView(
         }
         val choices = arrayOf("Upload this device to cloud", "Restore cloud data to this device")
         android.app.AlertDialog.Builder(this).setTitle("Rustite cloud sync").setItems(choices) { _, choice ->
-            cloudSyncEnabled = true
             if (choice == 0) uploadCloudData() else restoreCloudData()
         }.setNegativeButton("Cancel", null).show()
     }
@@ -2386,11 +2393,7 @@ browser = RustiteGeckoBrowserView(
                     setIntent(intent)
                     recreate()
                 } else {
-                    val failures = (prefs.getInt("browser_lock_failures", 0) + 1).coerceAtMost(10)
-                    val delay = if (failures < 3) 0L else (30_000L * (1L shl (failures - 3).coerceAtMost(5))).coerceAtMost(15 * 60_000L)
-                    prefs.edit().putInt("browser_lock_failures", failures)
-                        .putLong("browser_lock_until", System.currentTimeMillis() + delay).apply()
-                    Toast.makeText(this, if (delay > 0) "Too many attempts. Please wait before trying again." else "Password didn't match.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Password didn't match.", Toast.LENGTH_SHORT).show()
                     field.text?.clear()
                     refreshLockout()
                 }
@@ -2400,6 +2403,13 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun verifyBrowserPasswordAsync(candidate: String, callback: (Boolean) -> Unit) {
+        // All password entry points share the same persisted lockout policy.
+        if (browserPasswordVerificationInProgress ||
+            prefs.getLong("browser_lock_until", 0L) > System.currentTimeMillis()) {
+            callback(false)
+            return
+        }
+        browserPasswordVerificationInProgress = true
         val savedSalt = prefs.getString("browser_lock_salt", "").orEmpty()
         val savedHash = prefs.getString("browser_lock_hash", "").orEmpty()
         Thread {
@@ -2411,7 +2421,19 @@ browser = RustiteGeckoBrowserView(
                     java.security.MessageDigest.isEqual(actual, expected)
                 }
             } catch (_: Exception) { false }
-            runOnUiThread { callback(valid) }
+            runOnUiThread {
+                browserPasswordVerificationInProgress = false
+                if (valid) {
+                    prefs.edit().remove("browser_lock_failures").remove("browser_lock_until").apply()
+                } else {
+                    val failures = (prefs.getInt("browser_lock_failures", 0) + 1).coerceAtMost(10)
+                    val delay = if (failures < 3) 0L else
+                        (30_000L * (1L shl (failures - 3).coerceAtMost(5))).coerceAtMost(15 * 60_000L)
+                    prefs.edit().putInt("browser_lock_failures", failures)
+                        .putLong("browser_lock_until", System.currentTimeMillis() + delay).apply()
+                }
+                callback(valid)
+            }
         }.start()
     }
 
@@ -2541,7 +2563,7 @@ browser = RustiteGeckoBrowserView(
             runOnUiThread {
                 recordDevEvent(
                     "WebAuthn",
-                    "OpenAI page capability probe: " + (result ?: "no response from page bridge")
+                    "Page capability probe: " + (result ?: "no response from page bridge")
                 )
             }
         }
@@ -2857,8 +2879,7 @@ browser = RustiteGeckoBrowserView(
         val controls = arrayOf(
             Triple("JavaScript", "javascript", prefs.getBoolean("javascript", true)),
             Triple("Load images", "images", prefs.getBoolean("load_images", true)),
-            Triple("Third-party cookies", "third_party_cookies", !prefs.getBoolean("block_third_party_cookies", true)),
-            Triple("Ads and trackers", "ad_block", prefs.getBoolean("ad_block_enabled", true))
+            Triple("Ads and trackers", "ad_block", host !in (prefs.getStringSet("ad_block_site_exceptions", emptySet()) ?: emptySet()))
         )
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(6), dp(18), dp(4)) }
         val switches = mutableMapOf<String, android.widget.Switch>()
@@ -2876,7 +2897,11 @@ browser = RustiteGeckoBrowserView(
                 val updated = org.json.JSONObject()
                 controls.forEach { (_, key, _) -> updated.put(key, switches[key]?.isChecked ?: true) }
                 all.put(host, updated)
-                prefs.edit().putString("site_controls", all.toString()).apply()
+                val exceptions = prefs.getStringSet("ad_block_site_exceptions", emptySet())?.toMutableSet() ?: mutableSetOf()
+                if (switches["ad_block"]?.isChecked == false) exceptions.add(host) else exceptions.remove(host)
+                prefs.edit().putString("site_controls", all.toString())
+                    .putStringSet("ad_block_site_exceptions", exceptions.toSet()).apply()
+                syncProtectionSettings()
                 applySiteControls(browser.url)
                 browser.reload()
                 Toast.makeText(this, "Site permissions saved.", Toast.LENGTH_SHORT).show()
@@ -3475,17 +3500,6 @@ browser = RustiteGeckoBrowserView(
         }.start()
     }
 
-    private fun compareVersions(first: String, second: String): Int {
-        val a = first.split(".").map { it.toIntOrNull() ?: 0 }
-        val b = second.split(".").map { it.toIntOrNull() ?: 0 }
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val left = a.getOrElse(i) { 0 }
-            val right = b.getOrElse(i) { 0 }
-            if (left != right) return left.compareTo(right)
-        }
-        return 0
-    }
-
     private fun homeShortcutMarkup(): String {
         val defaults = listOf(
             Triple("YouTube", "https://www.youtube.com", "▶"),
@@ -3931,7 +3945,8 @@ browser = RustiteGeckoBrowserView(
         }
         try {
             val fileName = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
-                .replace(Regex("""[\\\\/:*?"<>|]"""), "_").take(120)
+                .replace(Regex("""[\\\\/:*?"<>|]"""), "_").take(120).trimStart('.')
+                .ifBlank { "download" }
             val request = DownloadManager.Request(uri)
                 .setTitle(fileName)
                 .setDescription("Downloading from Rustite")
@@ -4047,13 +4062,9 @@ browser = RustiteGeckoBrowserView(
         return super.onKeyDown(keyCode, event)
     }
 
-    @Deprecated("Deprecated in Android API, retained for broad device compatibility")
-    override fun onBackPressed() {
-        if (::browser.isInitialized && browser.canGoBack) browser.goBack() else super.onBackPressed()
-    }
-
     override fun onDestroy() {
         cancelPendingWebAuthnActivities()
+        cloudSyncHandler.removeCallbacks(cloudSyncRunnable)
         saveBrowserSession(forceDisk = true)
         if (updateReceiverRegistered) {
             try { unregisterReceiver(updateDownloadReceiver) } catch (_: Exception) { }

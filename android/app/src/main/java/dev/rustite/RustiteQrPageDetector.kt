@@ -113,7 +113,7 @@ internal object RustiteQrPageDetector {
                                 lowerValue.contains("https:") ||
                                 lowerValue.contains("data:") ||
                                 lowerValue.contains("@import") ||
-                                lowerValue.contains("\\\\")) return false
+                                lowerValue.contains('\\')) return false
                         }
                     }
                     org.xmlpull.v1.XmlPullParser.END_TAG -> {
