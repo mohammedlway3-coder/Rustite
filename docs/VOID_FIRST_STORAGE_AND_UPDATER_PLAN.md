@@ -4,7 +4,21 @@
 
 Rustite Void is the primary launch experience. The existing GeckoView browser becomes the secondary, conventional browser mode. This is a product-mode change, not a removal of the browser engine or its features.
 
-Work stays on `integration/geckoview-browser-shell`. Do not modify `main` directly. Keep the existing package ID, signing identity, Firebase configuration, and user-data stores.
+This is an architecture and release plan, not a branch instruction. Start new work from the current `main` state; do not base changes on the historical `integration/geckoview-browser-shell` branch without first reconciling it with `main`. Keep the existing package ID, signing identity, Firebase configuration, and user-data stores.
+
+## Current implementation status (December 30, 2026)
+
+| Area | Current state |
+|---|---|
+| Launcher and lock gateway | The launcher aliases still target `.MainActivity`. `RustiteLaunchGate` now carries the process-local unlock grant, and external .void imports route through MainActivity's normal lock path. Void-first launcher cutover is not complete. |
+| Void controls | Void now exposes direct Authenticator, Sentinel, and Storage & cache entries, plus Settings & updates and Open browser mode actions. Settings and updater surfaces still route through MainActivity, so the shared-controls phase is partial. |
+| Updater | Signed update metadata, ABI-specific APK verification, RUSTDLT2 delta generation/verification, legacy RUSTDLT1 patch support, and full-APK fallback are present. Device-level update testing remains a release gate. |
+| Storage policy | Implemented: ordinary website resources use the engine's standard cache, there is no custom cache quota or startup purge, and the user-triggered action clears website resource cache without clearing cookies or site databases. |
+| Void archive | Encrypted .void import/export and bounded archive handling are implemented. Import cancellation cleanup and device-level round-trip testing remain under maintenance. |
+| Browser mode | GeckoView remains the conventional browser engine; Void website cards use Android WebView. The two contexts retain separate website storage. |
+| Release verification | CI covers native, Android, delta, and security checks. Tablet/device smoke tests and the final launcher cutover are still pending. |
+
+The table is a source-tree status snapshot, not a claim that every feature has passed device testing. Update it when a phase changes state.
 
 ## Non-negotiable data safety
 
@@ -102,5 +116,5 @@ Work stays on `integration/geckoview-browser-shell`. Do not modify `main` direct
 - Void image cards store document content URIs and rely on persistable URI permissions.
 - Void website cards use Android WebView and its own cookies/Web Storage/cache.
 - MainActivity currently owns the browser lock gate, updater, downloads screen, account/settings surfaces, and GeckoView tabs.
-- Void's current Browser action calls `finish()`, which is not sufficient if Void becomes the root launcher activity.
-- Therefore, a direct launcher-alias flip now would bypass the existing lock gate and strand important controls. The entry-point cutover must follow the gateway and shared-controls work above.
+- Void's Browser action now explicitly launches MainActivity with the browser-mode intent; it no longer relies on `finish()` to return to a presumed parent.
+- Therefore, a direct launcher-alias flip is still not the release step by itself. The exported entry point must enforce the lock gateway, and all essential controls must remain reachable before the launcher mode is changed.
