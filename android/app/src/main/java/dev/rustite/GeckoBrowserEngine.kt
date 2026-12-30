@@ -583,7 +583,12 @@ class GeckoBrowserEngine(
             .put("code", script)
         val port = bridgePorts[session]
         if (port == null) {
-            pendingBridgeMessages.computeIfAbsent(session) { ConcurrentHashMap() }[id] = message
+            val queued = pendingBridgeMessages.computeIfAbsent(session) { ConcurrentHashMap() }
+            if (queued.size >= MAX_PENDING_BRIDGE_MESSAGES) {
+                completePendingJavaScript(id, null)
+                return
+            }
+            queued[id] = message
             return
         }
         try {
@@ -962,6 +967,7 @@ class GeckoBrowserEngine(
         private const val BRIDGE_EXTENSION_ID = "rustite-gecko-bridge@example.com"
         private const val BRIDGE_NATIVE_APP = "rustite"
         private const val MAX_PAGE_SCRIPT_CHARS = 65_536
+        private const val MAX_PENDING_BRIDGE_MESSAGES = 64
         private const val PENDING_JAVASCRIPT_TIMEOUT_MS = 30_000L
 
         @Volatile
