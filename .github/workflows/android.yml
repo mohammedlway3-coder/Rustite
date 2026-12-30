@@ -10,6 +10,7 @@ on:
       - ".github/workflows/android.yml"
       - ".github/workflows/release.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "android/**"
       - "functions/**"
