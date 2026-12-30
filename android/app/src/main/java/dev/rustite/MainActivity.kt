@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
         cloudSyncEnabled = prefs.getBoolean("cloud_sync_enabled", false)
         // WebView debugging is process-global; restore the explicit developer preference on launch.
         WebView.setWebContentsDebuggingEnabled(
-            BuildConfig.DEBUG &&
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
                 getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
         )
         window.statusBarColor = backgroundColor
@@ -1613,9 +1613,9 @@ browser = RustiteGeckoBrowserView(
             isChecked = getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
             setOnCheckedChangeListener { _, enabled ->
                 getSharedPreferences("rustite_dev_console", MODE_PRIVATE).edit().putBoolean("web_debugging", enabled).apply()
-                WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG && enabled)
-                if (!BuildConfig.DEBUG && enabled) {
-                    Toast.makeText(this, "WebView remote debugging is available only in debug builds.", Toast.LENGTH_LONG).show()
+                WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && enabled)
+                if (!(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && enabled) {
+                    Toast.makeText(this@MainActivity, "WebView remote debugging is available only in debug builds.", Toast.LENGTH_LONG).show()
                 }
             }
         }
