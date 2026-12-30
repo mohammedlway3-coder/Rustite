@@ -3,14 +3,11 @@ package dev.rustite
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Accountmark is an explicit, local-only credential notebook.
@@ -42,22 +39,9 @@ internal class AccountmarkStore(context: Context) {
         return generator.generateKey()
     }
 
-    private fun encrypt(plain: ByteArray): String {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val iv = cipher.iv
-        if (iv.size != GCM_IV_BYTES) throw StoreException("Android Keystore returned an unsupported Accountmark IV.")
-        val encrypted = cipher.doFinal(plain)
-        return Base64.encodeToString(iv + encrypted, Base64.NO_WRAP)
-    }
+    private fun encrypt(plain: ByteArray): String = AccountmarkCipher.encrypt(plain, key())
 
-    private fun decrypt(encoded: String): ByteArray {
-        val all = Base64.decode(encoded, Base64.NO_WRAP)
-        if (all.size <= GCM_IV_BYTES) throw StoreException("Saved Accountmark data is incomplete.")
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(GCM_TAG_BITS, all.copyOfRange(0, GCM_IV_BYTES)))
-        return cipher.doFinal(all.copyOfRange(GCM_IV_BYTES, all.size))
-    }
+    private fun decrypt(encoded: String): ByteArray = AccountmarkCipher.decrypt(encoded, key())
 
     fun entries(): List<Entry> {
         val encoded = prefs.getString("encrypted_entries", null) ?: return emptyList()
@@ -90,6 +74,13 @@ internal class AccountmarkStore(context: Context) {
     }
 
     fun save(entries: List<Entry>) {
+        if (prefs.contains("encrypted_entries")) {
+            if (prefs.getString("encrypted_entries", null) == null) {
+                throw StoreException("Saved Accountmark data is incomplete. Existing records were preserved.")
+            }
+            // Never replace a payload that cannot currently be authenticated and parsed.
+            entries()
+        }
         val array = JSONArray()
         entries.forEach { entry ->
             require(entry.site.isNotBlank() && entry.username.isNotBlank() && entry.password.isNotBlank()) {
@@ -112,10 +103,6 @@ internal class AccountmarkStore(context: Context) {
         }
     }
 
-    private companion object {
-        const val GCM_IV_BYTES = 12
-        const val GCM_TAG_BITS = 128
-    }
 }
 
 /** Returns an existing key, or refuses to create a replacement over encrypted records. */
