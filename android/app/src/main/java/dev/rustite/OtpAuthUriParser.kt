@@ -35,7 +35,9 @@ internal object OtpAuthUriParser {
         val colon = label.indexOf(':')
         val labelIssuer = if (colon >= 0) label.substring(0, colon).trim() else ""
         val account = if (colon >= 0) label.substring(colon + 1).trim() else label.trim()
-        require(account.isNotBlank() && account.length <= 160) { "Invalid account label in QR code" }
+        require(account.isNotBlank() && account.length <= 160 && account.none { it.isISOControl() }) {
+            "Invalid account label in QR code"
+        }
 
         val params = linkedMapOf<String, String>()
         val rawQuery = uri.rawQuery ?: throw IllegalArgumentException("Authenticator QR code has no setup secret")
@@ -58,7 +60,7 @@ internal object OtpAuthUriParser {
             labelIssuer.equals(queryIssuer, ignoreCase = true)
         ) { "Authenticator QR code has conflicting issuer names" }
         val issuer = queryIssuer.ifBlank { labelIssuer }
-        require(issuer.isNotBlank() && issuer.length <= 80) {
+        require(issuer.isNotBlank() && issuer.length <= 80 && issuer.none { it.isISOControl() }) {
             "Authenticator QR code has an invalid service name"
         }
 
