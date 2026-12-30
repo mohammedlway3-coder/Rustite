@@ -38,6 +38,8 @@ jobs:
           targets: aarch64-linux-android, armv7-linux-androideabi, i686-linux-android, x86_64-linux-android
       - name: Test Rust native core
         run: cargo test --manifest-path native/rustite_core/Cargo.toml
+      - name: Run APK delta regression tests
+        run: python3 scripts/test_apk_delta.py
       - name: Check browser security baseline
         run: python3 scripts/check_browser_security.py
       - name: Check Cloud Functions JavaScript syntax
@@ -174,7 +176,7 @@ jobs:
               continue
             fi
             patch="/tmp/rustite-update/rustite-$abi.rdp"
-            python3 scripts/create_apk_delta.py "$base" "$target" "$patch"
+            python3 scripts/create_apk_delta.py "$base" "$target" "$patch" --verify
             patch_size="$(stat -c%s "$patch")"
             apk_size="$(stat -c%s "$target")"
             if (( patch_size * 100 >= apk_size * 90 )); then
