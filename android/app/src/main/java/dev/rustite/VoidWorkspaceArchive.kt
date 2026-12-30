@@ -38,7 +38,28 @@ internal object VoidWorkspaceArchive {
     private const val KEY_BITS = 256
     private val idPattern = Regex("^[a-f0-9]{64}$")
 
-    data class Workspace(val cards: JSONArray, val nets: JSONArray, val camera: JSONObject)
+    data class Workspace(
+        val cards: JSONArray,
+        val nets: JSONArray,
+        val camera: JSONObject,
+        internal val createdAssetFiles: List<File> = emptyList()
+    )
+
+    /** Remove only files created by this import when the user cancels before board replacement. */
+    fun discard(workspace: Workspace) {
+        workspace.createdAssetFiles.forEach { file ->
+            try {
+                val canonical = file.canonicalFile
+                if (canonical.parentFile?.name == "void_assets" &&
+                    idPattern.matches(canonical.name.removeSuffix(".bin")) &&
+                    canonical.name.endsWith(".bin")) {
+                    canonical.delete()
+                }
+            } catch (_: Exception) {
+                // Cleanup is best-effort; never turn a cancelled import into a crash.
+            }
+        }
+    }
 
     fun write(
         context: Context,
@@ -218,6 +239,7 @@ internal object VoidWorkspaceArchive {
 
         val assetDirectory = java.io.File(context.filesDir, "void_assets").apply { mkdirs() }
         val staged = java.io.File(assetDirectory, ".import-${System.nanoTime()}").apply { mkdirs() }
+        val installedAssets = mutableListOf<File>()
         try {
             extracted.forEach { (id, bytes) ->
                 require(idPattern.matches(id)) { "An asset identifier is invalid." }
@@ -234,8 +256,13 @@ internal object VoidWorkspaceArchive {
                         }
                         val finalFile = java.io.File(assetDirectory, "$id.bin")
                         val stagedFile = java.io.File(staged, "$id.bin")
-                        if (finalFile.exists()) stagedFile.delete() else require(stagedFile.renameTo(finalFile)) {
-                            "Could not install a workspace image."
+                        if (finalFile.exists()) {
+                            stagedFile.delete()
+                        } else {
+                            require(stagedFile.renameTo(finalFile)) {
+                                "Could not install a workspace image."
+                            }
+                            installedAssets.add(finalFile)
                         }
                         card.remove("assetId")
                         card.put("uri", Uri.fromFile(finalFile).toString())
@@ -259,6 +286,7 @@ internal object VoidWorkspaceArchive {
                                 require(stagedFile.isFile && stagedFile.renameTo(finalFile)) {
                                     "A note image is missing from the workspace."
                                 }
+                                installedAssets.add(finalFile)
                             }
                             localUris.put(Uri.fromFile(finalFile).toString())
                         }
@@ -277,7 +305,10 @@ internal object VoidWorkspaceArchive {
                     else -> throw IllegalArgumentException("The workspace contains an unknown card type.")
                 }
             }
-            return Workspace(cards, nets, camera)
+            return Workspace(cards, nets, camera, installedAssets.toList())
+        } catch (error: Throwable) {
+            installedAssets.forEach { it.delete() }
+            throw error
         } finally {
             staged.deleteRecursively()
         }
