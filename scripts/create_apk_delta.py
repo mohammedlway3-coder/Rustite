@@ -16,6 +16,14 @@ import tempfile
 MAGIC_V1 = b"RUSTDLT1"
 MAGIC_V2 = b"RUSTDLT2"
 BLOCK = 4096
+ANCHOR_LEN = 32
+BASE_STRIDE = 512
+LOCAL_SEARCH_BACK = 128 * 1024
+LOCAL_SEARCH_AHEAD = 2 * 1024 * 1024
+LOCAL_SEARCH_INTERVAL = 4096
+MAX_ANCHOR_HITS = 8
+MAX_COPY_OP = 0xFFFFFFFF
+ZIP_LOCAL_SIG = bytes((0x50, 0x4B, 0x03, 0x04))
 MAX_OPERATIONS = 2_000_000
 MAX_APK_BYTES = 1_500_000_000
 
@@ -28,26 +36,191 @@ def sha256_file(path):
     return digest.digest()
 
 
-def build_operations(base, target, base_size, target_size):
-    index = {}
-    for offset in range(0, base_size - BLOCK + 1, BLOCK):
-        key = hashlib.blake2s(base[offset:offset + BLOCK], digest_size=16).digest()
-        index.setdefault(key, []).append(offset)
+def _extend_forward(base, target, b_off, t_off, base_size, target_size, step=65536):
+    max_len = min(base_size - b_off, target_size - t_off)
+    matched = 0
+    while matched < max_len:
+        n = min(step, max_len - matched)
+        if base[b_off + matched:b_off + matched + n] == target[t_off + matched:t_off + matched + n]:
+            matched += n
+        else:
+            lo, hi = 0, n
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if base[b_off + matched:b_off + matched + mid] == target[t_off + matched:t_off + matched + mid]:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            matched += lo
+            break
+    return matched
 
-    operations = []
-    literal = bytearray()
-    pending_copy = None
+
+def _extend_backward(base, target, b_off, t_off, max_back, step=4096):
+    limit = min(b_off, t_off, max_back)
+    back = 0
+    while back < limit:
+        n = min(step, limit - back)
+        if base[b_off - back - n:b_off - back] == target[t_off - back - n:t_off - back]:
+            back += n
+        else:
+            lo, hi = 0, n
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if base[b_off - back - mid:b_off - back] == target[t_off - back - mid:t_off - back]:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            back += lo
+            break
+    return back
+
+
+def _index_zip_headers(buf, size):
+    headers = {}
+    pos = 0
+    while pos + 30 <= size:
+        idx = buf.find(ZIP_LOCAL_SIG, pos)
+        if idx < 0 or idx + 30 > size:
+            break
+        name_len, _extra_len = struct.unpack_from("<HH", buf, idx + 26)
+        name_start = idx + 30
+        name_end = name_start + name_len
+        if 0 < name_len <= 1024 and name_end <= size:
+            headers.setdefault(bytes(buf[name_start:name_end]), idx)
+        pos = idx + 4
+    return headers
+
+
+def _build_base_index(base, base_size):
+    index = {}
+    if base_size < ANCHOR_LEN:
+        return index
+    for offset in range(0, base_size - ANCHOR_LEN + 1, BASE_STRIDE):
+        key = bytes(base[offset:offset + ANCHOR_LEN])
+        bucket = index.get(key)
+        if bucket is None:
+            index[key] = [offset]
+        elif len(bucket) < MAX_ANCHOR_HITS:
+            bucket.append(offset)
+    return index
+
+
+def _emit_copy(ops, pending_copy, base_offset, length):
+    if pending_copy is not None:
+        old_offset, old_length = pending_copy
+        if old_offset + old_length == base_offset and old_length + length <= MAX_COPY_OP:
+            return old_offset, old_length + length
+        ops.append((0, old_offset, old_length))
+    while length > MAX_COPY_OP:
+        ops.append((0, base_offset, MAX_COPY_OP))
+        base_offset += MAX_COPY_OP
+        length -= MAX_COPY_OP
+    return base_offset, length
+
+
+def build_operations_v2(base, target, base_size, target_size):
+    base_index = _build_base_index(base, base_size)
+    zip_index = _index_zip_headers(base, base_size)
+    ops, literal, pending_copy = [], bytearray(), None
+    last_base_end = 0
+    last_local_search_pos = -LOCAL_SEARCH_INTERVAL
+    pos = 0
 
     def flush_literal():
         nonlocal literal
         if literal:
-            operations.append((1, bytes(literal)))
+            ops.append((1, bytes(literal)))
             literal = bytearray()
 
     def flush_copy():
         nonlocal pending_copy
         if pending_copy is not None:
-            operations.append((0, pending_copy[0], pending_copy[1]))
+            ops.append((0, pending_copy[0], pending_copy[1]))
+            pending_copy = None
+
+    def find_match(t_pos):
+        nonlocal last_local_search_pos
+        if t_pos + ANCHOR_LEN > target_size:
+            return None
+        probe = bytes(target[t_pos:t_pos + ANCHOR_LEN])
+        if last_base_end + ANCHOR_LEN <= base_size and base[last_base_end:last_base_end + ANCHOR_LEN] == probe:
+            return last_base_end
+        if t_pos - last_local_search_pos >= LOCAL_SEARCH_INTERVAL:
+            last_local_search_pos = t_pos
+            win_start = max(0, last_base_end - LOCAL_SEARCH_BACK)
+            win_end = min(base_size, last_base_end + LOCAL_SEARCH_AHEAD)
+            if win_end - win_start >= ANCHOR_LEN:
+                hit = base.find(probe, win_start, win_end)
+                if hit >= 0:
+                    return hit
+        if probe[:4] == ZIP_LOCAL_SIG and t_pos + 30 <= target_size:
+            name_len = struct.unpack_from("<H", target, t_pos + 26)[0]
+            if 0 < name_len <= 1024 and t_pos + 30 + name_len <= target_size:
+                name = bytes(target[t_pos + 30:t_pos + 30 + name_len])
+                header_offset = zip_index.get(name)
+                if header_offset is not None and header_offset + ANCHOR_LEN <= base_size:
+                    if base[header_offset:header_offset + ANCHOR_LEN] == probe:
+                        return header_offset
+                    payload_hint = header_offset + 30 + name_len
+                    if payload_hint + ANCHOR_LEN <= base_size:
+                        hit = base.find(probe, max(0, payload_hint - 64), min(base_size, payload_hint + 4096))
+                        if hit >= 0:
+                            return hit
+        candidates = base_index.get(probe)
+        if candidates:
+            return min(candidates, key=lambda candidate: abs(candidate - last_base_end))
+        return None
+
+    while pos < target_size:
+        match_off = find_match(pos)
+        if match_off is not None:
+            back = _extend_backward(base, target, match_off, pos, len(literal))
+            if back > 0:
+                del literal[-back:]
+                match_off -= back
+                pos -= back
+            flush_literal()
+            forward = _extend_forward(base, target, match_off, pos, base_size, target_size)
+            if forward <= 0:
+                literal.extend(target[pos:pos + 1])
+                pos += 1
+                continue
+            pending_copy = _emit_copy(ops, pending_copy, match_off, forward)
+            pos += forward
+            last_base_end = match_off + forward
+        else:
+            flush_copy()
+            step = min(BASE_STRIDE, target_size - pos)
+            next_zip = target.find(ZIP_LOCAL_SIG, pos + 1, min(target_size, pos + step + 4))
+            if next_zip > pos:
+                step = next_zip - pos
+            literal.extend(target[pos:pos + step])
+            pos += step
+    flush_literal()
+    flush_copy()
+    if not ops or len(ops) > MAX_OPERATIONS:
+        return [(1, bytes(target[:target_size]))]
+    return ops
+
+
+def build_operations_v1(base, target, base_size, target_size):
+    index = {}
+    for offset in range(0, base_size - BLOCK + 1, BLOCK):
+        key = hashlib.blake2s(base[offset:offset + BLOCK], digest_size=16).digest()
+        index.setdefault(key, []).append(offset)
+    ops, literal, pending_copy = [], bytearray(), None
+
+    def flush_literal():
+        nonlocal literal
+        if literal:
+            ops.append((1, bytes(literal)))
+            literal = bytearray()
+
+    def flush_copy():
+        nonlocal pending_copy
+        if pending_copy is not None:
+            ops.append((0, pending_copy[0], pending_copy[1]))
             pending_copy = None
 
     for offset in range(0, target_size, BLOCK):
@@ -61,19 +234,14 @@ def build_operations(base, target, base_size, target_size):
                     break
         if match is not None:
             flush_literal()
-            if pending_copy is not None and pending_copy[0] + pending_copy[1] == match:
-                pending_copy = (pending_copy[0], pending_copy[1] + len(chunk))
-            else:
-                flush_copy()
-                pending_copy = (match, len(chunk))
+            pending_copy = _emit_copy(ops, pending_copy, match, len(chunk))
         else:
             flush_copy()
             literal.extend(chunk)
     flush_literal()
     flush_copy()
-    if not operations or len(operations) > MAX_OPERATIONS:
-        raise ValueError("Invalid delta operation count")
-    return operations
+    return ops
+
 
 
 def create_delta(base_path, target_path, output_path, level=6, legacy_v1=False):
@@ -84,7 +252,7 @@ def create_delta(base_path, target_path, output_path, level=6, legacy_v1=False):
     with open(base_path, "rb") as base_file, open(target_path, "rb") as target_file:
         with mmap.mmap(base_file.fileno(), 0, access=mmap.ACCESS_READ) as base, \
              mmap.mmap(target_file.fileno(), 0, access=mmap.ACCESS_READ) as target:
-            operations = build_operations(base, target, base_size, target_size)
+            operations = build_operations_v1(base, target, base_size, target_size) if legacy_v1 else build_operations_v2(base, target, base_size, target_size)
 
     temp_path = output_path + ".tmp"
     try:
