@@ -8,8 +8,8 @@ This backend sends a six-digit code to verified Rustite email/password accounts 
 - Only an HMAC hash of the code is stored in Firestore; the plaintext code is sent by email and is never stored.
 - Codes expire after 10 minutes and are single-use.
 - Five incorrect attempts invalidate a code.
-- Requests are limited to one per minute and three per hour per account.
-- Responses do not reveal whether an email address has a Rustite account.
+- Requests are limited to one per minute and three per hour per account. Failed email delivery invalidates the one-time code but preserves those counters, so provider failures cannot reset the limit.
+- The public response message is generic for missing, unverified, ineligible, rate-limited, and eligible accounts. A short delay is applied to missing/unverified accounts and invalid verification attempts; network and email-provider latency can still vary, so this is not a perfect timing-side-channel defense. App Check and per-email rate limits are additional controls.
 - Password reset is limited to verified email/password accounts.
 - Successful resets revoke existing Firebase refresh tokens.
 - The reset collection is not accessible to app clients; Admin SDK functions access it server-side.
@@ -38,4 +38,6 @@ For `RESET_CODE_SECRET`, use a long random secret (at least 32 random bytes). Fo
 
 ## Before production
 
-Enable Firebase App Check for the Android app and then set `enforceAppCheck: true` on both callable functions. Configure appropriate monitoring and billing alerts. The callable endpoints are not yet integrated into the Android UI; the next app change will add the Forgot password flow and call these functions.
+The Android application installs the Play Integrity App Check provider, and both callable functions already set `enforceAppCheck: true`. In Firebase Console, register the Android app with App Check, configure Play Integrity, and confirm the release signing certificate is registered. Test the release build against the deployed functions before launch. Configure monitoring and billing alerts.
+
+The Android Forgot password flow is already integrated in MainActivity. It calls `requestPasswordResetCode`, then `verifyPasswordResetCode`, and signs out after a successful password change. The flow intentionally shows a generic response and does not disclose whether an address has an account.
