@@ -98,7 +98,15 @@ internal class AccountmarkStore(context: Context) {
             array.put(JSONObject().put("site", entry.site).put("username", entry.username).put("password", entry.password))
         }
         val plain = array.toString().toByteArray(Charsets.UTF_8)
-        val encoded = try { encrypt(plain) } finally { plain.fill(0) }
+        val encoded = try {
+            encrypt(plain)
+        } catch (error: StoreException) {
+            throw error
+        } catch (error: Exception) {
+            throw StoreException("Accountmark could not access its encryption key. Existing records were preserved.", error)
+        } finally {
+            plain.fill(0)
+        }
         if (!prefs.edit().putString("encrypted_entries", encoded).commit()) {
             throw StoreException("Accountmark could not save changes to device storage.")
         }
