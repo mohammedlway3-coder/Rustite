@@ -2956,10 +2956,20 @@ browser = RustiteGeckoBrowserView(
     private fun validateReleaseAssetUrl(raw: String): String {
         val uri = Uri.parse(raw)
         val path = uri.encodedPath.orEmpty()
-        if (uri.scheme != "https" ||
+        // Release tags and asset names are generated from a restricted ASCII alphabet.
+        // Reject percent-encoding entirely so encoded separators/dot segments cannot
+        // be interpreted differently by Uri, proxies, or GitHub's routing layer.
+        val safeReleasePath = Regex(
+            "^/mohammedlway3-coder/Rustite/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"
+        ).matches(path) &&
+            path.split('/').none { it == "." || it == ".." }
+        if (!uri.scheme.equals("https", ignoreCase = true) ||
             !uri.host.equals("github.com", ignoreCase = true) ||
+            uri.port !in listOf(-1, 443) ||
             uri.userInfo != null ||
-            !path.startsWith("/mohammedlway3-coder/Rustite/releases/download/")) {
+            uri.query != null ||
+            uri.fragment != null ||
+            !safeReleasePath) {
             throw SecurityException("Update asset URL is not an official Rustite HTTPS release asset")
         }
         return uri.toString()
