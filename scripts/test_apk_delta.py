@@ -2,6 +2,9 @@
 """Regression tests for Rustite APK delta generation and reconstruction."""
 import hashlib
 import os
+import random
+import struct
+import zlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,6 +44,32 @@ class ApkDeltaTests(unittest.TestCase):
     def test_v2_insert_and_delete(self):
         common = os.urandom(16000)
         self.round_trip(common[:5000] + common[9000:], common[:5000] + b"new-data" * 300 + common[9000:])
+
+    def test_v2_zip_entry_resynchronization(self):
+        def entry(name, payload):
+            encoded = name.encode("utf-8")
+            crc = zlib.crc32(payload) & 0xFFFFFFFF
+            header = struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, 0, 0, 0, 0,
+                                 crc, len(payload), len(payload), len(encoded), 0)
+            return header + encoded + payload
+
+        base = entry("classes.dex", os.urandom(7000)) + entry("resources.arsc", os.urandom(5000))
+        target = entry("added.bin", os.urandom(3000)) + base
+        self.round_trip(base, target)
+
+    def test_v2_randomized_shifted_round_trips(self):
+        rng = random.Random(20261230)
+        for case in range(24):
+            blocks = [rng.randbytes(512) for _ in range(16)]
+            base = b"".join(blocks)
+            if case % 3 == 0:
+                target = b"inserted-prefix" + b"".join(blocks[2:])
+            elif case % 3 == 1:
+                target = b"".join(blocks[:5]) + rng.randbytes(777) + b"".join(blocks[5:])
+            else:
+                target = b"".join(blocks[:7]) + b"".join(blocks[9:])
+            with self.subTest(case=case):
+                self.round_trip(base, target)
 
     def test_v1_compatibility(self):
         self.round_trip(b"A" * 9000, b"A" * 4096 + b"B" * 5000, legacy=True)
