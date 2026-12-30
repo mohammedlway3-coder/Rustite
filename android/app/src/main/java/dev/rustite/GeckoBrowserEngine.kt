@@ -244,13 +244,16 @@ class GeckoBrowserEngine(
                 uri: String?,
                 error: org.mozilla.geckoview.WebRequestError
             ): GeckoResult<String>? {
-                val detail = "Gecko error code=${error.code}, category=${error.category}, message=${error.message ?: error.toString()}"
+                // Error messages can contain request details. Keep diagnostics to stable
+                // engine codes and a URL with query/fragment data removed.
+                val detail = "Gecko error code=${error.code}, category=${error.category}"
+                val safeUrl = RustiteLogSanitizer.sanitizeUrl(uri.orEmpty())
                 if (session === this@GeckoBrowserEngine.session) {
-                    Log.e(TAG, "Page load failed for ${uri.orEmpty()}: $detail")
+                    Log.e(TAG, "Page load failed for $safeUrl: $detail")
                     diagnoseNetworkPath(uri)
-                    callbacks.onLoadError(uri.orEmpty(), detail)
+                    callbacks.onLoadError(safeUrl, detail)
                 } else {
-                    Log.w(TAG, "Inactive tab navigation failed: $detail")
+                    Log.w(TAG, "Inactive tab navigation failed for $safeUrl: $detail")
                 }
                 return null
             }
@@ -309,7 +312,7 @@ class GeckoBrowserEngine(
 
             override fun onCrash(session: GeckoSession) {
                 if (session === this@GeckoBrowserEngine.session) {
-                    Log.e(TAG, "Active Gecko content process crashed; url=${currentUrl ?: "(unknown)"}")
+                    Log.e(TAG, "Active Gecko content process crashed; url=${RustiteLogSanitizer.sanitizeUrl(currentUrl ?: "(unknown)")} ")
                     callbacks.onContentCrash()
                     recoverAfterContentCrash()
                 } else {
@@ -319,7 +322,7 @@ class GeckoBrowserEngine(
 
             override fun onKill(session: GeckoSession) {
                 if (session === this@GeckoBrowserEngine.session) {
-                    Log.e(TAG, "Active Gecko content process was killed; url=${currentUrl ?: "(unknown)"}")
+                    Log.e(TAG, "Active Gecko content process was killed; url=${RustiteLogSanitizer.sanitizeUrl(currentUrl ?: "(unknown)")} ")
                     callbacks.onContentCrash()
                     recoverAfterContentCrash()
                 } else {
@@ -851,7 +854,7 @@ class GeckoBrowserEngine(
         recoveringFromCrash = true
         val crashedSession = session
         val fallback = currentUrl
-        Log.w(TAG, "Starting Gecko content recovery with a fresh session; restoreUrl=${fallback ?: "(none)"}")
+        Log.w(TAG, "Starting Gecko content recovery with a fresh session; restoreUrl=${RustiteLogSanitizer.sanitizeUrl(fallback ?: "(none)")} ")
 
         try {
             // A crashed content session is replaced rather than reopened.
@@ -902,9 +905,9 @@ class GeckoBrowserEngine(
                 }
             }
             open()
-            Log.i(TAG, "Fresh Gecko session opened; queued recovery navigation=${fallback ?: "(none)"}")
+            Log.i(TAG, "Fresh Gecko session opened; queued recovery navigation=${RustiteLogSanitizer.sanitizeUrl(fallback ?: "(none)")} ")
         } catch (error: Exception) {
-            Log.e(TAG, "Could not recover Gecko content process; restoreUrl=${fallback ?: "(none)"}", error)
+            Log.e(TAG, "Could not recover Gecko content process; restoreUrl=${RustiteLogSanitizer.sanitizeUrl(fallback ?: "(none)")} (error=${error.javaClass.simpleName})")
         } finally {
             recoveringFromCrash = false
         }
