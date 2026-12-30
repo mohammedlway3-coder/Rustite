@@ -20,6 +20,7 @@ class VoidWorkspaceArchiveTest {
                 JSONArray(),
                 JSONArray(),
                 JSONObject(),
+                assets,
                 listOf(importedAsset, unrelatedAsset, outsideAsset)
             )
 
@@ -43,6 +44,7 @@ class VoidWorkspaceArchiveTest {
                 JSONArray(),
                 JSONArray(),
                 JSONObject(),
+                assets,
                 listOf(importedAsset)
             )
 
