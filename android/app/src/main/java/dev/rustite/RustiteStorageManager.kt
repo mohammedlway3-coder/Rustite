@@ -59,13 +59,10 @@ object RustiteStorageManager {
     private fun directoryBytes(file: File?): Long {
         if (file == null || !file.exists() || Files.isSymbolicLink(file.toPath())) return 0L
         if (RustiteNative.available) {
-            try {
-                return RustiteNative.directoryBytesNative(file.absolutePath).coerceAtLeast(0L)
-            } catch (_: UnsatisfiedLinkError) {
-                // Keep the Kotlin fallback for devices/builds without the optional native entry point.
-            } catch (_: SecurityException) {
-                // Fall through to the conservative Kotlin implementation.
-            }
+            return directoryBytesWithFallback(
+                nativeMeasure = { RustiteNative.directoryBytesNative(file.absolutePath) },
+                fallbackMeasure = { directoryBytesFallback(file) }
+            )
         }
         return directoryBytesFallback(file)
     }
@@ -77,4 +74,20 @@ object RustiteStorageManager {
             if (Files.isSymbolicLink(child.toPath())) 0L else directoryBytesFallback(child)
         } ?: 0L
     }
+}
+
+
+/** A negative JNI result is an error sentinel, not a zero-byte directory. */
+internal fun directoryBytesWithFallback(
+    nativeMeasure: () -> Long,
+    fallbackMeasure: () -> Long
+): Long {
+    val nativeBytes = try {
+        nativeMeasure()
+    } catch (_: UnsatisfiedLinkError) {
+        -1L
+    } catch (_: SecurityException) {
+        -1L
+    }
+    return if (nativeBytes >= 0L) nativeBytes else fallbackMeasure().coerceAtLeast(0L)
 }
