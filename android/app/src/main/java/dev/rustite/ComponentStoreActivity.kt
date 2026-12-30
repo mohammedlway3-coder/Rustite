@@ -27,6 +27,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.Locale
 
 /** Verified marketplace for independently published Rustite components. */
 class ComponentStoreActivity : ComponentActivity() {
@@ -200,7 +201,7 @@ class ComponentStoreActivity : ComponentActivity() {
             val id = entry.getString("id")
             require(id.matches(Regex("^[a-z][a-z0-9]*(\\.[a-z0-9-]+){1,5}$"))) { "Invalid component ID" }
             val manifestUrl = entry.getString("manifestUrl")
-            require(manifestUrl.startsWith("https://")) { "Manifest URL must use HTTPS" }
+            validateTrustedMarketplaceUrl(manifestUrl)
             val manifestBytes = httpsGet(manifestUrl, MAX_METADATA_BYTES)
             require(sha256(manifestBytes) == entry.getString("manifestSha256").lowercase()) {
                 "Manifest checksum mismatch for $id"
@@ -222,7 +223,7 @@ class ComponentStoreActivity : ComponentActivity() {
             val publisherName = manifest.getJSONObject("publisher").getString("displayName")
             val full = manifest.getJSONObject("artifacts").getJSONObject("full")
             val artifactUrl = full.getString("url")
-            require(artifactUrl.startsWith("https://")) { "Artifact URL must use HTTPS" }
+            validateTrustedMarketplaceUrl(artifactUrl)
             val artifactSize = full.getLong("sizeBytes")
             require(artifactSize in 1..MAX_ARTIFACT_BYTES) { "Artifact size is outside the allowed limit" }
             val digest = full.getString("sha256").lowercase()
@@ -413,14 +414,11 @@ class ComponentStoreActivity : ComponentActivity() {
         val safeId = component.id.replace(Regex("[^a-zA-Z0-9.-]"), "_")
         val target = File(dir, "component-$safeId-${component.versionCode}.apk")
         val temporary = File(dir, "component-$safeId-${component.versionCode}.apk.part")
-        val url = URL(component.artifactUrl)
-        require(url.protocol == "https") { "Only HTTPS artifact downloads are allowed" }
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000
-            readTimeout = 45000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Rustite-Marketplace/1")
-        }
+        val connection = openTrustedHttpsConnection(
+            component.artifactUrl,
+            connectTimeoutMs = 15000,
+            readTimeoutMs = 45000
+        )
         val digest = MessageDigest.getInstance("SHA-256")
         var total = 0L
         try {
@@ -492,15 +490,43 @@ class ComponentStoreActivity : ComponentActivity() {
         else startActivity(launch)
     }
 
-    private fun httpsGet(rawUrl: String, maxBytes: Long): ByteArray {
-        val url = URL(rawUrl)
-        require(url.protocol == "https") { "Only HTTPS resources are allowed" }
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000
-            readTimeout = 30000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Rustite-Marketplace/1")
+    private fun openTrustedHttpsConnection(
+        rawUrl: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
+    ): HttpURLConnection {
+        var current = validateTrustedMarketplaceUrl(rawUrl)
+        for (redirectCount in 0..MAX_REDIRECTS) {
+            val connection = (current.openConnection() as HttpURLConnection).apply {
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "Rustite-Marketplace/1")
+            }
+            try {
+                connection.connect()
+                val code = connection.responseCode
+                if (code !in REDIRECT_CODES) return connection
+
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                require(!location.isNullOrBlank()) { "Marketplace redirect did not include a destination" }
+                require(redirectCount < MAX_REDIRECTS) { "Marketplace resource redirected too many times" }
+                current = validateTrustedMarketplaceUrl(URL(current, location).toString())
+            } catch (error: Exception) {
+                connection.disconnect()
+                throw error
+            }
         }
+        error("Marketplace resource redirected too many times")
+    }
+
+    private fun httpsGet(rawUrl: String, maxBytes: Long): ByteArray {
+        val connection = openTrustedHttpsConnection(
+            rawUrl,
+            connectTimeoutMs = 15000,
+            readTimeoutMs = 30000
+        )
         try {
             connection.connect()
             require(connection.responseCode in 200..299) { "HTTP ${connection.responseCode}" }
@@ -576,5 +602,28 @@ class ComponentStoreActivity : ComponentActivity() {
         private const val CATALOG_URL = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite-Modules/main/index.json"
         private const val MAX_METADATA_BYTES = 256L * 1024L
         private const val MAX_ARTIFACT_BYTES = 120L * 1024L * 1024L
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     }
+}
+
+private val TRUSTED_MARKETPLACE_HOSTS = setOf(
+    "raw.githubusercontent.com",
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com"
+)
+
+/** Accept only HTTPS URLs on the explicit Marketplace download host allowlist. */
+internal fun validateTrustedMarketplaceUrl(rawUrl: String): URL {
+    val url = URL(rawUrl)
+    require(url.protocol.equals("https", ignoreCase = true)) {
+        "Only HTTPS Marketplace resources are allowed"
+    }
+    require(url.userInfo.isNullOrEmpty()) { "Marketplace URLs must not contain user information" }
+    require(url.port == -1 || url.port == 443) { "Marketplace URLs must use the standard HTTPS port" }
+    require(url.host.lowercase(Locale.ROOT) in TRUSTED_MARKETPLACE_HOSTS) {
+        "Marketplace URL host is not trusted"
+    }
+    return url
 }
