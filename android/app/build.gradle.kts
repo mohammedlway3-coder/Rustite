@@ -54,17 +54,17 @@ android {
 
 dependencies {
     implementation("org.mozilla.geckoview:geckoview:$geckoviewVersion")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation("com.google.zxing:core:3.6.0")
     implementation("com.caverock:androidsvg-aar:1.4")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
-    implementation(platform("com.google.firebase:firebase-bom:33.9.0"))
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-functions")
     implementation("com.google.firebase:firebase-firestore")
     implementation("androidx.activity:activity-ktx:1.10.1")
-    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("androidx.fragment:fragment-ktx:1.9.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.credentials:credentials:1.6.0")
