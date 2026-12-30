@@ -3,6 +3,7 @@ package dev.rustite
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.util.concurrent.CancellationException
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
@@ -34,6 +35,22 @@ class VoidWorkspaceOpenActivityTest {
         val output = ByteArrayOutputStream()
 
         assertEquals(0L, copyVoidInputBounded(ByteArrayInputStream(ByteArray(0)), output, 0))
+        assertEquals(0, output.size())
+    }
+
+    @Test
+    fun boundedCopyStopsWhenItsOwnerIsCancelled() {
+        val output = ByteArrayOutputStream()
+
+        assertThrows(CancellationException::class.java) {
+            copyVoidInputBounded(
+                ByteArrayInputStream(ByteArray(64)),
+                output,
+                64,
+                shouldCancel = { true }
+            )
+        }
+
         assertEquals(0, output.size())
     }
 }
