@@ -42,15 +42,18 @@ internal object VoidWorkspaceArchive {
         val cards: JSONArray,
         val nets: JSONArray,
         val camera: JSONObject,
+        internal val assetDirectory: File? = null,
         internal val createdAssetFiles: List<File> = emptyList()
     )
 
     /** Remove only files created by this import when the user cancels before board replacement. */
     fun discard(workspace: Workspace) {
+        val expectedDirectory = try { workspace.assetDirectory?.canonicalFile } catch (_: Exception) { null }
+            ?: return
         workspace.createdAssetFiles.forEach { file ->
             try {
                 val canonical = file.canonicalFile
-                if (canonical.parentFile?.name == "void_assets" &&
+                if (canonical.parentFile == expectedDirectory &&
                     idPattern.matches(canonical.name.removeSuffix(".bin")) &&
                     canonical.name.endsWith(".bin")) {
                     canonical.delete()
@@ -305,7 +308,7 @@ internal object VoidWorkspaceArchive {
                     else -> throw IllegalArgumentException("The workspace contains an unknown card type.")
                 }
             }
-            return Workspace(cards, nets, camera, installedAssets.toList())
+            return Workspace(cards, nets, camera, assetDirectory, installedAssets.toList())
         } catch (error: Throwable) {
             installedAssets.forEach { it.delete() }
             throw error
