@@ -3104,7 +3104,11 @@ browser = RustiteGeckoBrowserView(
         toggle("Pull down to refresh", "pull_refresh_enabled", true)
         note("Swipe down from the top of a webpage to reload it.")
         heading("PRIVACY & PERFORMANCE")
-        toggle("Block ads & trackers", "ad_block_enabled", true) { browser.setTrackingProtectionEnabledForAllTabs(it); browser.reload() }
+        toggle("Block ads & trackers", "ad_block_enabled", true) {
+            browser.setTrackingProtectionEnabledForAllTabs(it)
+            syncProtectionSettings()
+            browser.reload()
+        }
         note("Filters requests to known ad and tracking domains. Site exceptions are available below.")
         val currentHost = try { Uri.parse(browser.url ?: "").host?.lowercase().orEmpty() } catch (_: Exception) { "" }
         if (currentHost.isNotBlank()) {
@@ -3116,6 +3120,7 @@ browser = RustiteGeckoBrowserView(
                 setOnCheckedChangeListener { _, allow ->
                     if (allow) allowedSites.add(currentHost) else allowedSites.remove(currentHost)
                     prefs.edit().putStringSet("ad_block_site_exceptions", allowedSites.toSet()).apply()
+                    syncProtectionSettings()
                     browser.reload()
                 }
             })
