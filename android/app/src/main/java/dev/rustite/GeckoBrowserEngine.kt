@@ -436,9 +436,16 @@ class GeckoBrowserEngine(
                         bridgeReady = true
                     }
                     pendingBridgeMessages.remove(target)?.values?.forEach { message ->
+                        val id = message.optString("id")
+                        // A queued callback request may have timed out while the extension
+                        // was starting. Never execute an already-expired page script.
+                        if (message.optBoolean("expectsResult") && !pendingJavaScript.containsKey(id)) {
+                            return@forEach
+                        }
                         try {
                             port.postMessage(message)
                         } catch (error: Exception) {
+                            completePendingJavaScript(id, null)
                             Log.w(TAG, "Could not flush queued page-tool message to its tab", error)
                         }
                     }
@@ -565,7 +572,8 @@ class GeckoBrowserEngine(
      * WebView's evaluateJavascript API, which GeckoView does not provide.
      */
     fun evaluateJavascript(script: String, callback: ((String?) -> Unit)? = null) {
-        if (!opened || closed || script.length > MAX_PAGE_SCRIPT_CHARS) {
+        if (!opened || closed || script.length > MAX_PAGE_SCRIPT_CHARS ||
+            (callback != null && pendingJavaScript.size >= MAX_PENDING_JAVASCRIPT_REQUESTS)) {
             callback?.invoke(null)
             return
         }
@@ -580,6 +588,7 @@ class GeckoBrowserEngine(
         val message = JSONObject()
             .put("type", "evaluate")
             .put("id", id)
+            .put("expectsResult", callback != null)
             .put("code", script)
         val port = bridgePorts[session]
         if (port == null) {
@@ -968,6 +977,7 @@ class GeckoBrowserEngine(
         private const val BRIDGE_NATIVE_APP = "rustite"
         private const val MAX_PAGE_SCRIPT_CHARS = 65_536
         private const val MAX_PENDING_BRIDGE_MESSAGES = 64
+        private const val MAX_PENDING_JAVASCRIPT_REQUESTS = 64
         private const val PENDING_JAVASCRIPT_TIMEOUT_MS = 30_000L
 
         @Volatile
