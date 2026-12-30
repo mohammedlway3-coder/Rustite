@@ -204,7 +204,8 @@ class MainActivity : ComponentActivity() {
         cloudSyncEnabled = prefs.getBoolean("cloud_sync_enabled", false)
         // WebView debugging is process-global; restore the explicit developer preference on launch.
         WebView.setWebContentsDebuggingEnabled(
-            getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
+            (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
         )
         window.statusBarColor = backgroundColor
         val updateFilter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
@@ -1608,11 +1609,21 @@ browser = RustiteGeckoBrowserView(
         }
         screen.addView(eventToggle)
         val debugToggle = android.widget.Switch(this).apply {
-            text = "Allow WebView remote debugging"; setTextColor(textColor)
-            isChecked = getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
+            text = "Allow WebView remote debugging"
+            setTextColor(textColor)
+            val isDebuggableBuild =
+                (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            isChecked = isDebuggableBuild &&
+                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
             setOnCheckedChangeListener { _, enabled ->
-                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).edit().putBoolean("web_debugging", enabled).apply()
-                WebView.setWebContentsDebuggingEnabled(enabled)
+                val allowed = isDebuggableBuild && enabled
+                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).edit()
+                    .putBoolean("web_debugging", allowed).apply()
+                WebView.setWebContentsDebuggingEnabled(allowed)
+                if (!isDebuggableBuild && enabled) {
+                    isChecked = false
+                    Toast.makeText(this@MainActivity, "WebView remote debugging is available only in debug builds.", Toast.LENGTH_LONG).show()
+                }
             }
         }
         screen.addView(debugToggle)
@@ -1633,8 +1644,18 @@ browser = RustiteGeckoBrowserView(
         screen.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
         copy.setOnClickListener {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Rustite diagnostic logs", readLogs()))
-            Toast.makeText(this, "Diagnostic logs copied.", Toast.LENGTH_SHORT).show()
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Rustite diagnostic logs", readLogs()).apply {
+                if (Build.VERSION.SDK_INT >= 33) description.extras = android.os.PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+            })
+            uiHandler.postDelayed({
+                val current = clipboard.primaryClip
+                if (current?.description?.label == "Rustite diagnostic logs") {
+                    clipboard.clearPrimaryClip()
+                }
+            }, 30_000)
+            Toast.makeText(this, "Diagnostic logs copied. Clipboard clears after 30 seconds.", Toast.LENGTH_SHORT).show()
         }
         clear.setOnClickListener {
             android.app.AlertDialog.Builder(this).setTitle("Clear developer logs?").setMessage("This removes diagnostic history stored on this device.")
@@ -2298,24 +2319,60 @@ browser = RustiteGeckoBrowserView(
         layout.addView(TextView(this).apply { text = "RUSTITE LOCKED"; textSize = 23f; setTextColor(accentColor); gravity = Gravity.CENTER })
         layout.addView(TextView(this).apply { text = "Enter your local browser password to continue."; textSize = 14f; setTextColor(mutedColor); gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(20)) })
         val field = EditText(this).apply { hint = "Browser password"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD; setTextColor(textColor); setHintTextColor(mutedColor); background = rounded(panelColor, 12); setPadding(dp(14), dp(12), dp(14), dp(12)) }
+        val unlock = makeButton("Unlock browser", accentColor, Color.WHITE, 50)
         layout.addView(field, LinearLayout.LayoutParams(-1, dp(52)))
-        layout.addView(makeButton("Unlock browser", accentColor, Color.WHITE, 50).apply {
-            setOnClickListener {
-                val savedSalt = prefs.getString("browser_lock_salt", "").orEmpty()
-                val savedHash = prefs.getString("browser_lock_hash", "").orEmpty()
-                if (savedSalt.isNotBlank() && savedHash.isNotBlank() &&
-                    securePasswordHash(field.text.toString(), savedSalt) == savedHash) {
+        layout.addView(unlock, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(12) })
+        fun refreshLockout() {
+            val until = prefs.getLong("browser_lock_until", 0L)
+            val remaining = (until - System.currentTimeMillis()).coerceAtLeast(0L)
+            unlock.isEnabled = remaining == 0L
+            unlock.text = if (remaining > 0L) "Try again in ${((remaining + 999) / 1000)}s" else "Unlock browser"
+            if (remaining > 0L) uiHandler.postDelayed({ if (!isFinishing && unlock.isAttachedToWindow) refreshLockout() }, 1000)
+        }
+        refreshLockout()
+        unlock.setOnClickListener {
+            val now = System.currentTimeMillis()
+            if (prefs.getLong("browser_lock_until", 0L) > now) { refreshLockout(); return@setOnClickListener }
+            unlock.isEnabled = false
+            unlock.text = "Checking…"
+            verifyBrowserPasswordAsync(field.text.toString()) { valid ->
+                if (isFinishing) return@verifyBrowserPasswordAsync
+                if (valid) {
+                    prefs.edit().remove("browser_lock_failures").remove("browser_lock_until").apply()
                     RustiteLaunchGate.grant()
                     unlockedThisLaunch = true
-                    // Prevent recreate() from treating this internal retry as a new launcher launch.
                     intent.removeCategory(Intent.CATEGORY_LAUNCHER)
                     intent.action = "dev.rustite.UNLOCKED_GATEWAY"
                     setIntent(intent)
                     recreate()
-                } else Toast.makeText(this@MainActivity, "Password didn't match.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val failures = (prefs.getInt("browser_lock_failures", 0) + 1).coerceAtMost(10)
+                    val delay = if (failures < 3) 0L else (30_000L * (1L shl (failures - 3).coerceAtMost(5))).coerceAtMost(15 * 60_000L)
+                    prefs.edit().putInt("browser_lock_failures", failures)
+                        .putLong("browser_lock_until", System.currentTimeMillis() + delay).apply()
+                    Toast.makeText(this, if (delay > 0) "Too many attempts. Please wait before trying again." else "Password didn't match.", Toast.LENGTH_SHORT).show()
+                    field.text?.clear()
+                    refreshLockout()
+                }
             }
-        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(12) })
+        }
         setContentView(layout)
+    }
+
+    private fun verifyBrowserPasswordAsync(candidate: String, callback: (Boolean) -> Unit) {
+        val savedSalt = prefs.getString("browser_lock_salt", "").orEmpty()
+        val savedHash = prefs.getString("browser_lock_hash", "").orEmpty()
+        Thread {
+            val valid = try {
+                if (savedSalt.isBlank() || savedHash.isBlank()) false
+                else {
+                    val actual = android.util.Base64.decode(securePasswordHash(candidate, savedSalt), android.util.Base64.NO_WRAP)
+                    val expected = android.util.Base64.decode(savedHash, android.util.Base64.NO_WRAP)
+                    java.security.MessageDigest.isEqual(actual, expected)
+                }
+            } catch (_: Exception) { false }
+            runOnUiThread { callback(valid) }
+        }.start()
     }
 
     private fun securePasswordHash(password: String, salt: String): String {
@@ -2328,24 +2385,57 @@ browser = RustiteGeckoBrowserView(
 
     private fun showBrowserPasswordSetup() {
         val currentHash = prefs.getString("browser_lock_hash", null)
-        val input = EditText(this).apply { hint = "New password (at least 6 characters)"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(4)); addView(input, LinearLayout.LayoutParams(-1, dp(52))) }
-        val dialog = android.app.AlertDialog.Builder(this).setTitle(if (currentHash == null) "Set browser password" else "Change browser password").setView(box)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save", null)
+        val currentInput = if (currentHash != null) EditText(this).apply {
+            hint = "Current browser password"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        } else null
+        val input = EditText(this).apply {
+            hint = "New password (at least 8 characters)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            if (currentInput != null) addView(currentInput, LinearLayout.LayoutParams(-1, dp(52)))
+            addView(input, LinearLayout.LayoutParams(-1, dp(52)))
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(if (currentHash == null) "Set browser password" else "Change browser password")
+            .setView(box).setNegativeButton("Cancel", null).setPositiveButton("Save", null)
             .setNeutralButton(if (currentHash == null) " " else "Remove lock", null).create()
         dialog.setOnShowListener {
             dialog.getButton(-1).setOnClickListener {
                 val password = input.text.toString()
-                if (password.length < 6) { input.error = "Use at least 6 characters"; return@setOnClickListener }
-                val saltBytes = ByteArray(16); java.security.SecureRandom().nextBytes(saltBytes)
-                val salt = saltBytes.joinToString("") { "%02x".format(it) }
-                prefs.edit().putString("browser_lock_salt", salt).putString("browser_lock_hash", securePasswordHash(password, salt)).apply()
-                Toast.makeText(this, "Browser password enabled.", Toast.LENGTH_SHORT).show(); dialog.dismiss()
+                if (password.length < 8) { input.error = "Use at least 8 characters"; return@setOnClickListener }
+                fun savePassword() {
+                    val saltBytes = ByteArray(16); java.security.SecureRandom().nextBytes(saltBytes)
+                    val salt = saltBytes.joinToString("") { "%02x".format(it) }
+                    Thread {
+                        val hash = securePasswordHash(password, salt)
+                        runOnUiThread {
+                            if (isFinishing) return@runOnUiThread
+                            prefs.edit().putString("browser_lock_salt", salt).putString("browser_lock_hash", hash)
+                                .remove("browser_lock_failures").remove("browser_lock_until").apply()
+                            Toast.makeText(this, "Browser password saved.", Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                        }
+                    }.start()
+                }
+                if (currentHash == null) savePassword() else {
+                    verifyBrowserPasswordAsync(currentInput?.text.toString()) { valid ->
+                        if (valid) savePassword() else currentInput?.error = "Current password is incorrect"
+                    }
+                }
             }
             if (currentHash != null) dialog.getButton(-3).setOnClickListener {
-                prefs.edit().remove("browser_lock_hash").remove("browser_lock_salt").apply()
-                Toast.makeText(this, "Browser lock removed.", Toast.LENGTH_SHORT).show(); dialog.dismiss()
+                verifyBrowserPasswordAsync(currentInput?.text.toString()) { valid ->
+                    if (valid) {
+                        prefs.edit().remove("browser_lock_hash").remove("browser_lock_salt")
+                            .remove("browser_lock_failures").remove("browser_lock_until").apply()
+                        Toast.makeText(this, "Browser lock removed.", Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                    } else currentInput?.error = "Current password is incorrect"
+                }
             }
         }
         dialog.show()
@@ -2616,23 +2706,50 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun checkAccountmarkForPage(url: String?) {
-        val host = try { Uri.parse(url ?: "").host?.lowercase()?.removePrefix("www.").orEmpty() } catch (_: Exception) { "" }
+        val page = try { Uri.parse(url ?: "") } catch (_: Exception) { return }
+        if (!page.scheme.equals("https", ignoreCase = true)) return
+        val host = page.host?.lowercase()?.removePrefix("www.").orEmpty()
         if (host.isBlank() || host == accountmarkPromptedUrl) return
         accountmarkPromptedUrl = host
         browser.evaluateJavascript("(function(){return !!document.querySelector('input[type=password]')})()") { result ->
             if (result != "true") return@evaluateJavascript
-            val matches = accountmarkStore.entries().filter { host == it.site || host.endsWith("." + it.site) }
+            // Exact-host matching avoids leaking credentials across multi-tenant subdomains.
+            val matches = accountmarkStore.entries().filter { host == it.site.lowercase().removePrefix("www.") }
             if (matches.isEmpty() || isFinishing) return@evaluateJavascript
             runOnUiThread {
+                if (prefs.getString("browser_lock_hash", null).isNullOrBlank()) {
+                    Toast.makeText(this, "Set a Rustite browser lock before using saved-password autofill.", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
                 val labels = matches.map { it.username }.toTypedArray()
                 android.app.AlertDialog.Builder(this).setTitle("Accountmark found for $host")
-                    .setMessage("Choose a saved login to fill this page. Rustite will not submit the form.")
+                    .setMessage("Authenticate with your Rustite browser password before filling. Rustite will not submit the form.")
                     .setItems(labels) { _, which ->
                         val chosen = matches[which]
-                        val usernameJson = org.json.JSONObject.quote(chosen.username)
-                        val passwordJson = org.json.JSONObject.quote(chosen.password)
-                        val script = "(function(u,p){var a=document.querySelector('input[type=email],input[autocomplete=username],input[name*=user i],input[id*=user i]');var b=document.querySelector('input[type=password]');if(a){a.focus();a.value=u;a.dispatchEvent(new Event('input',{bubbles:true}));a.dispatchEvent(new Event('change',{bubbles:true}));}if(b){b.focus();b.value=p;b.dispatchEvent(new Event('input',{bubbles:true}));b.dispatchEvent(new Event('change',{bubbles:true}));}})($usernameJson,$passwordJson)"
-                        browser.evaluateJavascript(script, null)
+                        val prompt = EditText(this).apply {
+                            hint = "Rustite browser password"
+                            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        }
+                        android.app.AlertDialog.Builder(this).setTitle("Confirm saved-login access")
+                            .setView(prompt).setNegativeButton("Cancel", null)
+                            .setPositiveButton("Authenticate", null).create().also { authDialog ->
+                                authDialog.setOnShowListener {
+                                    authDialog.getButton(-1).setOnClickListener {
+                                        verifyBrowserPasswordAsync(prompt.text.toString()) { valid ->
+                                            if (!valid) {
+                                                prompt.error = "Password incorrect"
+                                            } else {
+                                                authDialog.dismiss()
+                                                val usernameJson = org.json.JSONObject.quote(chosen.username)
+                                                val passwordJson = org.json.JSONObject.quote(chosen.password)
+                                                val script = "(function(u,p){var a=document.querySelector('input[type=email],input[autocomplete=username],input[name*=user i],input[id*=user i]');var b=document.querySelector('input[type=password]');if(a){a.focus();a.value=u;a.dispatchEvent(new Event('input',{bubbles:true}));a.dispatchEvent(new Event('change',{bubbles:true}));}if(b){b.focus();b.value=p;b.dispatchEvent(new Event('input',{bubbles:true}));b.dispatchEvent(new Event('change',{bubbles:true}));}})($usernameJson,$passwordJson)"
+                                                browser.evaluateJavascript(script, null)
+                                            }
+                                        }
+                                    }
+                                }
+                                authDialog.show()
+                            }
                     }.setNegativeButton("Not now", null).show()
             }
         }
