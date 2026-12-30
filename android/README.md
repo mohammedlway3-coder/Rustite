@@ -25,3 +25,7 @@ The debug APK output is `app/build/outputs/apk/debug/app-debug.apk`.
 
 - Display name: Rustite Browser
 - Android application ID: `dev.rustite.browser`
+
+## APK delta format
+
+Rustite now emits `RUSTDLT2` deltas with the installed base APK size and SHA-256, the reconstructed APK size and SHA-256, and bounded COPY/DATA operations inside a gzip stream. The Android patcher continues to accept legacy `RUSTDLT1` patches. Delta generation should be run with `--verify`; CI also runs the round-trip and corruption regression suite in `scripts/test_apk_delta.py`.

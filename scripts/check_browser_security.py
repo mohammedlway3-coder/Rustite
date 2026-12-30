@@ -59,4 +59,9 @@ assert ".slice(0,24)" not in qr_detector, "QR scan must not truncate candidates 
 assert "ALSO_INVERTED" in qr_detector, "QR scan should support inverted QR designs"
 assert "listOf(900L, 1900L, 3400L)" in main, "Browser QR scan retry schedule is missing"
 
+sanitizer = read("android/app/src/main/java/dev/rustite/RustiteLogSanitizer.kt")
+assert "sanitizeUrl" in sanitizer, "URL log sanitizer is missing"
+assert "RustiteLogSanitizer.sanitizeUrl(url)" in main, "Gecko URL log entries must be sanitized"
+assert "signature.size != 64" in read("android/app/src/main/java/dev/rustite/RustiteUpdateManifestVerifier.kt"), "Ed25519 signatures must be exactly 64 bytes"
+
 print("Rustite browser security baseline checks passed.")

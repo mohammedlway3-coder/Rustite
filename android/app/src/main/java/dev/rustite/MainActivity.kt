@@ -507,11 +507,11 @@ browser = RustiteGeckoBrowserView(
                     runOnUiThread { handleGeckoExternalProtocol(url) }
                 },
                 onBlockedExternalProtocol = { url ->
-                    recordDevLog("INFO", "GeckoView", "Blocked automatic external protocol navigation: $url", null)
+                    recordDevLog("INFO", "GeckoView", "Blocked automatic external protocol navigation: ${RustiteLogSanitizer.sanitizeUrl(url)}", null)
                 },
                 onLoadError = { url, error ->
                     runOnUiThread {
-                        recordDevLog("ERROR", "GeckoView", "Page load failed: $url · $error", null)
+                        recordDevLog("ERROR", "GeckoView", "Page load failed: ${RustiteLogSanitizer.sanitizeUrl(url)} · $error", null)
                         pageLoadFailed = true
                         uiHandler.removeCallbacks(showLoadingOverlay)
                         loadingAnimator?.cancel()

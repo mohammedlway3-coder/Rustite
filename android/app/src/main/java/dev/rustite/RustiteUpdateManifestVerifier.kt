@@ -15,15 +15,16 @@ internal object RustiteUpdateManifestVerifier {
     fun verify(document: JSONObject) {
         val signatureObject = document.optJSONObject("signature")
             ?: throw SecurityException("Update manifest signature is missing")
-        require(signatureObject.optString("algorithm") == "Ed25519") { "Unsupported update signature algorithm" }
-        require(signatureObject.optString("keyId") == KEY_ID) { "Update manifest uses an untrusted signing key" }
+        if (signatureObject.optString("algorithm") != "Ed25519") throw SecurityException("Unsupported update signature algorithm")
+        if (signatureObject.optString("keyId") != KEY_ID) throw SecurityException("Update manifest uses an untrusted signing key")
         val signature = try { Base64.getDecoder().decode(signatureObject.getString("value")) }
             catch (_: Exception) { throw SecurityException("Update manifest signature is malformed") }
+        if (signature.size != 64) throw SecurityException("Ed25519 update signature must be 64 bytes")
         val unsigned = JSONObject(document.toString()).apply { remove("signature") }
         val canonical = canonicalJson(unsigned).toByteArray(Charsets.UTF_8)
         val publicKeyInfo = SubjectPublicKeyInfo.getInstance(Base64.getDecoder().decode(PINNED_PUBLIC_KEY))
         val rawPublicKey = publicKeyInfo.publicKeyData.bytes
-        require(rawPublicKey.size == 32) { "Pinned update public key is invalid" }
+        if (rawPublicKey.size != 32) throw SecurityException("Pinned update public key is invalid")
         val verifier = Ed25519Signer()
         verifier.init(false, Ed25519PublicKeyParameters(rawPublicKey, 0))
         verifier.update(canonical, 0, canonical.size)
@@ -58,7 +59,7 @@ internal object RustiteUpdateManifestVerifier {
         value is Boolean -> if (value) "true" else "false"
         value is Number -> {
             val raw = value.toString()
-            require(!raw.contains('.') && !raw.contains('e', true)) { "Non-integer update metadata numbers are not allowed" }
+            if (raw.contains('.') || raw.contains('e', true)) throw SecurityException("Non-integer update metadata numbers are not allowed")
             raw.toLong().toString()
         }
         else -> throw IllegalArgumentException("Unsupported update metadata value")

@@ -22,6 +22,17 @@ internal object RustiteLogSanitizer {
     )
     private val apiKeyPrefixes = Regex("""\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,})\b""")
 
+    fun sanitizeUrl(value: String): String {
+        val uri = runCatching { URI(value) }.getOrNull()
+        val host = uri?.host
+        if (uri != null && !host.isNullOrBlank()) {
+            val port = if (uri.port >= 0) ":" + uri.port else ""
+            return (uri.scheme ?: "https") + "://" + host + port + (uri.rawPath ?: "")
+        }
+        return value.substringBefore('?').substringBefore('#')
+            .replace(Regex("(?i)(https?://)[^/@\\s]+@"), "$1")
+    }
+
     fun sanitize(value: String): String = value
         .replace(authorizationHeaders, "$1[REDACTED]")
         .replace(sensitiveAssignments, "$1[REDACTED]")
