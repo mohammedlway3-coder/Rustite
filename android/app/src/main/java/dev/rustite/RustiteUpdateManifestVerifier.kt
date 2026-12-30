@@ -59,7 +59,7 @@ internal object RustiteUpdateManifestVerifier {
         value is Boolean -> if (value) "true" else "false"
         value is Number -> {
             val raw = value.toString()
-            require(!raw.contains('.') && !raw.contains('e', true)) { "Non-integer update metadata numbers are not allowed" }
+            if (raw.contains('.') || raw.contains('e', true)) throw SecurityException("Non-integer update metadata numbers are not allowed")
             raw.toLong().toString()
         }
         else -> throw IllegalArgumentException("Unsupported update metadata value")

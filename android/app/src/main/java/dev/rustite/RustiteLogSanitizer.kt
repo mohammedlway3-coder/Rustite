@@ -30,7 +30,7 @@ internal object RustiteLogSanitizer {
             return (uri.scheme ?: "https") + "://" + host + port + (uri.rawPath ?: "")
         }
         return value.substringBefore('?').substringBefore('#')
-            .replace(Regex("(?i)(https?://)[^/@\\\\s]+@"), "$1")
+            .replace(Regex("(?i)(https?://)[^/@\\s]+@"), "$1")
     }
 
     fun sanitize(value: String): String = value

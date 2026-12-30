@@ -38,7 +38,7 @@ object ApkDeltaPatcher {
                     throw SecurityException("Unsupported delta format")
                 }
                 FileInputStream(deltaFile).use { source ->
-                    source.skip(8)
+                    if (source.skip(8) != 8L) throw SecurityException("Truncated delta header")
                     DataInputStream(BufferedInputStream(GZIPInputStream(source))).use { input ->
                         val isV2 = header.contentEquals(MAGIC_V2)
                         val expectedBaseHash: ByteArray?
@@ -48,7 +48,7 @@ object ApkDeltaPatcher {
                         if (isV2) {
                             val baseLength = input.readLong()
                             targetLength = input.readLong()
-                            expectedBaseHash = ByteArray(32).also(input::readFully)
+                            expectedBaseHash = ByteArray(32).also { input.readFully(it) }
                             expectedTargetHash = ByteArray(32).also(input::readFully)
                             operationCount = input.readInt()
                             if (baseLength != baseApk.length() ||
