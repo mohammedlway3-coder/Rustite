@@ -26,7 +26,7 @@ class VoidWorkspaceOpenActivityTest {
             copyVoidInputBounded(ByteArrayInputStream(ByteArray(9)), output, 8)
         }
 
-        assertEquals(8, output.size())
+        assertEquals(0, output.size())
     }
 
     @Test
