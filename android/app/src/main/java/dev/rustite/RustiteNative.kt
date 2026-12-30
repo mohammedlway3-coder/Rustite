@@ -13,9 +13,4 @@ internal object RustiteNative {
 
     external fun directoryBytesNative(path: String): Long
 
-    external fun cleanDirectoriesIfOverBudgetNative(
-        firstPath: String,
-        secondPath: String,
-        limitBytes: Long
-    ): Long
 }
