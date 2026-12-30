@@ -1879,7 +1879,7 @@ class VoidActivity : ComponentActivity() {
         when (classifyVoidNavigation(raw)) {
             VoidNavigationKind.ABOUT_BLANK -> return false
             VoidNavigationKind.WEB -> parentWeb.post {
-                if (!isFinishing && !isDestroyed && !parentWeb.isDestroyed) parentWeb.loadUrl(raw)
+                if (!isFinishing && !isDestroyed && cardWebViews[cardId] === parentWeb) parentWeb.loadUrl(raw)
             }
             VoidNavigationKind.EXTERNAL, VoidNavigationKind.BLOCKED -> handleExternalUri(raw)
         }
