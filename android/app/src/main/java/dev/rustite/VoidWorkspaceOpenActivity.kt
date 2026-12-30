@@ -5,6 +5,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -18,18 +25,47 @@ class VoidWorkspaceOpenActivity : ComponentActivity() {
             finish()
             return
         }
-        var staged: File? = null
+        lifecycleScope.launch {
+            try {
+                val ownerContext = currentCoroutineContext()
+                withContext(Dispatchers.IO) {
+                    stageVoidDocument(source) { !ownerContext.isActive }
+                }
+                if (RustiteLaunchGate.isGranted()) {
+                    startActivity(Intent(this@VoidWorkspaceOpenActivity, VoidActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                } else {
+                    // The normal launcher gateway enforces the existing app password before Void opens.
+                    startActivity(Intent(this@VoidWorkspaceOpenActivity, MainActivity::class.java).apply {
+                        action = Intent.ACTION_MAIN
+                        addCategory(Intent.CATEGORY_LAUNCHER)
+                    })
+                }
+            } catch (_: CancellationException) {
+                // The staging helper deletes an incomplete temporary file when cancelled.
+            } catch (error: Exception) {
+                Toast.makeText(
+                    this@VoidWorkspaceOpenActivity,
+                    "Could not open .void file: ${error.message ?: "unknown error"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                finish()
+            }
+        }
+    }
+
+    private fun stageVoidDocument(source: Uri, shouldCancel: () -> Boolean): File {
+        require(source.scheme?.equals("content", ignoreCase = true) == true ||
+            source.scheme?.equals("file", ignoreCase = true) == true) {
+            "Rustite can only open a local document supplied by Android."
+        }
+        val stagingFile = File.createTempFile("pending-void-open-", ".void", cacheDir)
         var keepStaged = false
         try {
-            require(source.scheme?.equals("content", ignoreCase = true) == true ||
-                source.scheme?.equals("file", ignoreCase = true) == true) {
-                "Rustite can only open a local document supplied by Android."
-            }
-            val stagingFile = File.createTempFile("pending-void-open-", ".void", cacheDir)
-            staged = stagingFile
             contentResolver.openInputStream(source)?.use { input ->
                 FileOutputStream(stagingFile).use { output ->
-                    copyVoidInputBounded(input, output, MAX_VOID_FILE_BYTES)
+                    copyVoidInputBounded(input, output, MAX_VOID_FILE_BYTES, shouldCancel)
                     output.flush()
                     output.fd.sync()
                 }
@@ -42,26 +78,9 @@ class VoidWorkspaceOpenActivity : ComponentActivity() {
             }
             keepStaged = true
             deletePreviousStagedFile(previousPath, stagingFile)
-
-            if (RustiteLaunchGate.isGranted()) {
-                startActivity(Intent(this, VoidActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
-            } else {
-                // The normal launcher gateway enforces the existing app password before Void opens.
-                startActivity(Intent(this, MainActivity::class.java).apply {
-                    action = Intent.ACTION_MAIN
-                    addCategory(Intent.CATEGORY_LAUNCHER)
-                })
-            }
-        } catch (error: Exception) {
-            Toast.makeText(
-                this,
-                "Could not open .void file: ${error.message ?: "unknown error"}",
-                Toast.LENGTH_LONG
-            ).show()
+            return stagingFile
         } finally {
-            if (!keepStaged) staged?.delete()
-            finish()
+            if (!keepStaged) stagingFile.delete()
         }
     }
 
@@ -84,13 +103,19 @@ class VoidWorkspaceOpenActivity : ComponentActivity() {
 }
 
 /** Copies a bounded document; callers should discard the staging file if this throws. */
-internal fun copyVoidInputBounded(input: InputStream, output: OutputStream, maxBytes: Long): Long {
+internal fun copyVoidInputBounded(
+    input: InputStream,
+    output: OutputStream,
+    maxBytes: Long,
+    shouldCancel: () -> Boolean = { Thread.currentThread().isInterrupted }
+): Long {
     require(maxBytes >= 0) { "The file size limit is invalid." }
     val buffer = ByteArray(32 * 1024)
     var total = 0L
     try {
         while (true) {
             val count = input.read(buffer)
+            if (shouldCancel()) throw CancellationException("Void document staging was cancelled.")
             if (count < 0) break
             if (count == 0) {
                 val single = input.read()
