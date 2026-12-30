@@ -1,5 +1,7 @@
 package dev.rustite
 
+import java.net.URI
+
 /**
  * Redacts common credential formats before diagnostics are persisted or sent to Logcat.
  * Logs are useful for debugging, but must never become a second place where credentials live.
