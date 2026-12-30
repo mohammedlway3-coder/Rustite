@@ -2747,8 +2747,21 @@ browser = RustiteGeckoBrowserView(
     private val accountmarkStore by lazy { AccountmarkStore(this) }
     private var accountmarkPromptedUrl = ""
 
+    private fun showAccountmarkUnavailable(error: Exception) {
+        Toast.makeText(
+            this,
+            error.message ?: "Accountmark is unavailable. Saved records have not been changed.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
     private fun showAccountmarkManager() {
-        val entries = accountmarkStore.entries().toMutableList()
+        val entries = try {
+            accountmarkStore.entries().toMutableList()
+        } catch (error: AccountmarkStore.StoreException) {
+            showAccountmarkUnavailable(error)
+            return
+        }
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(4)) }
         val site = EditText(this).apply { hint = "Website (example.com or https://example.com)"; setSingleLine(true) }
         val user = EditText(this).apply { hint = "Username or email"; setSingleLine(true) }
@@ -2767,24 +2780,40 @@ browser = RustiteGeckoBrowserView(
                     Toast.makeText(this, "Enter a valid website, username and password.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                val updated = accountmarkStore.entries().filterNot { it.site == host }.toMutableList()
-                updated.add(AccountmarkStore.Entry(host, user.text.toString(), pass.text.toString()))
-                accountmarkStore.save(updated)
-                Toast.makeText(this, "Accountmark saved securely on this device.", Toast.LENGTH_LONG).show()
+                try {
+                    val updated = accountmarkStore.entries().filterNot { it.site == host }.toMutableList()
+                    updated.add(AccountmarkStore.Entry(host, user.text.toString(), pass.text.toString()))
+                    accountmarkStore.save(updated)
+                    Toast.makeText(this, "Accountmark saved securely on this device.", Toast.LENGTH_LONG).show()
+                } catch (error: AccountmarkStore.StoreException) {
+                    showAccountmarkUnavailable(error)
+                }
             }
             .setNeutralButton(if (entries.isEmpty()) "Done" else "Manage saved") { _, _ -> if (entries.isNotEmpty()) showAccountmarkSavedEntries() }
             .setNegativeButton("Close", null).show()
     }
 
     private fun showAccountmarkSavedEntries() {
-        val entries = accountmarkStore.entries()
+        val entries = try {
+            accountmarkStore.entries()
+        } catch (error: AccountmarkStore.StoreException) {
+            showAccountmarkUnavailable(error)
+            return
+        }
         if (entries.isEmpty()) { Toast.makeText(this, "No Accountmark entries saved.", Toast.LENGTH_SHORT).show(); return }
         android.app.AlertDialog.Builder(this).setTitle("Saved Accountmarks")
             .setItems(entries.map { it.site + " · " + it.username }.toTypedArray()) { _, index ->
                 val entry = entries[index]
                 android.app.AlertDialog.Builder(this).setTitle(entry.site)
                     .setMessage("Username: " + entry.username + "\nPassword: stored encrypted")
-                    .setPositiveButton("Delete") { _, _ -> accountmarkStore.save(entries.filterNot { it.site == entry.site }); Toast.makeText(this, "Entry deleted.", Toast.LENGTH_SHORT).show() }
+                    .setPositiveButton("Delete") { _, _ ->
+                        try {
+                            accountmarkStore.save(entries.filterNot { it.site == entry.site })
+                            Toast.makeText(this, "Entry deleted.", Toast.LENGTH_SHORT).show()
+                        } catch (error: AccountmarkStore.StoreException) {
+                            showAccountmarkUnavailable(error)
+                        }
+                    }
                     .setNegativeButton("Back") { _, _ -> showAccountmarkSavedEntries() }.show()
             }.setNegativeButton("Close", null).show()
     }
@@ -2798,7 +2827,12 @@ browser = RustiteGeckoBrowserView(
         browser.evaluateJavascript("(function(){return !!document.querySelector('input[type=password]')})()") { result ->
             if (result != "true") return@evaluateJavascript
             // Exact-host matching avoids leaking credentials across multi-tenant subdomains.
-            val matches = accountmarkStore.entries().filter { host == it.site.lowercase().removePrefix("www.") }
+            val matches = try {
+                accountmarkStore.entries().filter { host == it.site.lowercase().removePrefix("www.") }
+            } catch (error: AccountmarkStore.StoreException) {
+                runOnUiThread { if (!isFinishing) showAccountmarkUnavailable(error) }
+                return@evaluateJavascript
+            }
             if (matches.isEmpty() || isFinishing) return@evaluateJavascript
             runOnUiThread {
                 if (prefs.getString("browser_lock_hash", null).isNullOrBlank()) {
