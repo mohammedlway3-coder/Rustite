@@ -26,14 +26,14 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: "9.3.1"
+          gradle-version: "9.6.0"
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
       - name: Install Android SDK platform and build tools
         run: |
           yes | sdkmanager --licenses
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018"
+          sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
       - name: Build Rust JNI libraries for supported Android ABIs
         working-directory: native/rustite_core
