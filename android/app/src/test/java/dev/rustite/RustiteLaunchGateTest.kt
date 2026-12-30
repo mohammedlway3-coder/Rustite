@@ -25,7 +25,7 @@ class RustiteLaunchGateTest {
     }
 
     @Test
-    fun revokeClosesAnPreviouslyGrantedSession() {
+    fun revokeClosesPreviouslyGrantedSession() {
         RustiteLaunchGate.grant()
 
         RustiteLaunchGate.revoke()
