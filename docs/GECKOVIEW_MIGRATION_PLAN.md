@@ -1,34 +1,25 @@
-# GeckoView browser-shell migration
+# GeckoView browser-shell migration status
 
-## Mission
+**Status: implemented as the regular browser engine.** This document replaces the original migration checklist, which described an earlier WebView-based browser architecture and is no longer an active implementation plan.
 
-Make GeckoView Rustite's production rendering engine while retaining the existing Rustite browser shell, account system, Firebase/Firestore integration, and user data. The prototype activity is a reference for GeckoView setup, not the production browser UI.
+## Current engine split
 
-## Step 1: Engine and shell foundation
+- Regular browser tabs are hosted by the native Rustite browser shell and rendered with Mozilla GeckoView.
+- Void website cards use Android System WebView.
+- The launcher aliases target `.MainActivity`; Void remains a separate workspace activity.
+- The existing browser shell retains the app's account, sync, tabs, downloads, settings, and updater entry points.
 
-- Start from the current `main` browser shell and migrate its WebView-facing surface to a small browser-engine abstraction backed by GeckoView.
-- Port navigation, page lifecycle, back/forward, address bar state, loading/error state, permissions, file selection, downloads, popups/new tabs, and safe external-protocol handling.
-- Keep the existing browser UI and feature entry points. Do not switch the launcher until the integrated shell builds and core navigation is verified.
-- Keep WebView available behind a temporary fallback/debug switch during migration.
+The two engines have separate website data stores. Cookies, Web Storage, IndexedDB, and website sessions are not automatically interchangeable between GeckoView and Android WebView. Do not promise that a login in one context will be available in the other.
 
-## Step 2: Feature and account/data continuity
+## Maintenance requirements
 
-- Reconnect tabs, bookmarks, history, downloads, privacy controls, Google Lens entry points, Developer Console, and Void to the GeckoView-backed shell.
-- Preserve local preferences and browser metadata in their existing stores; avoid destructive migrations or clearing app data.
-- Verify Firebase Authentication and Firestore account flows using the existing Firebase configuration and security rules. Keep credentials and private configuration out of source control.
-- Define cookie/session behavior explicitly. GeckoView's cookie store is not automatically interchangeable with Android WebView's data store; do not claim seamless website-login migration unless it is tested and supported.
-- Add regression checks for account sign-in, Firestore reads/writes, app relaunch, and data retention.
+- Keep GeckoView dependencies current and review Mozilla release notes before upgrades.
+- Test regular-tab navigation, back/forward, permissions, file selection, downloads, popups, media, and app lifecycle after engine changes.
+- Test Void website cards separately because they use Android System WebView.
+- Preserve browser metadata, account state, user preferences, and existing app data during upgrades.
+- Keep engine-specific crash and diagnostic logging sanitized.
+- Run Android CI and device-level smoke tests before publishing a release.
 
-## Step 3: Updater, release, and production cutover
+## Remaining verification
 
-- Update the updater's version metadata and APK selection/download logic for the ABI-specific GeckoView release artifacts; verify signature/install flow and rollback behavior.
-- Update CI and tagged-release workflows to build, name, publish, and expose the correct APK artifacts for supported ABIs.
-- Run build and device-level smoke tests for the integrated browser and account flows.
-- Only after the checks pass, make GeckoView the default launcher engine and retire the temporary WebView fallback in a separate reviewed change.
-
-## Guardrails
-
-- Work on `integration/geckoview-browser-shell`; do not push directly to `main`.
-- No wiping app data, Firebase users, Firestore documents, or existing preferences as part of engine migration.
-- Do not silently hand OAuth/custom-scheme flows to another browser. Use explicit, provider-compatible callback handling and respect identity-provider embedded-browser policies.
-- Treat feature parity, Firebase verification, updater verification, and release workflow success as cutover gates.
+This status page records the architecture visible in the current source tree. It does not claim that every browser feature has perfect parity with every other Android browser or that every device/website combination has been tested. Track concrete gaps as individual issues with reproducible steps and identify the affected context: regular tab or Void card.
