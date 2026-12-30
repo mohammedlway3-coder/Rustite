@@ -67,10 +67,12 @@ internal class RustiteAuthenticatorVault(
         require(secretSize in 10..128) { "Authenticator secret must decode to 10 to 128 bytes" }
         val normalizedIssuer = issuer.trim()
         val normalizedAccount = account.trim()
-        require(normalizedIssuer.isNotBlank() && normalizedIssuer.length <= 80) {
+        require(normalizedIssuer.isNotBlank() && normalizedIssuer.length <= 80 &&
+            normalizedIssuer.none { it.isISOControl() }) {
             "Issuer must contain 1 to 80 characters"
         }
-        require(normalizedAccount.isNotBlank() && normalizedAccount.length <= 160) {
+        require(normalizedAccount.isNotBlank() && normalizedAccount.length <= 160 &&
+            normalizedAccount.none { it.isISOControl() }) {
             "Account must contain 1 to 160 characters"
         }
         require(digits == 6 || digits == 8) { "Unsupported authenticator code length" }
@@ -144,7 +146,9 @@ internal class RustiteAuthenticatorVault(
                         algorithm = item.optString("algorithm", "SHA1")
                     )
                     require(entry.id.isNotBlank() && entry.issuer.isNotBlank() && entry.issuer.length <= 80 &&
-                        entry.account.isNotBlank() && entry.account.length <= 160)
+                        entry.issuer.none { it.isISOControl() } &&
+                        entry.account.isNotBlank() && entry.account.length <= 160 &&
+                        entry.account.none { it.isISOControl() })
                     require(entry.digits == 6 || entry.digits == 8)
                     require(entry.periodSeconds in 1..300)
                     require(entry.algorithm in setOf("SHA1", "SHA256", "SHA512"))
