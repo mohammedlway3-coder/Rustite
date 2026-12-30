@@ -19,6 +19,11 @@ const SEND_WINDOW_MS = 60 * 60 * 1000;
 const MAX_SENDS_PER_WINDOW = 3;
 const MAX_VERIFY_ATTEMPTS = 5;
 
+async function delayGenericAccountResponse() {
+  // Missing and unverified accounts use the same extra response delay and public message.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
 function normalizeEmail(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
@@ -67,7 +72,7 @@ async function sendResetEmail(email, code) {
 }
 
 exports.requestPasswordResetCode = onCall(
-  { region: REGION, secrets: [resendApiKey, resetCodeSecret, mailFrom] },
+  { region: REGION, enforceAppCheck: true, secrets: [resendApiKey, resetCodeSecret, mailFrom] },
   async (request) => {
     const email = normalizeEmail(request.data && request.data.email);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
@@ -80,6 +85,7 @@ exports.requestPasswordResetCode = onCall(
       user = await auth.getUserByEmail(email);
     } catch (error) {
       if (error.code === "auth/user-not-found") {
+        await delayGenericAccountResponse();
         return { message: "If a Rustite account exists for that address, a code will be sent." };
       }
       logger.error("Could not look up account for password reset", { code: error.code });
@@ -88,6 +94,7 @@ exports.requestPasswordResetCode = onCall(
 
     // Only email/password accounts can reset a password this way.
     if (!user.emailVerified || !user.providerData.some((provider) => provider.providerId === "password")) {
+      await delayGenericAccountResponse();
       return { message: "If a Rustite account exists for that address, a code will be sent." };
     }
 
@@ -155,7 +162,7 @@ exports.requestPasswordResetCode = onCall(
 );
 
 exports.verifyPasswordResetCode = onCall(
-  { region: REGION, secrets: [resetCodeSecret] },
+  { region: REGION, enforceAppCheck: true, secrets: [resetCodeSecret] },
   async (request) => {
     const email = normalizeEmail(request.data && request.data.email);
     const code = typeof request.data?.code === "string" ? request.data.code.trim() : "";
@@ -171,9 +178,11 @@ exports.verifyPasswordResetCode = onCall(
     try {
       user = await auth.getUserByEmail(email);
     } catch (_) {
+      await delayGenericAccountResponse();
       throw new HttpsError("invalid-argument", "The code is invalid or expired. Request a new code.");
     }
     if (!user.emailVerified || !user.providerData.some((provider) => provider.providerId === "password")) {
+      await delayGenericAccountResponse();
       throw new HttpsError("invalid-argument", "The code is invalid or expired. Request a new code.");
     }
 
