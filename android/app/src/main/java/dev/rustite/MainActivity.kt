@@ -1609,12 +1609,19 @@ browser = RustiteGeckoBrowserView(
         }
         screen.addView(eventToggle)
         val debugToggle = android.widget.Switch(this).apply {
-            text = "Allow WebView remote debugging"; setTextColor(textColor)
-            isChecked = getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
+            text = "Allow WebView remote debugging"
+            setTextColor(textColor)
+            val isDebuggableBuild =
+                (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            isChecked = isDebuggableBuild &&
+                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
             setOnCheckedChangeListener { _, enabled ->
-                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).edit().putBoolean("web_debugging", enabled).apply()
-                WebView.setWebContentsDebuggingEnabled((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && enabled)
-                if (!(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && enabled) {
+                val allowed = isDebuggableBuild && enabled
+                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).edit()
+                    .putBoolean("web_debugging", allowed).apply()
+                WebView.setWebContentsDebuggingEnabled(allowed)
+                if (!isDebuggableBuild && enabled) {
+                    isChecked = false
                     Toast.makeText(this@MainActivity, "WebView remote debugging is available only in debug builds.", Toast.LENGTH_LONG).show()
                 }
             }
