@@ -62,9 +62,9 @@ internal class RustiteAuthenticatorVault(
     ): Entry {
         val normalized = normalizeBase32Secret(secretBase32)
         val secret = decodeBase32(normalized)
+        val secretSize = secret.size
         val encodedSecret = try { encodeBase32(secret) } finally { secret.fill(0) }
-        require(normalized.length <= 256) { "Authenticator secret is too long" }
-        require(decodeBase32(normalized).size in 10..128) { "Authenticator secret is too short" }
+        require(secretSize in 10..128) { "Authenticator secret must decode to 10 to 128 bytes" }
         val normalizedIssuer = issuer.trim()
         val normalizedAccount = account.trim()
         require(normalizedIssuer.isNotBlank() && normalizedIssuer.length <= 80) {
@@ -127,7 +127,7 @@ internal class RustiteAuthenticatorVault(
             require(iv.size == 12) { "Invalid authenticator vault IV" }
             require(ciphertext.size >= 16) { "Authenticator vault ciphertext is truncated" }
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(createIfMissing = false), GCMParameterSpec(128, iv))
-                val plaintext = cipher.doFinal(ciphertext)
+            val plaintext = cipher.doFinal(ciphertext)
             val json = try { String(plaintext, Charsets.UTF_8) } finally { plaintext.fill(0) }
             val array = JSONArray(json)
             require(array.length() <= MAX_ENTRIES) { "Authenticator vault has too many entries" }
@@ -148,7 +148,12 @@ internal class RustiteAuthenticatorVault(
                     require(entry.digits == 6 || entry.digits == 8)
                     require(entry.periodSeconds in 1..300)
                     require(entry.algorithm in setOf("SHA1", "SHA256", "SHA512"))
-                    require(decodeBase32(entry.secretBase32).size in 10..128)
+                    val decodedSecret = decodeBase32(entry.secretBase32)
+                    try {
+                        require(decodedSecret.size in 10..128)
+                    } finally {
+                        decodedSecret.fill(0)
+                    }
                     add(entry)
                 }
             }
