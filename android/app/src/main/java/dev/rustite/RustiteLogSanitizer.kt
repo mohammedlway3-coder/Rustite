@@ -26,7 +26,8 @@ internal object RustiteLogSanitizer {
 
     fun sanitizeUrl(value: String): String {
         val uri = runCatching { URI(value) }.getOrNull()
-        val scheme = uri?.scheme?.lowercase()
+        val rawScheme = Regex("^([A-Za-z][A-Za-z0-9+.-]*):").find(value)?.groupValues?.get(1)?.lowercase()
+        val scheme = uri?.scheme?.lowercase() ?: rawScheme
         if (uri != null && (scheme == "http" || scheme == "https")) {
             val host = uri.host
             if (!host.isNullOrBlank()) {
