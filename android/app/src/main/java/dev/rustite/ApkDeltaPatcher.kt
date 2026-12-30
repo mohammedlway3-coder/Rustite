@@ -49,7 +49,7 @@ object ApkDeltaPatcher {
                             val baseLength = input.readLong()
                             targetLength = input.readLong()
                             expectedBaseHash = ByteArray(32).also { input.readFully(it) }
-                            expectedTargetHash = ByteArray(32).also(input::readFully)
+                            expectedTargetHash = ByteArray(32).also { input.readFully(it) }
                             operationCount = input.readInt()
                             if (baseLength != baseApk.length() ||
                                 !MessageDigest.isEqual(expectedBaseHash, sha256(baseApk))) {
