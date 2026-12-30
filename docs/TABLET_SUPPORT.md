@@ -1,21 +1,26 @@
 # Android phone and tablet support
 
-Rustite Browser targets Android phones and tablets only. The app uses a native Android activity with an embedded Android System WebView.
+Rustite targets Android phones and tablets. The interface uses native Android activities and resizes with the available window space.
 
-## Current behavior
+## Browser engines
 
-- Opens directly to the browser home page.
-- Address bar supports URLs and web searches.
-- Back, Home, and Reload controls.
-- Website rendering is handled by Android System WebView.
-- The layout uses Android views and can resize with the available screen space.
+Rustite uses two rendering engines for different parts of the app:
 
-## Platform
+- **Regular browser tabs:** Mozilla GeckoView, hosted by the native browser shell in `.MainActivity`.
+- **Void website cards:** Android System WebView, hosted by `.VoidActivity`.
 
-- Minimum Android version: Android 8.0 (API 26).
-- Target SDK: Android 15 (API 35).
-- Java and Kotlin compilation target: JVM 17.
+These are intentionally different execution contexts. When reporting a site compatibility problem, specify whether it happened in a regular browser tab, a Void website card, or both.
 
-## Scope
+## Android compatibility
 
-Rustite is currently an Android web browser.
+- Minimum supported Android version: Android 8.0 (API 26).
+- Target SDK: 35.
+- Compile SDK: Android 37.2.
+- Java/Kotlin bytecode target: JVM 17.
+- CI uses JDK 17, Gradle 9.6.0, Android SDK platform 37.2, and Build Tools 37.0.0.
+
+## Window and device behavior
+
+The browser and Void activities are declared resizable. Android may place Rustite in multi-window or split-screen layouts, and the app should use the available window dimensions rather than assume a fixed phone-sized viewport.
+
+This document describes the current platform configuration. It is not a claim that every screen has completed tablet-specific usability testing. Report layout problems with the device model, Android version, orientation, and whether the issue occurs in Browser or Void.
