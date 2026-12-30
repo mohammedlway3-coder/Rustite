@@ -65,8 +65,8 @@ async function sendResetEmail(email, code) {
     })
   });
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    logger.error("Password reset email delivery failed", { status: response.status, detail: detail.slice(0, 300) });
+    // Do not log provider response bodies: they may contain recipient or delivery metadata.
+    logger.error("Password reset email delivery failed", { status: response.status });
     throw new Error("Email delivery failed");
   }
 }
@@ -151,9 +151,7 @@ exports.requestPasswordResetCode = onCall(
           });
         });
         // Keep the public response indistinguishable from the normal request path.
-        logger.warn("Password reset request could not be delivered", {
-          reason: error && error.message ? String(error.message).slice(0, 120) : "unknown"
-        });
+        logger.warn("Password reset request could not be delivered");
       }
     }
 
@@ -207,6 +205,8 @@ exports.verifyPasswordResetCode = onCall(
     });
 
     if (result !== "valid") {
+      // Keep invalid-code and missing-account responses on the same generic delay path.
+      await delayGenericAccountResponse();
       throw new HttpsError("invalid-argument", "The code is invalid or expired. Request a new code.");
     }
 
