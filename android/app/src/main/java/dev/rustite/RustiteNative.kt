@@ -12,5 +12,4 @@ internal object RustiteNative {
     }
 
     external fun directoryBytesNative(path: String): Long
-
 }
