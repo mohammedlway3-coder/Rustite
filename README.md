@@ -109,7 +109,7 @@ The Android project is in android/.
 
 - JDK 17.
 - Android SDK with the platform/build tools required by the project.
-- Gradle 8.9.
+- Gradle 9.6.0 (the version used by Android CI).
 
 Build a debug APK from the Android project:
 
