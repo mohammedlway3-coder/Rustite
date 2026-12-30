@@ -21,8 +21,8 @@ class VoidWorkspaceOpenActivity : ComponentActivity() {
         var staged: File? = null
         var keepStaged = false
         try {
-            require(source.scheme.equals("content", ignoreCase = true) ||
-                source.scheme.equals("file", ignoreCase = true)) {
+            require(source.scheme?.equals("content", ignoreCase = true) == true ||
+                source.scheme?.equals("file", ignoreCase = true) == true) {
                 "Rustite can only open a local document supplied by Android."
             }
             val stagingFile = File.createTempFile("pending-void-open-", ".void", cacheDir)
