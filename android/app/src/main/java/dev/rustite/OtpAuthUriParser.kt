@@ -83,8 +83,11 @@ internal object OtpAuthUriParser {
 
 internal fun normalizeBase32Secret(value: String): String {
     val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-    val compact = value.filterNot { it == ' ' || it == '-' }.uppercase(Locale.ROOT)
-    require(compact.length in 1..256) { "Base32 secret length is invalid" }
+    val compactRaw = value.filterNot { it == ' ' || it == '-' }
+    require(compactRaw.length in 1..256 &&
+        compactRaw.all { it in alphabet || it in "abcdefghijklmnopqrstuvwxyz" || it == '=' }
+    ) { "Base32 secret contains invalid characters or length" }
+    val compact = compactRaw.uppercase(Locale.ROOT)
     val clean = compact.trimEnd('=')
     val padding = compact.length - clean.length
     require(clean.isNotEmpty() && clean.all { it in alphabet }) { "Invalid Base32 secret" }
