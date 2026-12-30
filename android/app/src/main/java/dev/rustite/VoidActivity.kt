@@ -37,6 +37,8 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
@@ -95,6 +97,7 @@ class VoidActivity : ComponentActivity() {
         pendingImageNoteId = null
     }
     private val cardWebViews = mutableMapOf<String, WebView>()
+    private val popupWebViewsByCard = mutableMapOf<String, MutableSet<WebView>>()
     private var pendingWebPermission: android.webkit.PermissionRequest? = null
     private val webPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         val request = pendingWebPermission
@@ -835,25 +838,6 @@ class VoidActivity : ComponentActivity() {
                 this, !prefs.getBoolean("block_third_party_cookies", true)
             )
             webViewClient = object : WebViewClient() {
-                private fun handleExternalUri(raw: String?): Boolean {
-                    if (raw.isNullOrBlank()) return false
-                    val uri = try { android.net.Uri.parse(raw) } catch (_: Exception) { return true }
-                    val scheme = uri.scheme?.lowercase() ?: return true
-                    // All website URLs, including OAuth and identity-provider pages,
-                    // stay in the Void card. Never hand intent:// URLs to Chrome.
-                    if (scheme == "http" || scheme == "https") return false
-                    if (scheme !in setOf("mailto", "tel", "sms", "geo")) {
-                        Toast.makeText(this@VoidActivity, "This link type is not allowed to open external apps.", Toast.LENGTH_SHORT).show()
-                        return true
-                    }
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (_: Exception) {
-                        Toast.makeText(this@VoidActivity, "This link needs an app that isn't available", Toast.LENGTH_SHORT).show()
-                    }
-                    return true
-                }
-
                 @Suppress("DEPRECATION")
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean =
                     handleExternalUri(url)
@@ -886,6 +870,7 @@ class VoidActivity : ComponentActivity() {
                     val hadRigidSetting = previous?.has("rigid") == true
                     val savedRigid = previous?.optBoolean("rigid", true) ?: true
 
+                    destroyPopupsForCard(id)
                     webViews.remove(view)
                     cardWebViews.remove(id)
                     (view.parent as? ViewGroup)?.removeView(view)
@@ -1041,6 +1026,8 @@ class VoidActivity : ComponentActivity() {
                     // Route popup-window links into this card's existing page instead
                     // of silently dropping window.open()/target=_blank navigation.
                     val popup = WebView(this@VoidActivity)
+                    webViews.add(popup)
+                    popupWebViewsByCard.getOrPut(id) { mutableSetOf() }.add(popup)
                     if (dockerId != null) WebViewCompat.setProfile(popup, dockerProfileName(dockerId))
                     RustiteWebAuth.enable(popup)
                     popup.settings.javaScriptEnabled = parentWeb.settings.javaScriptEnabled
@@ -1051,15 +1038,18 @@ class VoidActivity : ComponentActivity() {
                     popup.settings.safeBrowsingEnabled = true
                     popup.settings.javaScriptCanOpenWindowsAutomatically = false
                     popup.webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(v: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
-                            val target = request?.url?.toString() ?: return false
-                            parentWeb.post { parentWeb.loadUrl(target) }
-                            return true
-                        }
+                        override fun shouldOverrideUrlLoading(v: WebView?, request: android.webkit.WebResourceRequest?): Boolean =
+                            routePopupNavigation(request?.url?.toString(), parentWeb, popup, id)
+
                         @Suppress("DEPRECATION")
-                        override fun shouldOverrideUrlLoading(v: WebView?, target: String?): Boolean {
-                            if (target.isNullOrBlank()) return false
-                            parentWeb.post { parentWeb.loadUrl(target) }
+                        override fun shouldOverrideUrlLoading(v: WebView?, target: String?): Boolean =
+                            routePopupNavigation(target, parentWeb, popup, id)
+
+                        override fun onRenderProcessGone(
+                            view: WebView,
+                            detail: android.webkit.RenderProcessGoneDetail
+                        ): Boolean {
+                            destroyPopupWebView(id, popup)
                             return true
                         }
                     }
@@ -1396,6 +1386,7 @@ class VoidActivity : ComponentActivity() {
             val attachedDockerId = cards[id]?.optString("dockerId").orEmpty()
             removeFromNet(id)
             cards.remove(id)
+            destroyPopupsForCard(id)
             cardWebViews.remove(id)?.let { web ->
                 web.stopLoading()
                 webViews.remove(web)
@@ -1661,6 +1652,7 @@ class VoidActivity : ComponentActivity() {
         val rigid = item.optBoolean("rigid", true)
         web?.let {
             try { it.stopLoading() } catch (_: Exception) { }
+            destroyPopupsForCard(id)
             webViews.remove(it)
             cardWebViews.remove(id)
             try { it.destroy() } catch (_: Exception) { }
@@ -1853,7 +1845,70 @@ class VoidActivity : ComponentActivity() {
         webViews.forEach { it.stopLoading(); it.destroy() }
         webViews.clear()
         cardWebViews.clear()
+        popupWebViewsByCard.clear()
         super.onDestroy()
+    }
+
+    private fun handleExternalUri(raw: String?): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return when (classifyVoidNavigation(raw)) {
+            VoidNavigationKind.WEB, VoidNavigationKind.ABOUT_BLANK -> false
+            VoidNavigationKind.EXTERNAL -> {
+                val uri = android.net.Uri.parse(raw)
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                } catch (_: Exception) {
+                    Toast.makeText(this, "This link needs an app that isn't available", Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
+            VoidNavigationKind.BLOCKED -> {
+                Toast.makeText(this, "This link type is not allowed to open external apps.", Toast.LENGTH_SHORT).show()
+                true
+            }
+        }
+    }
+
+    private fun routePopupNavigation(
+        raw: String?,
+        parentWeb: WebView,
+        popup: WebView,
+        cardId: String
+    ): Boolean {
+        if (raw.isNullOrBlank()) return false
+        when (classifyVoidNavigation(raw)) {
+            VoidNavigationKind.ABOUT_BLANK -> return false
+            VoidNavigationKind.WEB -> parentWeb.post {
+                if (!isFinishing && !isDestroyed && cardWebViews[cardId] === parentWeb) parentWeb.loadUrl(raw)
+            }
+            VoidNavigationKind.EXTERNAL, VoidNavigationKind.BLOCKED -> handleExternalUri(raw)
+        }
+        destroyPopupWebView(cardId, popup)
+        return true
+    }
+
+    private fun destroyPopupWebView(cardId: String, popup: WebView) {
+        popupWebViewsByCard[cardId]?.let { popups ->
+            popups.remove(popup)
+            if (popups.isEmpty()) popupWebViewsByCard.remove(cardId)
+        }
+        webViews.remove(popup)
+        try {
+            popup.stopLoading()
+            (popup.parent as? ViewGroup)?.removeView(popup)
+            popup.destroy()
+        } catch (_: Exception) { }
+    }
+
+    private fun destroyPopupsForCard(cardId: String) {
+        popupWebViewsByCard.remove(cardId)?.toList()?.forEach { popup ->
+            webViews.remove(popup)
+            try {
+                popup.stopLoading()
+                (popup.parent as? ViewGroup)?.removeView(popup)
+                popup.destroy()
+            } catch (_: Exception) { }
+        }
     }
 
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
@@ -1863,4 +1918,27 @@ class VoidActivity : ComponentActivity() {
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+}
+
+internal enum class VoidNavigationKind {
+    WEB,
+    ABOUT_BLANK,
+    EXTERNAL,
+    BLOCKED
+}
+
+internal fun classifyVoidNavigation(rawUrl: String): VoidNavigationKind {
+    val raw = rawUrl.trim()
+    if (raw.equals("about:blank", ignoreCase = true)) return VoidNavigationKind.ABOUT_BLANK
+    val uri = try { URI(raw) } catch (_: Exception) { return VoidNavigationKind.BLOCKED }
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return VoidNavigationKind.BLOCKED
+    return when (scheme) {
+        "http", "https" -> if (!uri.host.isNullOrBlank() && uri.rawUserInfo == null) {
+            VoidNavigationKind.WEB
+        } else {
+            VoidNavigationKind.BLOCKED
+        }
+        "mailto", "tel", "sms", "geo" -> VoidNavigationKind.EXTERNAL
+        else -> VoidNavigationKind.BLOCKED
+    }
 }
