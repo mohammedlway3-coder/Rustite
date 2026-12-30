@@ -1574,7 +1574,7 @@ browser = RustiteGeckoBrowserView(
         screen.addView(makeButton("Inspect Marketplace TOS acknowledgement", panelColor, textColor, 42).apply {
             setOnClickListener {
                 val localAccepted = getSharedPreferences("rustite_marketplace_terms", MODE_PRIVATE)
-                    .getBoolean("acknowledged_v1", false)
+                    .getBoolean(MARKETPLACE_TOS_LOCAL_ACK_KEY, false)
                 val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
                 val localLine = "Local acknowledgement: " + if (localAccepted) "RECORDED" else "NOT RECORDED"
                 if (user == null) {
@@ -1586,7 +1586,11 @@ browser = RustiteGeckoBrowserView(
                     com.google.firebase.firestore.FirebaseFirestore.getInstance()
                         .collection("rustiteUsers").document(user.uid).get()
                         .addOnSuccessListener { snapshot ->
-                            val cloudAccepted = snapshot.getBoolean("marketplaceTosAcknowledged") == true
+                            val cloudAccepted = isCurrentMarketplaceTermsAcknowledgement(
+                                acknowledged = snapshot.getBoolean("marketplaceTosAcknowledged"),
+                                version = snapshot.getLong("marketplaceTosVersion"),
+                                hasServerTimestamp = snapshot.getTimestamp("marketplaceTosAcknowledgedAt") != null
+                            )
                             val pending = getSharedPreferences("rustite_marketplace_terms", MODE_PRIVATE)
                                 .getBoolean("cloud_pending", false)
                             android.app.AlertDialog.Builder(this@MainActivity)

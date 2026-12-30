@@ -7,26 +7,47 @@ service cloud.firestore {
           && request.auth.uid == userId
           && request.auth.token.email_verified == true;
       }
+      function hasCurrentMarketplaceAcknowledgement(data) {
+        return data.get('marketplaceTosAcknowledged', false) == true
+          && data.get('marketplaceTosVersion', 0) == 1
+          && data.get('marketplaceTosAcknowledgedAt', null) is timestamp;
+      }
+      function isValidNewMarketplaceAcknowledgement() {
+        return request.resource.data.get('marketplaceTosAcknowledged', false) == true
+          && request.resource.data.get('marketplaceTosVersion', 0) == 1
+          && request.resource.data.get('marketplaceTosAcknowledgedAt', null) == request.time;
+      }
+      function acknowledgementFieldsUnchanged() {
+        return request.resource.data.get('marketplaceTosAcknowledged', false)
+            == resource.data.get('marketplaceTosAcknowledged', false)
+          && request.resource.data.get('marketplaceTosVersion', 0)
+            == resource.data.get('marketplaceTosVersion', 0)
+          && request.resource.data.get('marketplaceTosAcknowledgedAt', null)
+            == resource.data.get('marketplaceTosAcknowledgedAt', null);
+      }
       allow read: if isOwner();
       allow create: if isOwner()
-        && (!request.resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
-          || request.resource.data.marketplaceTosAcknowledged == true);
+        && (
+          !request.resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
+          || isValidNewMarketplaceAcknowledgement()
+        );
       allow update: if isOwner()
         && (
-          (!resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
-            && (!request.resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
-              || request.resource.data.marketplaceTosAcknowledged == true))
+          (
+            !hasCurrentMarketplaceAcknowledgement(resource.data)
+            && (
+              !request.resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
+              || isValidNewMarketplaceAcknowledgement()
+            )
+          )
           ||
-          (resource.data.keys().hasAny(['marketplaceTosAcknowledged'])
-            && request.resource.data.get('marketplaceTosAcknowledged', false)
-              == resource.data.marketplaceTosAcknowledged
-            && request.resource.data.get('marketplaceTosVersion', 0)
-              == resource.data.get('marketplaceTosVersion', 0)
-            && request.resource.data.get('marketplaceTosAcknowledgedAt', null)
-              == resource.data.get('marketplaceTosAcknowledgedAt', null))
+          (
+            hasCurrentMarketplaceAcknowledgement(resource.data)
+            && acknowledgementFieldsUnchanged()
+          )
         );
-      // Keep the account document and its permanent acknowledgement from being deleted by clients.
-      allow delete: if false;
+      // Keep the account document and its current permanent acknowledgement from being deleted by clients.
+      allow delete: if isOwner();
     }
     match /rustiteUsers/{userId}/relayInbox/{itemId} {
       function isOwner() {
@@ -45,7 +66,6 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
       allow update: if false;
     }
-    // Password reset challenges are managed only by trusted Cloud Functions.
     match /passwordResetChallenges/{challengeId} {
       allow read, write: if false;
     }
