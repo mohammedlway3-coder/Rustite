@@ -47,13 +47,8 @@ class RustiteGeckoBrowserView(
     fun evaluateJavascript(script: String, callback: ((String?) -> Unit)? = null) =
         engine.evaluateJavascript(script, callback)
 
-    fun loadDataWithBaseURL(
-        baseUrl: String?,
-        data: String,
-        mimeType: String,
-        encoding: String?,
-        historyUrl: String?
-    ) = engine.loadData(data, mimeType, baseUrl)
+    fun loadData(data: String, mimeType: String = "text/html", displayUrl: String? = null) =
+        engine.loadData(data, mimeType, displayUrl)
 
     fun saveState(outState: Bundle) =
         engine.saveState(outState, GeckoBrowserEngine.STATE_KEY)
@@ -61,7 +56,7 @@ class RustiteGeckoBrowserView(
     fun restoreState(savedState: Bundle): Any? =
         if (engine.restoreState(savedState, GeckoBrowserEngine.STATE_KEY)) this else null
 
-    fun clearCache(includeDiskFiles: Boolean = true, callback: ((Boolean) -> Unit)? = null) =
+    fun clearCache(callback: ((Boolean) -> Unit)? = null) =
         engine.clearCache(callback)
 
     fun clearCookies(callback: ((Boolean) -> Unit)? = null) =
@@ -73,8 +68,6 @@ class RustiteGeckoBrowserView(
 
     fun onPause() = engine.setActive(false)
     fun onResume() = engine.setActive(true)
-    fun pauseTimers() = Unit // Gecko schedules inactive sessions at the engine level.
-    fun resumeTimers() = Unit
     fun destroy() = engine.close()
 
     fun showFindDialog(initialText: String? = null, showIme: Boolean = true) {
