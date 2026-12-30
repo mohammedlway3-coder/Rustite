@@ -2444,7 +2444,7 @@ browser = RustiteGeckoBrowserView(
                             .putString("browser_lock_hash", hash)
                             .putInt("browser_lock_iterations", browserLockCurrentIterations).apply()
                     }
-                    if (upgradeError != null) recordDevError("Browser Lock", "Could not upgrade the local password hash yet.", upgradeError)
+                    upgradeError?.let { recordDevError("Browser Lock", "Could not upgrade the local password hash yet.", it) }
                     prefs.edit().remove("browser_lock_failures").remove("browser_lock_until").apply()
                 } else {
                     val failures = (prefs.getInt("browser_lock_failures", 0) + 1).coerceAtMost(10)
