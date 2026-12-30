@@ -1,6 +1,6 @@
 use jni::objects::{JClass, JString};
 use jni::sys::jlong;
-use jni::JNIEnv;
+use jni::{Env, EnvUnowned};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -54,28 +54,37 @@ fn clean_if_over_budget(first: &Path, second: Option<&Path>, limit: u64) -> u64 
     reclaimed
 }
 
-fn java_path(env: &mut JNIEnv, value: &JString) -> Option<PathBuf> {
+fn java_path(env: &mut Env<'_>, value: &JString<'_>) -> Option<PathBuf> {
     let raw: String = env.get_string(value).ok()?.into();
     if raw.is_empty() { None } else { Some(PathBuf::from(raw)) }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_rustite_RustiteNative_directoryBytesNative(
-    mut env: JNIEnv, _receiver: JClass, path: JString,
+pub extern "system" fn Java_dev_rustite_RustiteNative_directoryBytesNative<'local>(
+    mut unowned_env: EnvUnowned<'local>, _receiver: JClass<'local>, path: JString<'local>,
 ) -> jlong {
-    let raw: String = match env.get_string(&path) { Ok(v) => v.into(), Err(_) => return 0 };
-    if raw.is_empty() { return 0; }
-    directory_bytes(&PathBuf::from(raw)).min(i64::MAX as u64) as jlong
+    unowned_env.with_env(|env| -> jni::errors::Result<jlong> {
+        let raw: String = match env.get_string(&path) {
+            Ok(value) => value.into(),
+            Err(_) => return Ok(0),
+        };
+        if raw.is_empty() { return Ok(0); }
+        Ok(directory_bytes(&PathBuf::from(raw)).min(i64::MAX as u64) as jlong)
+    }).resolve::<jni::errors::LogErrorAndDefault>()
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_rustite_RustiteNative_cleanDirectoriesIfOverBudgetNative(
-    mut env: JNIEnv, _receiver: JClass, first_path: JString, second_path: JString, limit_bytes: jlong,
+pub extern "system" fn Java_dev_rustite_RustiteNative_cleanDirectoriesIfOverBudgetNative<'local>(
+    mut unowned_env: EnvUnowned<'local>, _receiver: JClass<'local>,
+    first_path: JString<'local>, second_path: JString<'local>, limit_bytes: jlong,
 ) -> jlong {
-    if limit_bytes < 0 { return 0; }
-    let first = match java_path(&mut env, &first_path) { Some(v) => v, None => return 0 };
-    let second = java_path(&mut env, &second_path);
-    clean_if_over_budget(&first, second.as_deref(), limit_bytes as u64).min(i64::MAX as u64) as jlong
+    unowned_env.with_env(|env| -> jni::errors::Result<jlong> {
+        if limit_bytes < 0 { return Ok(0); }
+        let first = match java_path(env, &first_path) { Some(v) => v, None => return Ok(0) };
+        let second = java_path(env, &second_path);
+        Ok(clean_if_over_budget(&first, second.as_deref(), limit_bytes as u64)
+            .min(i64::MAX as u64) as jlong)
+    }).resolve::<jni::errors::LogErrorAndDefault>()
 }
 
 #[cfg(test)]
