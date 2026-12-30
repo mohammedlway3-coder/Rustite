@@ -47,7 +47,7 @@ service cloud.firestore {
           )
         );
       // Keep the account document and its current permanent acknowledgement from being deleted by clients.
-      allow delete: if false;
+      allow delete: if isOwner();
     }
     match /rustiteUsers/{userId}/relayInbox/{itemId} {
       function isOwner() {
