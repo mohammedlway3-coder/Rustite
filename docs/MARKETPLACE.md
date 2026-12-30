@@ -36,3 +36,10 @@ The signing workflow expects a repository Actions secret named `RUSTITE_MARKETPL
 - Web components may be described in metadata but cannot yet execute in a restricted runtime.
 - Downloads are full artifacts; delta updates are not implemented.
 - Firebase identity hand-off and COMMS-O1 integration are not part of this system.
+
+
+## Marketplace terms acknowledgement
+
+The acknowledgement is versioned. The Android app stores a local key derived from `MARKETPLACE_TOS_VERSION` and syncs the current version plus a server timestamp to the signed-in user's Firestore document. The rules accept a new acknowledgement only when the version matches and the timestamp equals `request.time`; once the current version is recorded, clients cannot change or remove those fields.
+
+When the Marketplace terms change, increment `MARKETPLACE_TOS_VERSION` in `MarketplaceTermsAcknowledgement.kt` and update the matching version literal in `firestore.rules`. This forces a fresh acknowledgement instead of silently reusing an older version.
