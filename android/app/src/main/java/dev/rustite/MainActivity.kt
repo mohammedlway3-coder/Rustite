@@ -128,6 +128,38 @@ class MainActivity : ComponentActivity() {
     private var cloudSyncEnabled = false
     private var pendingUpdateDownloadId = -1L
     private var pendingUpdateSha256: String? = null
+    private fun restorePendingUpdateDownload() {
+        val savedId = prefs.getLong("pending_update_download_id", -1L)
+        val savedSha = prefs.getString("pending_update_sha256", null)
+        if (savedId < 0L) return
+        pendingUpdateDownloadId = savedId
+        pendingUpdateSha256 = savedSha
+        val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val cursor = manager.query(DownloadManager.Query().setFilterById(savedId))
+        val status = try {
+            if (cursor != null && cursor.moveToFirst()) {
+                cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            } else DownloadManager.STATUS_FAILED
+        } catch (_: Exception) {
+            DownloadManager.STATUS_FAILED
+        } finally {
+            cursor?.close()
+        }
+        when (status) {
+            DownloadManager.STATUS_SUCCESSFUL -> updateDownloadReceiver.onReceive(
+                this,
+                Intent(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+                    .putExtra(DownloadManager.EXTRA_DOWNLOAD_ID, savedId)
+            )
+            DownloadManager.STATUS_FAILED -> {
+                prefs.edit().remove("pending_update_download_id").remove("pending_update_sha256").apply()
+                pendingUpdateDownloadId = -1L
+                pendingUpdateSha256 = null
+                recordDevError("Updater", "A pending update download was no longer available after restart.")
+            }
+        }
+    }
+
     private val updateDownloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
@@ -136,16 +168,16 @@ class MainActivity : ComponentActivity() {
                 recordDevError("Updater", "Ignored duplicate or stale completion event.")
                 return
             }
-            pendingUpdateDownloadId = -1L // Consume completion before launching installer.
+            pendingUpdateDownloadId = -1L // Consume this completion while verification runs.
             val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val uri = manager.getUriForDownloadedFile(id)
             if (uri == null) {
                 recordDevError("Updater", "Download completed but no APK content URI was returned.")
+                prefs.edit().remove("pending_update_download_id").remove("pending_update_sha256").apply()
                 Toast.makeText(this@MainActivity, "Update download failed. Please try again.", Toast.LENGTH_LONG).show()
                 return
             }
-            val expectedSha256 = pendingUpdateSha256
-            pendingUpdateSha256 = null
+            val expectedSha256 = pendingUpdateSha256 ?: prefs.getString("pending_update_sha256", null)
             if (!expectedSha256.isNullOrBlank()) {
                 Thread {
                     val verified = try {
@@ -155,9 +187,13 @@ class MainActivity : ComponentActivity() {
                         false
                     }
                     if (verified) {
+                        prefs.edit().remove("pending_update_download_id").remove("pending_update_sha256").apply()
+                        pendingUpdateSha256 = null
                         runOnUiThread { launchUpdateInstaller(uri) }
                     } else {
                         manager.remove(id)
+                        prefs.edit().remove("pending_update_download_id").remove("pending_update_sha256").apply()
+                        pendingUpdateSha256 = null
                         runOnUiThread {
                             recordDevError("Updater", "Downloaded APK failed SHA-256 verification.")
                             Toast.makeText(this@MainActivity, "Update verification failed. The download was discarded.", Toast.LENGTH_LONG).show()
@@ -165,7 +201,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }.start()
             } else {
-                launchUpdateInstaller(uri)
+                manager.remove(id)
+                prefs.edit().remove("pending_update_download_id").remove("pending_update_sha256").apply()
+                recordDevError("Updater", "No persisted checksum was available; refusing to install the downloaded APK.")
+                Toast.makeText(this@MainActivity, "Update verification data is missing. The download was discarded.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -211,6 +250,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(updateDownloadReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(updateDownloadReceiver, updateFilter)
         updateReceiverRegistered = true
+        restorePendingUpdateDownload()
         window.navigationBarColor = backgroundColor
         window.attributes = window.attributes.apply { screenBrightness = prefs.getFloat("brightness", -1f) }
         window.decorView.systemUiVisibility = 0
@@ -3305,6 +3345,10 @@ browser = RustiteGeckoBrowserView(
                         .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "rustite-update-$selectedAbi.apk")
                     val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                     pendingUpdateDownloadId = manager.enqueue(request)
+                    prefs.edit()
+                        .putLong("pending_update_download_id", pendingUpdateDownloadId)
+                        .putString("pending_update_sha256", pendingUpdateSha256)
+                        .apply()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
