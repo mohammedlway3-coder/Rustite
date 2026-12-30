@@ -21,12 +21,14 @@ class VoidWorkspaceOpenActivity : ComponentActivity() {
         var staged: File? = null
         var keepStaged = false
         try {
-            require(source.scheme == "content" || source.scheme == "file") {
+            require(source.scheme.equals("content", ignoreCase = true) ||
+                source.scheme.equals("file", ignoreCase = true)) {
                 "Rustite can only open a local document supplied by Android."
             }
-            staged = File.createTempFile("pending-void-open-", ".void", cacheDir)
+            val stagingFile = File.createTempFile("pending-void-open-", ".void", cacheDir)
+            staged = stagingFile
             contentResolver.openInputStream(source)?.use { input ->
-                FileOutputStream(staged).use { output ->
+                FileOutputStream(stagingFile).use { output ->
                     copyVoidInputBounded(input, output, MAX_VOID_FILE_BYTES)
                     output.flush()
                     output.fd.sync()
@@ -35,11 +37,11 @@ class VoidWorkspaceOpenActivity : ComponentActivity() {
 
             val pending = getSharedPreferences("rustite_void", MODE_PRIVATE)
             val previousPath = pending.getString("pending_open_path", null)
-            if (!pending.edit().putString("pending_open_path", staged.absolutePath).commit()) {
+            if (!pending.edit().putString("pending_open_path", stagingFile.absolutePath).commit()) {
                 throw IllegalStateException("Rustite could not safely queue this workspace.")
             }
             keepStaged = true
-            deletePreviousStagedFile(previousPath, staged)
+            deletePreviousStagedFile(previousPath, stagingFile)
 
             if (RustiteLaunchGate.isGranted()) {
                 startActivity(Intent(this, VoidActivity::class.java)
@@ -86,14 +88,24 @@ internal fun copyVoidInputBounded(input: InputStream, output: OutputStream, maxB
     require(maxBytes >= 0) { "The file size limit is invalid." }
     val buffer = ByteArray(32 * 1024)
     var total = 0L
-    while (true) {
-        val count = input.read(buffer)
-        if (count < 0) break
-        if (count == 0) continue
-        require(total + count <= maxBytes) { "The .void file exceeds the 256 MB limit." }
-        output.write(buffer, 0, count)
-        total += count
+    try {
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (count == 0) {
+                val single = input.read()
+                if (single < 0) break
+                require(total + 1 <= maxBytes) { "The file exceeds the $maxBytes-byte limit." }
+                output.write(single)
+                total++
+                continue
+            }
+            require(total + count <= maxBytes) { "The file exceeds the $maxBytes-byte limit." }
+            output.write(buffer, 0, count)
+            total += count
+        }
+        return total
+    } finally {
+        buffer.fill(0)
     }
-    buffer.fill(0)
-    return total
 }
