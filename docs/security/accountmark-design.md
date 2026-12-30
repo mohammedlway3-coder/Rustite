@@ -17,7 +17,7 @@ Accountmark is a local-only notebook for website usernames and passwords. It is 
 
 The presence of encrypted records means an Accountmark key must already exist. If Android Keystore no longer provides that key, Accountmark must not silently create a replacement key and must not report the vault as empty. Reads and writes fail with an explanatory error while leaving the encrypted payload untouched.
 
-Likewise, ciphertext authentication failures, malformed stored data, and failed preference commits must be surfaced as storage errors. They must never be converted into an empty list or followed by an overwrite.
+Likewise, ciphertext authentication failures, malformed stored data, and failed preference commits must be surfaced as storage errors. Reads and saves both validate the existing payload before returning or replacing it, so damaged ciphertext is never converted into an empty list or silently overwritten.
 
 A missing key can make the existing records unrecoverable on that device. Accountmark currently has no encrypted export/restore flow. Do not clear app data or delete the stored ciphertext while investigating a key error.
 
@@ -34,6 +34,6 @@ A missing key can make the existing records unrecoverable on that device. Accoun
 
 - Preserve existing ciphertext if the Keystore key is missing or invalidated.
 - Keep storage error handling visible in the manager and autofill paths.
-- Add regression tests for missing-key behavior and corruption handling.
+- JVM regression tests cover missing-key behavior, AES-GCM round trips, truncated/invalid payloads, and authentication-tag tampering.
 - Test create, read, replace, delete, app restart, and key invalidation behavior on Android devices before release.
 - Any future migration or export format must be separately designed, authenticated, user-initiated, and covered by tests.
