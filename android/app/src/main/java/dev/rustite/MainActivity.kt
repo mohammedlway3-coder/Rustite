@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
     private var versionTapReset = Handler(Looper.getMainLooper())
     private var accountStatusRefresh: (() -> Unit)? = null
     private var cloudSyncEnabled = false
+    private val browserLockCurrentIterations = 600_000
     @Volatile private var browserPasswordVerificationInProgress = false
     private var pendingUpdateDownloadId = -1L
     private var pendingUpdateSha256: String? = null
@@ -1858,8 +1859,8 @@ browser = RustiteGeckoBrowserView(
                 dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val mail = email.text.toString().trim()
                     val pass = password.text.toString()
-                    if (!android.util.Patterns.EMAIL_ADDRESS.matcher(mail).matches() || pass.length < 6) {
-                        Toast.makeText(this, "Enter a valid email and a password of at least 6 characters.", Toast.LENGTH_LONG).show()
+                    if (!android.util.Patterns.EMAIL_ADDRESS.matcher(mail).matches() || pass.length < 8) {
+                        Toast.makeText(this, "Enter a valid email and a password of at least 8 characters.", Toast.LENGTH_LONG).show()
                         return@setOnClickListener
                     }
                     val task = if (create) auth.createUserWithEmailAndPassword(mail, pass)
@@ -2412,18 +2413,38 @@ browser = RustiteGeckoBrowserView(
         browserPasswordVerificationInProgress = true
         val savedSalt = prefs.getString("browser_lock_salt", "").orEmpty()
         val savedHash = prefs.getString("browser_lock_hash", "").orEmpty()
+        val savedIterations = prefs.getInt("browser_lock_iterations", 120_000).coerceIn(10_000, 1_000_000)
         Thread {
             val valid = try {
                 if (savedSalt.isBlank() || savedHash.isBlank()) false
                 else {
-                    val actual = android.util.Base64.decode(securePasswordHash(candidate, savedSalt), android.util.Base64.NO_WRAP)
+                    val actual = android.util.Base64.decode(securePasswordHash(candidate, savedSalt, savedIterations), android.util.Base64.NO_WRAP)
                     val expected = android.util.Base64.decode(savedHash, android.util.Base64.NO_WRAP)
                     java.security.MessageDigest.isEqual(actual, expected)
                 }
             } catch (_: Exception) { false }
+            var upgradedCredentials: Pair<String, String>? = null
+            var upgradeError: Exception? = null
+            if (valid && savedIterations < browserLockCurrentIterations) {
+                try {
+                    val saltBytes = ByteArray(16)
+                    java.security.SecureRandom().nextBytes(saltBytes)
+                    val upgradedSalt = saltBytes.joinToString("") { "%02x".format(it) }
+                    val upgradedHash = securePasswordHash(candidate, upgradedSalt, browserLockCurrentIterations)
+                    upgradedCredentials = upgradedSalt to upgradedHash
+                } catch (error: Exception) {
+                    upgradeError = error
+                }
+            }
             runOnUiThread {
                 browserPasswordVerificationInProgress = false
                 if (valid) {
+                    upgradedCredentials?.let { (salt, hash) ->
+                        prefs.edit().putString("browser_lock_salt", salt)
+                            .putString("browser_lock_hash", hash)
+                            .putInt("browser_lock_iterations", browserLockCurrentIterations).apply()
+                    }
+                    if (upgradeError != null) recordDevError("Browser Lock", "Could not upgrade the local password hash yet.", upgradeError)
                     prefs.edit().remove("browser_lock_failures").remove("browser_lock_until").apply()
                 } else {
                     val failures = (prefs.getInt("browser_lock_failures", 0) + 1).coerceAtMost(10)
@@ -2437,8 +2458,8 @@ browser = RustiteGeckoBrowserView(
         }.start()
     }
 
-    private fun securePasswordHash(password: String, salt: String): String {
-        val spec = javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt.toByteArray(Charsets.UTF_8), 120_000, 256)
+    private fun securePasswordHash(password: String, salt: String, iterations: Int = browserLockCurrentIterations): String {
+        val spec = javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt.toByteArray(Charsets.UTF_8), iterations, 256)
         return try {
             val derived = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
             android.util.Base64.encodeToString(derived, android.util.Base64.NO_WRAP)
@@ -2473,10 +2494,11 @@ browser = RustiteGeckoBrowserView(
                     val saltBytes = ByteArray(16); java.security.SecureRandom().nextBytes(saltBytes)
                     val salt = saltBytes.joinToString("") { "%02x".format(it) }
                     Thread {
-                        val hash = securePasswordHash(password, salt)
+                        val hash = securePasswordHash(password, salt, browserLockCurrentIterations)
                         runOnUiThread {
                             if (isFinishing) return@runOnUiThread
                             prefs.edit().putString("browser_lock_salt", salt).putString("browser_lock_hash", hash)
+                                .putInt("browser_lock_iterations", browserLockCurrentIterations)
                                 .remove("browser_lock_failures").remove("browser_lock_until").apply()
                             Toast.makeText(this, "Browser password saved.", Toast.LENGTH_SHORT).show()
                             dialog.dismiss()
@@ -2493,7 +2515,7 @@ browser = RustiteGeckoBrowserView(
                 verifyBrowserPasswordAsync(currentInput?.text.toString()) { valid ->
                     if (valid) {
                         prefs.edit().remove("browser_lock_hash").remove("browser_lock_salt")
-                            .remove("browser_lock_failures").remove("browser_lock_until").apply()
+                            .remove("browser_lock_iterations").remove("browser_lock_failures").remove("browser_lock_until").apply()
                         Toast.makeText(this, "Browser lock removed.", Toast.LENGTH_SHORT).show()
                         dialog.dismiss()
                     } else currentInput?.error = "Current password is incorrect"
@@ -3387,6 +3409,7 @@ browser = RustiteGeckoBrowserView(
                     connection.disconnect()
                 }
 
+                RustiteUpdateManifestVerifier.verify(metadata)
                 val latestCode = metadata.optLong("versionCode", 0L)
                 val latestName = metadata.optString("versionName", "latest build")
                 var apkUrl = metadata.optString("apkUrl")
