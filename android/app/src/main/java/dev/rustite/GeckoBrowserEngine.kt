@@ -312,7 +312,7 @@ class GeckoBrowserEngine(
 
             override fun onCrash(session: GeckoSession) {
                 if (session === this@GeckoBrowserEngine.session) {
-                    Log.e(TAG, "Active Gecko content process crashed; url=${RustiteLogSanitizer.sanitizeUrl(currentUrl ?: "(unknown)")} ")
+                    Log.e(TAG, "Active Gecko content process crashed; url=${RustiteLogSanitizer.sanitizeUrl(currentUrl ?: "(unknown)")}")
                     callbacks.onContentCrash()
                     recoverAfterContentCrash()
                 } else {
@@ -322,7 +322,7 @@ class GeckoBrowserEngine(
 
             override fun onKill(session: GeckoSession) {
                 if (session === this@GeckoBrowserEngine.session) {
-                    Log.e(TAG, "Active Gecko content process was killed; url=${RustiteLogSanitizer.sanitizeUrl(currentUrl ?: "(unknown)")} ")
+                    Log.e(TAG, "Active Gecko content process was killed; url=${RustiteLogSanitizer.sanitizeUrl(currentUrl ?: "(unknown)")}")
                     callbacks.onContentCrash()
                     recoverAfterContentCrash()
                 } else {
@@ -854,7 +854,7 @@ class GeckoBrowserEngine(
         recoveringFromCrash = true
         val crashedSession = session
         val fallback = currentUrl
-        Log.w(TAG, "Starting Gecko content recovery with a fresh session; restoreUrl=${RustiteLogSanitizer.sanitizeUrl(fallback ?: "(none)")} ")
+        Log.w(TAG, "Starting Gecko content recovery with a fresh session; restoreUrl=${RustiteLogSanitizer.sanitizeUrl(fallback ?: "(none)")}")
 
         try {
             // A crashed content session is replaced rather than reopened.
@@ -905,7 +905,7 @@ class GeckoBrowserEngine(
                 }
             }
             open()
-            Log.i(TAG, "Fresh Gecko session opened; queued recovery navigation=${RustiteLogSanitizer.sanitizeUrl(fallback ?: "(none)")} ")
+            Log.i(TAG, "Fresh Gecko session opened; queued recovery navigation=${RustiteLogSanitizer.sanitizeUrl(fallback ?: "(none)")}")
         } catch (error: Exception) {
             Log.e(TAG, "Could not recover Gecko content process; restoreUrl=${RustiteLogSanitizer.sanitizeUrl(fallback ?: "(none)")} (error=${error.javaClass.simpleName})")
         } finally {
