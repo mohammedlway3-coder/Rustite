@@ -1919,3 +1919,26 @@ class VoidActivity : ComponentActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 }
+
+internal enum class VoidNavigationKind {
+    WEB,
+    ABOUT_BLANK,
+    EXTERNAL,
+    BLOCKED
+}
+
+internal fun classifyVoidNavigation(rawUrl: String): VoidNavigationKind {
+    val raw = rawUrl.trim()
+    if (raw.equals("about:blank", ignoreCase = true)) return VoidNavigationKind.ABOUT_BLANK
+    val uri = try { URI(raw) } catch (_: Exception) { return VoidNavigationKind.BLOCKED }
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return VoidNavigationKind.BLOCKED
+    return when (scheme) {
+        "http", "https" -> if (!uri.host.isNullOrBlank() && uri.rawUserInfo == null) {
+            VoidNavigationKind.WEB
+        } else {
+            VoidNavigationKind.BLOCKED
+        }
+        "mailto", "tel", "sms", "geo" -> VoidNavigationKind.EXTERNAL
+        else -> VoidNavigationKind.BLOCKED
+    }
+}
