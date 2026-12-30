@@ -1586,7 +1586,11 @@ browser = RustiteGeckoBrowserView(
                     com.google.firebase.firestore.FirebaseFirestore.getInstance()
                         .collection("rustiteUsers").document(user.uid).get()
                         .addOnSuccessListener { snapshot ->
-                            val cloudAccepted = snapshot.getBoolean("marketplaceTosAcknowledged") == true
+                            val cloudAccepted = isCurrentMarketplaceTermsAcknowledgement(
+                                acknowledged = snapshot.getBoolean("marketplaceTosAcknowledged"),
+                                version = snapshot.getLong("marketplaceTosVersion"),
+                                hasServerTimestamp = snapshot.getTimestamp("marketplaceTosAcknowledgedAt") != null
+                            )
                             val pending = getSharedPreferences("rustite_marketplace_terms", MODE_PRIVATE)
                                 .getBoolean("cloud_pending", false)
                             android.app.AlertDialog.Builder(this@MainActivity)
