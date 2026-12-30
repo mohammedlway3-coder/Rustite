@@ -107,7 +107,7 @@ class ComponentStoreActivity : ComponentActivity() {
     }
 
     private fun ensureMarketplaceTermsAccepted() {
-        val localAccepted = marketplaceTermsPrefs.getBoolean("acknowledged_v1", false)
+        val localAccepted = marketplaceTermsPrefs.getBoolean(MARKETPLACE_TOS_LOCAL_ACK_KEY, false)
         val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
         if (user == null) {
             if (localAccepted) loadCatalog() else showMarketplaceTermsDialog()
@@ -116,8 +116,8 @@ class ComponentStoreActivity : ComponentActivity() {
         val document = com.google.firebase.firestore.FirebaseFirestore.getInstance()
             .collection("rustiteUsers").document(user.uid)
         document.get().addOnSuccessListener { snapshot ->
-            if (snapshot.getBoolean("marketplaceTosAcknowledged") == true) {
-                marketplaceTermsPrefs.edit().putBoolean("acknowledged_v1", true).putBoolean("cloud_pending", false).apply()
+            if (hasCurrentMarketplaceAcknowledgement(snapshot)) {
+                marketplaceTermsPrefs.edit().putBoolean(MARKETPLACE_TOS_LOCAL_ACK_KEY, true).putBoolean("cloud_pending", false).apply()
                 loadCatalog()
             } else if (localAccepted) {
                 syncMarketplaceAcknowledgement(); loadCatalog()
@@ -136,7 +136,7 @@ class ComponentStoreActivity : ComponentActivity() {
             .setNeutralButton("View TOS", null)
             .setNegativeButton("No thanks") { _, _ -> finish() }
             .setPositiveButton("Acknowledge") { _, _ ->
-                marketplaceTermsPrefs.edit().putBoolean("acknowledged_v1", true).putBoolean("cloud_pending", true).apply()
+                marketplaceTermsPrefs.edit().putBoolean(MARKETPLACE_TOS_LOCAL_ACK_KEY, true).putBoolean("cloud_pending", true).apply()
                 syncMarketplaceAcknowledgement()
                 loadCatalog()
             }
@@ -150,23 +150,31 @@ class ComponentStoreActivity : ComponentActivity() {
         dialog.show()
     }
 
+    private fun hasCurrentMarketplaceAcknowledgement(
+        snapshot: com.google.firebase.firestore.DocumentSnapshot
+    ): Boolean = isCurrentMarketplaceTermsAcknowledgement(
+        acknowledged = snapshot.getBoolean("marketplaceTosAcknowledged"),
+        version = snapshot.getLong("marketplaceTosVersion"),
+        hasServerTimestamp = snapshot.getTimestamp("marketplaceTosAcknowledgedAt") != null
+    )
+
     private fun syncMarketplaceAcknowledgement() {
         val user = try { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null } ?: return
         val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
         val document = firestore.collection("rustiteUsers").document(user.uid)
         firestore.runTransaction { transaction ->
             val snapshot = transaction.get(document)
-            if (!snapshot.contains("marketplaceTosAcknowledged")) {
+            if (!hasCurrentMarketplaceAcknowledgement(snapshot)) {
                 transaction.set(document, mapOf(
                     "marketplaceTosAcknowledged" to true,
-                    "marketplaceTosVersion" to 1,
+                    "marketplaceTosVersion" to MARKETPLACE_TOS_VERSION,
                     "marketplaceTosAcknowledgedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
                 ), com.google.firebase.firestore.SetOptions.merge())
             }
             true
         }.addOnSuccessListener {
             document.get().addOnSuccessListener { snapshot ->
-                if (snapshot.getBoolean("marketplaceTosAcknowledged") == true)
+                if (hasCurrentMarketplaceAcknowledgement(snapshot))
                     marketplaceTermsPrefs.edit().putBoolean("cloud_pending", false).apply()
             }
         }
