@@ -204,7 +204,8 @@ class MainActivity : ComponentActivity() {
         cloudSyncEnabled = prefs.getBoolean("cloud_sync_enabled", false)
         // WebView debugging is process-global; restore the explicit developer preference on launch.
         WebView.setWebContentsDebuggingEnabled(
-            getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
+            BuildConfig.DEBUG &&
+                getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
         )
         window.statusBarColor = backgroundColor
         val updateFilter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
@@ -1612,7 +1613,10 @@ browser = RustiteGeckoBrowserView(
             isChecked = getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getBoolean("web_debugging", false)
             setOnCheckedChangeListener { _, enabled ->
                 getSharedPreferences("rustite_dev_console", MODE_PRIVATE).edit().putBoolean("web_debugging", enabled).apply()
-                WebView.setWebContentsDebuggingEnabled(enabled)
+                WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG && enabled)
+                if (!BuildConfig.DEBUG && enabled) {
+                    Toast.makeText(this, "WebView remote debugging is available only in debug builds.", Toast.LENGTH_LONG).show()
+                }
             }
         }
         screen.addView(debugToggle)
@@ -1633,8 +1637,18 @@ browser = RustiteGeckoBrowserView(
         screen.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
         copy.setOnClickListener {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Rustite diagnostic logs", readLogs()))
-            Toast.makeText(this, "Diagnostic logs copied.", Toast.LENGTH_SHORT).show()
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Rustite diagnostic logs", readLogs()).apply {
+                if (Build.VERSION.SDK_INT >= 33) description.extras = android.os.PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+            })
+            uiHandler.postDelayed({
+                val current = clipboard.primaryClip
+                if (current?.description?.label == "Rustite diagnostic logs") {
+                    clipboard.clearPrimaryClip()
+                }
+            }, 30_000)
+            Toast.makeText(this, "Diagnostic logs copied. Clipboard clears after 30 seconds.", Toast.LENGTH_SHORT).show()
         }
         clear.setOnClickListener {
             android.app.AlertDialog.Builder(this).setTitle("Clear developer logs?").setMessage("This removes diagnostic history stored on this device.")
