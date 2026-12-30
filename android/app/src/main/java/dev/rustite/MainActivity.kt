@@ -1613,7 +1613,7 @@ browser = RustiteGeckoBrowserView(
         screen.addView(actions)
         val devControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         devControls.addView(makeButton("Clear web cache", panelColor, textColor, 44).apply {
-            setOnClickListener { if (::browser.isInitialized) browser.clearCache(true); Toast.makeText(this@MainActivity, "Web cache cleared.", Toast.LENGTH_SHORT).show() }
+            setOnClickListener { if (::browser.isInitialized) browser.clearCache(); Toast.makeText(this@MainActivity, "Web cache cleared.", Toast.LENGTH_SHORT).show() }
         }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(5) })
         devControls.addView(makeButton("Reload page", panelColor, textColor, 44).apply {
             setOnClickListener { if (::browser.isInitialized) browser.loadUrl(browser.url ?: HOME_URL) }
@@ -2968,7 +2968,7 @@ browser = RustiteGeckoBrowserView(
         content.addView(makeButton("Rustite account", panelColor, textColor, 50).apply { setOnClickListener { showAccountScreen() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         content.addView(makeButton("Check for updates", panelColor, textColor, 50).apply { setOnClickListener { checkForUpdates() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         content.addView(makeButton("Clear cached website files", panelColor, textColor, 50).apply {
-            setOnClickListener { browser.clearCache(true); Toast.makeText(this@MainActivity, "Temporary web cache cleared.", Toast.LENGTH_SHORT).show() }
+            setOnClickListener { browser.clearCache(); Toast.makeText(this@MainActivity, "Temporary web cache cleared.", Toast.LENGTH_SHORT).show() }
         }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         content.addView(makeButton("Open Android Private DNS settings ↗", panelColor, textColor, 50).apply {
             setOnClickListener { openSecureDnsSettings() }
@@ -3700,7 +3700,7 @@ browser = RustiteGeckoBrowserView(
         browser.stopLoading()
         browser.visibility = View.GONE
         homeRenderer.visibility = View.VISIBLE
-        homeRenderer.loadDataWithBaseURL(HOME_URL, html, "text/html", "UTF-8", null)
+        homeRenderer.loadData(html, "text/html", HOME_URL)
         pageOverlay.visibility = View.GONE
         uiHandler.removeCallbacks(showLoadingOverlay)
         loadingAnimator?.cancel()
@@ -4013,7 +4013,6 @@ browser = RustiteGeckoBrowserView(
         if (::browser.isInitialized) {
             if (activeWebAuthnResult == null) {
                 browser.onPause()
-                browser.pauseTimers()
             } else {
                 // The FIDO/credential activity temporarily covers Rustite. Keep the
                 // originating Gecko session and its JS timers active until Android
@@ -4029,7 +4028,6 @@ browser = RustiteGeckoBrowserView(
     override fun onResume() {
         super.onResume()
         if (::browser.isInitialized) {
-            browser.resumeTimers()
             browser.onResume()
         }
         loadingAnimator?.resume()
