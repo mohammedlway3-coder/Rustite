@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "android/**"
+      - "functions/**"
       - "native/**"
       - "scripts/**"
       - ".github/workflows/android.yml"
@@ -11,6 +12,7 @@ on:
   pull_request:
     paths:
       - "android/**"
+      - "functions/**"
       - "native/**"
       - "scripts/**"
       - ".github/workflows/android.yml"
@@ -37,6 +39,8 @@ jobs:
         run: cargo test --manifest-path native/rustite_core/Cargo.toml
       - name: Check browser security baseline
         run: python3 scripts/check_browser_security.py
+      - name: Check Cloud Functions JavaScript syntax
+        run: node --check functions/index.js
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
