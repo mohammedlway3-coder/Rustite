@@ -6,11 +6,12 @@ import org.junit.Test
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.io.path.createTempDirectory
 
 class VoidWorkspaceArchiveTest {
     @Test
     fun discardRemovesOnlyNewlyCreatedVoidAssets() {
-        val root = createTempDir(prefix = "rustite-void-import-test-")
+        val root = createTempDirectory("rustite-void-import-test-").toFile()
         try {
             val assets = File(root, "void_assets").apply { mkdirs() }
             val importedAsset = File(assets, "${"a".repeat(64)}.bin").apply { writeText("imported") }
@@ -36,7 +37,7 @@ class VoidWorkspaceArchiveTest {
 
     @Test
     fun discardIsSafeWhenCalledMoreThanOnce() {
-        val root = createTempDir(prefix = "rustite-void-import-repeat-")
+        val root = createTempDirectory("rustite-void-import-repeat-").toFile()
         try {
             val assets = File(root, "void_assets").apply { mkdirs() }
             val importedAsset = File(assets, "${"b".repeat(64)}.bin").apply { writeText("imported") }
