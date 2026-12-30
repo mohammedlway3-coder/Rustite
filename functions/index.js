@@ -20,7 +20,7 @@ const MAX_SENDS_PER_WINDOW = 3;
 const MAX_VERIFY_ATTEMPTS = 5;
 
 async function delayGenericAccountResponse() {
-  // Missing and unverified accounts use the same extra response delay and public message.
+  // Missing/unverified accounts and invalid verification attempts use a shared extra delay and generic public message.
   await new Promise((resolve) => setTimeout(resolve, 200));
 }
 
