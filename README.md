@@ -1,5 +1,7 @@
 # Rustite
 
+**[Visit the Rustite project website](https://mohammedlway3-coder.github.io/Rustite/)** · [Features](https://mohammedlway3-coder.github.io/Rustite/features.html) · [Security](https://mohammedlway3-coder.github.io/Rustite/security.html) · [Downloads](https://mohammedlway3-coder.github.io/Rustite/downloads.html)
+
 **Rustite is an experimental Android browser with a second space called Void: a visual workspace for collecting websites, notes, and images.**
 
 This is an independent, actively developed project. It is built for Android phones and tablets, and feedback from browser developers and everyday users is very welcome. In particular, I want honest reports about rough edges, missing browser features, compatibility problems, and design decisions that do not make sense.
@@ -130,6 +132,10 @@ Release builds use signing credentials supplied through the release build enviro
 - AndroidX libraries and Firebase services used by app features.
 
 ## Project links
+
+- [Rustite public website](https://mohammedlway3-coder.github.io/Rustite/)
+- [Security and Sentinel overview](https://mohammedlway3-coder.github.io/Rustite/security.html)
+- [Engineering and storage architecture](https://mohammedlway3-coder.github.io/Rustite/engineering.html)
 
 - [Source code](https://github.com/mohammedlway3-coder/Rustite)
 - [Releases](https://github.com/mohammedlway3-coder/Rustite/releases)
