@@ -264,6 +264,57 @@ class RustiteSentinelActivity : ComponentActivity() {
                 "The encrypted vault could not be read. Its data was not changed. ${error.javaClass.simpleName}", 1)
         }
 
+        // Storage checks are read-only. Engine profile totals can include both
+        // persistent website data and regenerable resources, so size alone is
+        // reported as a diagnostic signal rather than treated as corruption.
+        val storage = try {
+            RustiteStorageManager.measure(this)
+        } catch (error: Exception) {
+            null
+        }
+        if (storage == null) {
+            checks += Check("STORAGE HEALTH", "Storage accounting", "WARNING",
+                "Rustite could not measure its managed storage directories. No files were changed. A later scan can retry.", 1)
+        } else {
+            val stat = try { android.os.StatFs(filesDir.absolutePath) } catch (_: Exception) { null }
+            val freeBytes = stat?.availableBytes
+            if (freeBytes == null) {
+                checks += Check("STORAGE HEALTH", "Available device storage", "NOT VERIFIED",
+                    "Android did not provide available-space information for Rustite's data volume.")
+            } else {
+                val freeLabel = RustiteStorageManager.formatBytes(freeBytes)
+                checks += when {
+                    freeBytes < 256L * 1024L * 1024L -> Check("STORAGE HEALTH", "Available device storage", "HIGH RISK",
+                        "Only $freeLabel is available on the app data volume. Android may fail to save browser state or downloads.", 2)
+                    freeBytes < 1024L * 1024L * 1024L -> Check("STORAGE HEALTH", "Available device storage", "WARNING",
+                        "$freeLabel is available on the app data volume. Low free space can affect browser storage and updates.", 1)
+                    else -> Check("STORAGE HEALTH", "Available device storage", "PASS",
+                        "$freeLabel is available on the app data volume.")
+                }
+            }
+
+            val cacheReady = cacheDir.isDirectory && cacheDir.canWrite()
+            checks += if (cacheReady) Check("STORAGE HEALTH", "Android cache directory", "PASS",
+                "Rustite's standard internal cache directory exists and is writable. Measured size: ${RustiteStorageManager.formatBytes(storage.internalCacheBytes)}.")
+            else Check("STORAGE HEALTH", "Android cache directory", "WARNING",
+                "Rustite's standard internal cache directory is missing or not writable. No repair was attempted.", 1)
+
+            checks += Check("STORAGE HEALTH", "GeckoView profile footprint", "INFO",
+                "${RustiteStorageManager.formatBytes(storage.geckoProfileBytes)} under files/mozilla. This includes persistent website data and engine-managed resources; it is not safe to classify or delete the whole profile as cache.")
+            checks += Check("STORAGE HEALTH", "Android WebView footprint", "INFO",
+                "${RustiteStorageManager.formatBytes(storage.webViewDataBytes)} under app_webview, including the measured resource cache of ${RustiteStorageManager.formatBytes(storage.websiteResourceCacheBytes)}. Cookies and site databases are kept separate from the explicit resource-cache clear.")
+            checks += Check("STORAGE HEALTH", "Rustite-owned data footprint", "INFO",
+                "Other app files: ${RustiteStorageManager.formatBytes(storage.otherFilesBytes)} · databases: ${RustiteStorageManager.formatBytes(storage.databaseBytes)} · preferences: ${RustiteStorageManager.formatBytes(storage.sharedPreferencesBytes)}.")
+            if (storage.internalCacheBytes > 256L * 1024L * 1024L) {
+                checks += Check("STORAGE HEALTH", "Internal cache growth", "WARNING",
+                    "The standard Android cache is larger than 256 MB. Android can reclaim cache space; Sentinel does not delete it automatically.", 1)
+            }
+            if (storage.geckoProfileBytes > 1024L * 1024L * 1024L) {
+                checks += Check("STORAGE HEALTH", "Large GeckoView profile", "WARNING",
+                    "The GeckoView profile exceeds 1 GB. This can reflect site databases, downloads managed elsewhere, and browser resources. Review site data before considering any cleanup.", 1)
+            }
+        }
+
         checks += Check("MARKETPLACE MODULES", "Installed module audit", "NOT SCANNED",
             "Publisher signatures and APK hashes are checked during Marketplace installation. Sentinel does not yet inventory and rescan all installed modules.")
         checks += Check("UPDATE SECURITY", "Update-chain audit", "NOT SCANNED",
