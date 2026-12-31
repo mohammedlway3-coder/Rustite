@@ -611,7 +611,7 @@ class VoidActivity : ComponentActivity() {
     private fun showStorageManager() {
         val measuring = android.app.AlertDialog.Builder(this)
             .setTitle("Void · Storage & cache")
-            .setMessage("Measuring cache usage…")
+            .setMessage("Measuring Rustite storage…")
             .setNegativeButton("Close", null)
             .create()
         measuring.show()
@@ -631,17 +631,24 @@ class VoidActivity : ComponentActivity() {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Void · Storage & cache")
                     .setMessage(
-                        "Internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
-                        "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n" +
-                        "Website resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\n\n" +
-                        "Persistent storage is reserved for account information and your data: tabs, bookmarks, history, settings, Void boards, notes, images, and downloads. " +
-                        "Website sign-in data and site storage remain available for your accounts. Images, scripts, and other ordinary page resources stay in the browser's normal cache, which Android and the browser manage."
+                        "CACHE DIRECTORIES\n" +
+                        "Android internal cache: ${RustiteStorageManager.formatBytes(report.internalCacheBytes)}\n" +
+                        "External cache: ${RustiteStorageManager.formatBytes(report.externalCacheBytes)}\n\n" +
+                        "BROWSER ENGINE DATA (Android may count this as App data)\n" +
+                        "GeckoView profile: ${RustiteStorageManager.formatBytes(report.geckoProfileBytes)}\n" +
+                        "Android WebView data: ${RustiteStorageManager.formatBytes(report.webViewDataBytes)}\n" +
+                        "WebView resource cache: ${RustiteStorageManager.formatBytes(report.websiteResourceCacheBytes)}\n\n" +
+                        "OTHER RUSTITE DATA\n" +
+                        "Other app files: ${RustiteStorageManager.formatBytes(report.otherFilesBytes)}\n" +
+                        "Databases: ${RustiteStorageManager.formatBytes(report.databaseBytes)}\n" +
+                        "Preferences: ${RustiteStorageManager.formatBytes(report.sharedPreferencesBytes)}\n\n" +
+                        "Browser profile totals include a mixture of persistent website data and engine-managed resources. Rustite does not move or automatically purge these profiles because doing so could remove sign-ins, site databases, or browsing state. The measurements are read-only and may overlap: the WebView resource cache is included in WebView data."
                     )
                     .setPositiveButton("Clear website resource cache") { _, _ ->
                         val reclaimed = RustiteStorageManager.clearWebsiteResourceCache(
                             this, webViews.firstOrNull(), report.websiteResourceCacheBytes
                         )
-                        Toast.makeText(this, "Cleared about ${RustiteStorageManager.formatBytes(reclaimed)} of ordinary website cache. Sign-ins and user data were kept.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, "Requested WebView cache clear. Previously measured: ${RustiteStorageManager.formatBytes(reclaimed)}. Sign-ins and user data were kept.", Toast.LENGTH_LONG).show()
                     }
                     .setNegativeButton("Close", null)
                     .show()
