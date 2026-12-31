@@ -46,6 +46,7 @@ import kotlin.math.min
 /** Infinite-feeling spatial workspace. Website WebViews remain live and interactive on the board. */
 class VoidActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("rustite_settings", MODE_PRIVATE) }
+    private val boardPrefs by lazy { getSharedPreferences("rustite_void", MODE_PRIVATE) }
     private val boardSaveHandler = Handler(Looper.getMainLooper())
     private val persistBoardRunnable = Runnable { persistBoardNow() }
     private lateinit var viewport: FrameLayout
@@ -135,6 +136,7 @@ class VoidActivity : ComponentActivity() {
         buildUi()
         // Keep ordinary website resources in WebView's standard cache.
         // Do not scan or purge caches during workspace startup.
+        migrateLegacyBoardPreferences()
         restoreBoard()
         recordVoidEvent("Void workspace opened")
         val pendingPath = getSharedPreferences("rustite_void", MODE_PRIVATE).getString("pending_open_path", null)
@@ -209,6 +211,10 @@ class VoidActivity : ComponentActivity() {
                 applyBoardTransform()
                 return true
             }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                saveBoard()
+            }
         })
         var lastX = 0f
         var lastY = 0f
@@ -221,6 +227,7 @@ class VoidActivity : ComponentActivity() {
                     applyBoardTransform()
                     lastX = event.rawX; lastY = event.rawY
                 }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> saveBoard()
             }
             true
         }
@@ -561,6 +568,7 @@ class VoidActivity : ComponentActivity() {
             boardX = viewport.width / 2f - dp(2500)
             boardY = viewport.height / 2f - dp(2500)
             applyBoardTransform()
+            saveBoard()
             true
         }
         menu.menu.add("Save workspace").setOnMenuItemClickListener {
@@ -650,6 +658,7 @@ class VoidActivity : ComponentActivity() {
         boardX = cx - (cx - boardX) * ratio
         boardY = cy - (cy - boardY) * ratio
         applyBoardTransform()
+        saveBoard()
     }
 
     private fun showTeleportPicker() {
@@ -913,8 +922,22 @@ class VoidActivity : ComponentActivity() {
                     super.onPageStarted(view, pageUrl, favicon)
                 }
 
+                override fun doUpdateVisitedHistory(view: WebView?, pageUrl: String?, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(view, pageUrl, isReload)
+                    val cleanUrl = pageUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                    if (cleanUrl != null && cards[id]?.optString("url") != cleanUrl) {
+                        cards[id]?.put("url", cleanUrl)
+                        saveBoard()
+                    }
+                }
+
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
+                    val cleanUrl = pageUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                    if (cleanUrl != null && cards[id]?.optString("url") != cleanUrl) {
+                        cards[id]?.put("url", cleanUrl)
+                        saveBoard()
+                    }
                     if (!addressField.hasFocus() && !pageUrl.isNullOrBlank()) addressField.setText(pageUrl)
                     // Retry as lazy images and SVG assets arrive; later scrolls trigger another scan.
                     listOf(900L, 1900L, 3400L).forEach { delay ->
@@ -1751,9 +1774,34 @@ class VoidActivity : ComponentActivity() {
             }.setNegativeButton("Cancel", null).show()
     }
 
+    /**
+     * Move the durable Void board out of the general settings file. Keep the
+     * legacy values as a recovery copy; the dedicated store becomes authoritative
+     * once the new keys have been populated.
+     */
+    private fun migrateLegacyBoardPreferences() {
+        val legacy = prefs
+        val editor = boardPrefs.edit()
+        var changed = false
+        for (key in listOf("void_board", "void_nets")) {
+            if (boardPrefs.contains(key) || !legacy.contains(key)) continue
+            val value = legacy.getString(key, null) ?: continue
+            editor.putString(key, value)
+            changed = true
+        }
+        if (changed) editor.apply()
+    }
+
     private fun restoreBoard() {
-        val saved = try { JSONArray(prefs.getString("void_board", "[]")) } catch (_: Exception) { JSONArray() }
-        val savedNets = try { JSONArray(prefs.getString("void_nets", "[]")) } catch (_: Exception) { JSONArray() }
+        val saved = try { JSONArray(boardPrefs.getString("void_board", "[]")) } catch (_: Exception) { JSONArray() }
+        val savedNets = try { JSONArray(boardPrefs.getString("void_nets", "[]")) } catch (_: Exception) { JSONArray() }
+        if (boardPrefs.contains("void_camera_scale")) {
+            boardScale = boardPrefs.getFloat("void_camera_scale", 1f).coerceIn(.35f, 3f)
+            boardX = boardPrefs.getFloat("void_camera_x", boardX)
+            boardY = boardPrefs.getFloat("void_camera_y", boardY)
+            centered = true
+            applyBoardTransform()
+        }
         for (i in 0 until saved.length()) {
             val item = saved.optJSONObject(i) ?: continue
             val id = item.optString("id", UUID.randomUUID().toString())
@@ -1803,12 +1851,25 @@ class VoidActivity : ComponentActivity() {
 
     private fun persistBoardNow() {
         val array = JSONArray()
-        cards.values.forEach { item -> array.put(item) }
+        cards.values.forEach { item ->
+            // A website card's URL changes independently of its card metadata.
+            // Snapshot the live WebView URL so reopening Void restores the last page.
+            val copy = JSONObject(item.toString())
+            if (copy.optString("type") == "web") {
+                cardWebViews[copy.optString("id")]?.url
+                    ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                    ?.let { copy.put("url", it) }
+            }
+            array.put(copy)
+        }
         val netArray = JSONArray()
-        nets.values.forEach { net -> netArray.put(net) }
-        prefs.edit()
+        nets.values.forEach { netArray.put(JSONObject(net.toString())) }
+        boardPrefs.edit()
             .putString("void_board", array.toString())
             .putString("void_nets", netArray.toString())
+            .putFloat("void_camera_scale", boardScale)
+            .putFloat("void_camera_x", boardX)
+            .putFloat("void_camera_y", boardY)
             .apply()
     }
 
@@ -1840,6 +1901,8 @@ class VoidActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        boardSaveHandler.removeCallbacks(persistBoardRunnable)
+        persistBoardNow()
         pendingWorkspaceImport?.let { VoidWorkspaceArchive.discard(it) }
         pendingWorkspaceImport = null
         webViews.forEach { it.stopLoading(); it.destroy() }
