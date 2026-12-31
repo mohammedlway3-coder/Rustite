@@ -29,7 +29,7 @@
         <activity android:name=".ComponentStoreActivity" android:exported="false" />
         <activity android:name=".RustiteAuthenticatorActivity" android:exported="false" />
         <activity android:name=".RustiteSentinelActivity" android:exported="false" />
-        <activity android:name=".MainActivity" android:exported="false" android:resizeableActivity="true" android:documentLaunchMode="always" />
+        <activity android:name=".MainActivity" android:exported="false" android:resizeableActivity="true" />
         <activity android:name=".VoidActivity" android:exported="false" android:resizeableActivity="true" />
         <activity android:name=".VoidWorkspaceOpenActivity" android:exported="true" android:resizeableActivity="false">
             <intent-filter>
