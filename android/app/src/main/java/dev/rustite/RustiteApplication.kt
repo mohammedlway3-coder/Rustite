@@ -23,7 +23,7 @@ class RustiteApplication : Application() {
                 val detail = buildString {
                     append("Uncaught exception on thread: ")
                     append(thread.name)
-                    append("\\n")
+                    append("\n")
                     append(android.util.Log.getStackTraceString(error))
                 }
                 val safeDetail = RustiteLogSanitizer.sanitize(detail).take(12000)
