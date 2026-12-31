@@ -569,7 +569,8 @@ class VoidActivity : ComponentActivity() {
 
     private fun showVoidMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
-        menu.menu.add("Go to card").setOnMenuItemClickListener { showTeleportPicker(); true }
+        menu.menu.add("Find a card").setOnMenuItemClickListener { showTeleportPicker(); true }
+        menu.menu.add("Fit all cards to screen").setOnMenuItemClickListener { fitAllCards(); true }
         menu.menu.add("Zoom in").setOnMenuItemClickListener { zoomBoard(1.2f); true }
         menu.menu.add("Zoom out").setOnMenuItemClickListener { zoomBoard(1f / 1.2f); true }
         menu.menu.add("Reset view").setOnMenuItemClickListener {
@@ -678,21 +679,133 @@ class VoidActivity : ComponentActivity() {
     }
 
     private fun showTeleportPicker() {
-        val entries = cards.values.toList()
-        if (entries.isEmpty()) { Toast.makeText(this, "Add a website or note first", Toast.LENGTH_SHORT).show(); return }
-        val labels = entries.map { item ->
-            val web = item.optString("type") == "web"
-            val title = if (web) {
+        if (cards.isEmpty()) {
+            Toast.makeText(this, "Add a website or note first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(6), dp(14), dp(8))
+        }
+        val search = EditText(this).apply {
+            hint = "Search websites, notes, images, or Docker names"
+            setSingleLine(true)
+            textSize = 14f
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(panel, 12)
+        }
+        container.addView(search, LinearLayout.LayoutParams(-1, dp(48)))
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(rows)
+        }, LinearLayout.LayoutParams(-1, dp(390)).apply { topMargin = dp(10) })
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Find a card · ${cards.size}")
+            .setView(container)
+            .setNegativeButton("Close", null)
+            .create()
+        fun renderMatches(query: String = "") {
+            rows.removeAllViews()
+            val needle = query.trim().lowercase(Locale.ROOT)
+            val matches = cards.values.filter { item ->
+                val type = item.optString("type")
                 val url = item.optString("url")
-                android.net.Uri.parse(url).host ?: url
-            } else {
-                item.optString("text").lineSequence().firstOrNull()?.take(36)?.ifBlank { "Untitled note" } ?: "Untitled note"
+                val label = when (type) {
+                    "web" -> android.net.Uri.parse(url).host.orEmpty() + " " + url
+                    "docker" -> item.optString("name", "Docker")
+                    "note" -> item.optString("text")
+                    "image" -> item.optString("uri")
+                    else -> type
+                }
+                needle.isBlank() || label.lowercase(Locale.ROOT).contains(needle)
             }
-            (if (web) "🌐 " else "📝 ") + title
-        }.toTypedArray()
-        android.app.AlertDialog.Builder(this).setTitle("Teleport to…")
-            .setItems(labels) { _, which -> teleportTo(entries[which].optString("id")) }
-            .setNegativeButton("Cancel", null).show()    }
+            if (matches.isEmpty()) {
+                rows.addView(TextView(this).apply {
+                    text = "No cards match that search."
+                    textSize = 13f
+                    setTextColor(Color.LTGRAY)
+                    setPadding(dp(8), dp(18), dp(8), dp(18))
+                })
+            }
+            matches.forEach { item ->
+                val id = item.optString("id")
+                val type = item.optString("type")
+                val label = when (type) {
+                    "web" -> android.net.Uri.parse(item.optString("url")).host ?: item.optString("url")
+                    "docker" -> item.optString("name", "Docker")
+                    "note" -> item.optString("text").lineSequence().firstOrNull()?.take(48)?.ifBlank { "Untitled note" } ?: "Untitled note"
+                    "image" -> "Image card"
+                    else -> "Card"
+                }
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = rounded(Color.rgb(27, 30, 40), 11)
+                    addView(TextView(this@VoidActivity).apply {
+                        text = when (type) { "web" -> "🌐"; "docker" -> "▣"; "image" -> "▧"; else -> "✎" }
+                        textSize = 18f
+                        setTextColor(fg)
+                    }, LinearLayout.LayoutParams(dp(32), dp(42)))
+                    addView(TextView(this@VoidActivity).apply {
+                        text = label
+                        textSize = 13f
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setTextColor(fg)
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(TextView(this@VoidActivity).apply {
+                        text = "GO  ›"
+                        textSize = 11f
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(accent)
+                    })
+                    setOnClickListener {
+                        teleportTo(id)
+                        saveBoard()
+                        dialog.dismiss()
+                    }
+                }
+                rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+            }
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                renderMatches(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        renderMatches()
+        dialog.show()
+    }
+
+    private fun fitAllCards() {
+        if (cards.isEmpty() || viewport.width <= 0 || viewport.height <= 0) {
+            boardScale = 1f
+            boardX = viewport.width / 2f - dp(2500)
+            boardY = viewport.height / 2f - dp(2500)
+            applyBoardTransform()
+            saveBoard()
+            return
+        }
+        val visibleCards = cardViews.values
+        val left = visibleCards.minOf { it.x }
+        val top = visibleCards.minOf { it.y }
+        val right = visibleCards.maxOf { it.x + (it.width.takeIf { width -> width > 0 } ?: it.layoutParams.width) }
+        val bottom = visibleCards.maxOf { it.y + (it.height.takeIf { height -> height > 0 } ?: it.layoutParams.height) }
+        val contentWidth = (right - left).coerceAtLeast(dp(240).toFloat())
+        val contentHeight = (bottom - top).coerceAtLeast(dp(180).toFloat())
+        val padding = dp(42).toFloat()
+        val horizontalScale = (viewport.width - padding * 2f) / contentWidth
+        val verticalScale = (viewport.height - padding * 2f) / contentHeight
+        boardScale = min(horizontalScale, verticalScale).coerceIn(.35f, 3f)
+        boardX = (viewport.width - contentWidth * boardScale) / 2f - left * boardScale
+        boardY = (viewport.height - contentHeight * boardScale) / 2f - top * boardScale
+        applyBoardTransform()
+        saveBoard()
+    }
 
     private fun teleportTo(id: String) {
         val target = cardViews[id] ?: return
