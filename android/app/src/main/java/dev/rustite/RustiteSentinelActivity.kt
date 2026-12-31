@@ -264,6 +264,42 @@ class RustiteSentinelActivity : ComponentActivity() {
                 "The encrypted vault could not be read. Its data was not changed. ${error.javaClass.simpleName}", 1)
         }
 
+        // Correlate the scan with Rustite's own sanitized diagnostic history.
+        // Error entries are summarized, never copied into the Sentinel report.
+        try {
+            val logPrefs = getSharedPreferences("rustite_dev_console", MODE_PRIVATE)
+            val raw = logPrefs.getString("entries", "[]") ?: "[]"
+            val entries = org.json.JSONArray(raw)
+            var errorCount = 0
+            val sources = linkedSetOf<String>()
+            val recentCutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            var recentErrors = 0
+            val parser = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+            parser.isLenient = false
+            for (index in 0 until entries.length()) {
+                val item = entries.optJSONObject(index) ?: continue
+                if (!item.optString("level").equals("ERROR", ignoreCase = true)) continue
+                errorCount++
+                val source = item.optString("source").take(60).ifBlank { "Unknown source" }
+                sources.add(source)
+                val stamp = try { parser.parse(item.optString("time"))?.time ?: 0L } catch (_: Exception) { 0L }
+                if (stamp >= recentCutoff) recentErrors++
+            }
+            checks += when {
+                recentErrors > 0 -> Check("RUSTITE DIAGNOSTICS", "Recent recorded errors", "WARNING",
+                    "$recentErrors error event(s) were recorded in the last 24 hours. Sources include: ${sources.take(5).joinToString(", ")}. Open Developer Console for sanitized details.", 1)
+                errorCount > 0 -> Check("RUSTITE DIAGNOSTICS", "Recorded error history", "INFO",
+                    "$errorCount error event(s) remain in the local diagnostic history. No errors were timestamped in the last 24 hours.")
+                else -> Check("RUSTITE DIAGNOSTICS", "Recorded error history", "PASS",
+                    "No ERROR-level events were found in the stored Rustite diagnostic entries. This does not rule out Android process crashes that Rustite could not record.")
+            }
+            checks += Check("RUSTITE DIAGNOSTICS", "Diagnostic history coverage", "INFO",
+                "The local console retains at most 250 entries. Event logging can be disabled; errors are recorded separately. Sentinel reads this history without changing it.")
+        } catch (error: Exception) {
+            checks += Check("RUSTITE DIAGNOSTICS", "Diagnostic history", "WARNING",
+                "Rustite's local diagnostic history could not be parsed: ${error.javaClass.simpleName}. The log was not modified.", 1)
+        }
+
         // Storage checks are read-only. Engine profile totals can include both
         // persistent website data and regenerable resources, so size alone is
         // reported as a diagnostic signal rather than treated as corruption.
