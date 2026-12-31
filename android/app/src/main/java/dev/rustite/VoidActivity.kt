@@ -12,6 +12,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.widget.PopupMenu
 import android.widget.PopupWindow
+import android.widget.ProgressBar
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -138,6 +139,14 @@ class VoidActivity : ComponentActivity() {
         // Do not scan or purge caches during workspace startup.
         migrateLegacyBoardPreferences()
         restoreBoard()
+        intent.getStringExtra("rustite_void_add_url")?.trim()?.takeIf {
+            classifyVoidNavigation(it) == VoidNavigationKind.WEB
+        }?.let { target ->
+            val id = UUID.randomUUID().toString()
+            addWebsite(target, id = id, x = 2260f, y = 2260f)
+            viewport.post { teleportTo(id) }
+            recordVoidEvent("Received browser page in Void: " + android.net.Uri.parse(target).host.orEmpty())
+        }
         recordVoidEvent("Void workspace opened")
         val pendingPath = getSharedPreferences("rustite_void", MODE_PRIVATE).getString("pending_open_path", null)
         if (!pendingPath.isNullOrBlank()) {
@@ -924,6 +933,7 @@ class VoidActivity : ComponentActivity() {
                 }
 
                 override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
+                    updateNavigationButtons()
                     detectedQrPayload = null
                     qrActionButton.visibility = View.GONE
                     super.onPageStarted(view, pageUrl, favicon)
@@ -931,6 +941,7 @@ class VoidActivity : ComponentActivity() {
 
                 override fun doUpdateVisitedHistory(view: WebView?, pageUrl: String?, isReload: Boolean) {
                     super.doUpdateVisitedHistory(view, pageUrl, isReload)
+                    updateNavigationButtons()
                     val cleanUrl = pageUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                     if (cleanUrl != null && cards[id]?.optString("url") != cleanUrl) {
                         cards[id]?.put("url", cleanUrl)
@@ -940,6 +951,7 @@ class VoidActivity : ComponentActivity() {
 
                 override fun onPageFinished(view: WebView, pageUrl: String?) {
                     super.onPageFinished(view, pageUrl)
+                    updateNavigationButtons()
                     val cleanUrl = pageUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                     if (cleanUrl != null && cards[id]?.optString("url") != cleanUrl) {
                         cards[id]?.put("url", cleanUrl)
@@ -963,6 +975,19 @@ class VoidActivity : ComponentActivity() {
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    pageProgress.progress = newProgress
+                    pageProgress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                    super.onProgressChanged(view, newProgress)
+                }
+
+                override fun onReceivedTitle(view: WebView?, title: String?) {
+                    super.onReceivedTitle(view, title)
+                    if (!title.isNullOrBlank()) {
+                        (header.getChildAt(0) as? TextView)?.contentDescription = "Website card: " + title.take(100)
+                    }
+                }
+
                 override fun onShowFileChooser(
                     view: WebView?,
                     callback: android.webkit.ValueCallback<Array<android.net.Uri>>?,
@@ -1112,6 +1137,55 @@ class VoidActivity : ComponentActivity() {
         web.isFocusableInTouchMode = true
         webViews.add(web)
         cardWebViews[id] = web
+        val pageProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(accent)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(45, 45, 55))
+            visibility = View.GONE
+        }
+        card.second.addView(pageProgress, LinearLayout.LayoutParams(-1, dp(3)))
+        val navigationBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), dp(3), dp(5), dp(3))
+            setBackgroundColor(Color.rgb(21, 23, 31))
+        }
+        lateinit var backButton: Button
+        lateinit var forwardButton: Button
+        fun updateNavigationButtons() {
+            if (::backButton.isInitialized) {
+                backButton.isEnabled = web.canGoBack()
+                backButton.alpha = if (backButton.isEnabled) 1f else .38f
+                forwardButton.isEnabled = web.canGoForward()
+                forwardButton.alpha = if (forwardButton.isEnabled) 1f else .38f
+            }
+        }
+        backButton = toolButton("‹") { if (web.canGoBack()) web.goBack() }.apply {
+            contentDescription = "Go back"
+            isEnabled = false
+            alpha = .38f
+        }
+        forwardButton = toolButton("›") { if (web.canGoForward()) web.goForward() }.apply {
+            contentDescription = "Go forward"
+            isEnabled = false
+            alpha = .38f
+        }
+        navigationBar.addView(backButton, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
+        navigationBar.addView(forwardButton, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
+        navigationBar.addView(toolButton("↻") { web.reload() }.apply {
+            contentDescription = "Reload website card"
+        }, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
+        navigationBar.addView(toolButton("↗") {
+            val target = web.url.orEmpty()
+            if (classifyVoidNavigation(target) == VoidNavigationKind.WEB) {
+                startActivity(Intent(this@VoidActivity, MainActivity::class.java)
+                    .putExtra("rustite_open_browser", true)
+                    .putExtra("rustite_open_url", target))
+            }
+        }.apply { contentDescription = "Open in regular browser" },
+            LinearLayout.LayoutParams(dp(42), dp(36)))
+        card.second.addView(navigationBar, LinearLayout.LayoutParams(-1, dp(42)))
+
         var refreshStartX = 0f
         var refreshStartY = 0f
         var refreshStartedInTopQuarter = false
@@ -1355,6 +1429,15 @@ class VoidActivity : ComponentActivity() {
             menu.menu.add("Back").setOnMenuItemClickListener { if (web?.canGoBack() == true) web.goBack(); true }
             menu.menu.add("Forward").setOnMenuItemClickListener { if (web?.canGoForward() == true) web.goForward(); true }
             menu.menu.add("Reload").setOnMenuItemClickListener { web?.reload(); true }
+            menu.menu.add("Open in regular browser").setOnMenuItemClickListener {
+                val target = web?.url.orEmpty()
+                if (classifyVoidNavigation(target) == VoidNavigationKind.WEB) {
+                    startActivity(Intent(this, MainActivity::class.java)
+                        .putExtra("rustite_open_browser", true)
+                        .putExtra("rustite_open_url", target))
+                }
+                true
+            }
             menu.menu.add("Copy address").setOnMenuItemClickListener {
                 val url = web?.url.orEmpty()
                 if (url.isNotBlank()) {
