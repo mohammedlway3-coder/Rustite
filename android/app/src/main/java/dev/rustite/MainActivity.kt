@@ -389,6 +389,9 @@ class MainActivity : ComponentActivity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(3), dp(9), dp(3), dp(9))
+            contentDescription = "Current page title. Tap to open tab overview."
+            isClickable = true
+            setOnClickListener { showTabOverview() }
         }
         root.addView(pageTitle)
 
