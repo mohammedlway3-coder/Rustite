@@ -19,15 +19,17 @@ Android Package Manager verifies APK signatures as part of installation. The fir
 
 ## Explicit limitations
 
-The first scan does not:
+The scan does not:
 
 - Inventory every other installed Android application.
 - Rescan all installed Marketplace APKs or prove that a module is harmless.
 - Inspect website contents, browser history, passwords, authenticator secrets, or user documents.
 - Independently validate every cached update manifest, delta patch, or release artifact.
+- Prove that a large browser profile is corrupt. GeckoView and WebView directories can contain both persistent website data and engine-managed resources, so reported sizes are diagnostic context only.
+- Detect Android process crashes that Rustite was unable to record in its own diagnostic history.
 - Detect every form of runtime compromise, exploit, malware, or malicious behavior.
 
-Marketplace publisher signatures, manifest hashes, APK hashes, package identity, and publisher signing-certificate checks remain enforced by the Marketplace installation flow. Sentinel's installed-module inventory and post-install verification are future work.
+Marketplace publisher signatures, manifest hashes, APK hashes, package identity, and publisher signing-certificate checks remain enforced by the Marketplace installation flow. Storage checks do not automatically delete, relocate, or rewrite browser profiles or user data. Sentinel's installed-module inventory and post-install verification are future work.
 
 ## Safety behavior
 
