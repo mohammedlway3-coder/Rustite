@@ -6,6 +6,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.text.InputType
+import android.widget.EditText
+import java.io.File
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -35,6 +39,9 @@ class ComponentStoreActivity : ComponentActivity() {
     private lateinit var status: TextView
     private var components: List<VerifiedComponent> = emptyList()
     private var busy = false
+    private var storeTitleTapCount = 0
+    private var lastStoreTitleTapAt = 0L
+    private val developerPrefs by lazy { getSharedPreferences("rustite_developer_mods", MODE_PRIVATE) }
 
     private data class VerifiedComponent(
         val id: String,
@@ -69,6 +76,15 @@ class ComponentStoreActivity : ComponentActivity() {
         header.addView(TextView(this).apply {
             text = "RUSTITE STORE"; textSize = 18f; letterSpacing = 0.12f
             setTextColor(0xFFF2F2F5.toInt()); gravity = Gravity.CENTER_VERTICAL
+            contentDescription = "Rustite Store title"
+            isClickable = true
+            setOnClickListener {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastStoreTitleTapAt > 1800L) storeTitleTapCount = 0
+                lastStoreTitleTapAt = now
+                storeTitleTapCount++
+                if (storeTitleTapCount >= 15) { storeTitleTapCount = 0; promptDeveloperUnlock() }
+            }
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         header.addView(TextView(this).apply {
             text = "↻ Refresh"; textSize = 13f; gravity = Gravity.CENTER
@@ -332,6 +348,7 @@ class ComponentStoreActivity : ComponentActivity() {
 
     private fun renderCatalog() {
         body.removeAllViews()
+        if (developerPrefs.getBoolean("developer_mods_enabled", false)) renderDeveloperCategory()
         if (components.isEmpty()) {
             body.addView(infoText("The marketplace is online and its signed catalog is valid, but no components have been published yet."))
             status.text = "Catalog verified · 0 components"
@@ -590,6 +607,203 @@ class ComponentStoreActivity : ComponentActivity() {
         status.text = "Store security checks are enabled."
     }
 
+
+    private fun promptDeveloperUnlock() {
+        val input = EditText(this).apply {
+            hint = "Developer passcode"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Developer access")
+            .setMessage("Enter the developer access code to reveal the hidden category.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Unlock", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (input.text.toString() == DEVELOPER_ACCESS_CODE) {
+                    dialog.dismiss()
+                    val tosRead = developerPrefs.getBoolean("developer_tos_read_v$DEVELOPER_TOS_VERSION", false)
+                    val warningRead = developerPrefs.getBoolean("developer_warning_ack_v$DEVELOPER_TOS_VERSION", false)
+                    if (tosRead && warningRead) {
+                        developerPrefs.edit().putBoolean("developer_mods_enabled", true).apply()
+                        renderCatalog()
+                    } else showDeveloperTerms()
+                } else input.error = "Incorrect passcode"
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showDeveloperTerms() {
+        val termsText = """RUSTITE DEVELOPER MODIFICATIONS TERMS · VERSION $DEVELOPER_TOS_VERSION
+
+READ THIS BEFORE ACTIVATING DEVELOPER MODIFICATIONS
+
+1. PURPOSE AND EXPERIMENTAL STATUS
+Developer modifications are experimental tools for testing, diagnostics and advanced configuration. They are not ordinary Marketplace components and may behave differently across Android versions and device manufacturers.
+
+2. PERMISSIONS AND DATA
+A modification may request Android permissions, inspect information that Android makes available to Rustite, communicate over the network, or change Rustite preferences. Only grant permissions that are necessary and that you understand. Never provide passwords, authenticator secrets, recovery codes or private files to an untrusted modification.
+
+3. STABILITY AND DATA-LOSS RISK
+Experimental modifications can cause crashes, battery use, increased storage use, loss of unsaved Rustite state, corrupted app configuration, or loss of data they are explicitly permitted to change. Back up important Rustite data before testing. Rustite's verification checks do not prove that a modification is harmless.
+
+4. ROOT MODE
+Root access is a device-level privilege that Android does not grant to an ordinary app. Rustite cannot enable root on a device. A root-capable modification, if one is ever provided in a future release, could access or alter protected files, private application data, system settings and other device resources on an already-rooted device. A mistake or malicious operation could make the device or apps unstable or unusable and could expose private data. This release provides only a read-only root-indicator check. It does not run privileged commands, change system partitions, or grant root access.
+
+5. SCANNERS
+Advanced scanners inspect only the areas and metadata explicitly described on their screen. A clean result is not proof that the device is malware-free. Scans in this release are read-only and do not delete, quarantine, repair or disable apps.
+
+6. USER CONTROL
+You choose whether to enable each available tool. You can leave this category at any time. Do not use experimental tools on a device or data you do not own or have permission to inspect.
+
+7. NO SAFETY GUARANTEE
+Developer modifications are provided as experimental software. Keep Android updated, review permission prompts, and stop using a tool if its behaviour is unexpected. These terms do not remove rights or protections that cannot legally be excluded.
+
+By continuing, you confirm that you have reached the end of these terms and understand the risks described above."""
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(TextView(this@ComponentStoreActivity).apply {
+                text = termsText
+                textSize = 13f
+                setTextColor(0xFFE2E2E8.toInt())
+                setPadding(dp(16), dp(12), dp(16), dp(20))
+            })
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Developer Modifications · Terms of Use")
+            .setView(scroll, dp(8), dp(4), dp(8), dp(4))
+            .setNegativeButton("Decline") { _, _ ->
+                developerPrefs.edit().putBoolean("developer_mods_enabled", false).apply()
+            }
+            .setPositiveButton("I have read and agree", null)
+            .setCancelable(false)
+            .create()
+        dialog.setOnShowListener {
+            val agree = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            agree.isEnabled = false
+            fun updateReadState() {
+                val content = scroll.getChildAt(0)
+                agree.isEnabled = content != null && content.bottom <= scroll.height + scroll.scrollY + dp(2)
+            }
+            scroll.setOnScrollChangeListener { _, _, _, _, _ -> updateReadState() }
+            scroll.post { updateReadState() }
+            agree.setOnClickListener {
+                if (!agree.isEnabled) return@setOnClickListener
+                developerPrefs.edit().putBoolean("developer_tos_read_v$DEVELOPER_TOS_VERSION", true).apply()
+                dialog.dismiss()
+                showDeveloperWarning()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showDeveloperWarning() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Developer modifications can affect your device")
+            .setMessage(
+                "These tools are experimental. Depending on their permissions and device state, modifications may change Rustite settings, access permitted data, use network or storage, cause crashes, or lose unsaved app data. Future root-capable tools on rooted devices could affect protected system and private data. Root mode in this release is read-only and does not execute privileged actions.\n\n" +
+                    "Advanced scans in this release are read-only and cannot guarantee detection of every threat. Continue only if you understand these limits."
+            )
+            .setNegativeButton("Not now") { _, _ ->
+                developerPrefs.edit().putBoolean("developer_mods_enabled", false).apply()
+            }
+            .setPositiveButton("Enable developer category") { _, _ ->
+                developerPrefs.edit()
+                    .putBoolean("developer_warning_ack_v$DEVELOPER_TOS_VERSION", true)
+                    .putBoolean("developer_mods_enabled", true)
+                    .apply()
+                renderCatalog()
+            }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun renderDeveloperCategory() {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF211A24.toInt())
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), 0xFFB04C68.toInt())
+            }
+        }
+        card.addView(TextView(this).apply {
+            text = "⌘  DEVELOPER"
+            textSize = 19f
+            letterSpacing = 0.08f
+            setTextColor(0xFFFF829B.toInt())
+        })
+        card.addView(infoText("Experimental Rustite developer tools. Read-only diagnostics are available in this release."))
+        addAction(card, "Run Advanced Sentinel Scan") {
+            startActivity(Intent(this, RustiteSentinelActivity::class.java))
+        }
+        addAction(card, "Root Mode · Check device status") { showRootModeStatus() }
+        addAction(card, "Developer environment report") { showDeveloperEnvironmentReport() }
+        addAction(card, "Disable developer category") {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Disable developer tools?")
+                .setMessage("The hidden Developer category will be locked again. You can unlock it later from the Store title.")
+                .setNegativeButton("Keep enabled", null)
+                .setPositiveButton("Disable") { _, _ ->
+                    developerPrefs.edit().putBoolean("developer_mods_enabled", false).apply()
+                    renderCatalog()
+                }
+                .show()
+        }
+        body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+    }
+
+    private fun showRootModeStatus() {
+        val candidates = listOf(
+            "/system/bin/su",
+            "/system/xbin/su",
+            "/sbin/su",
+            "/system/app/Superuser.apk",
+            "/system/priv-app/Superuser/Superuser.apk"
+        )
+        val found = candidates.filter { File(it).exists() }
+        val testKeys = Build.TAGS?.contains("test-keys", ignoreCase = true) == true
+        val details = buildString {
+            append(if (found.isEmpty() && !testKeys) "No common root indicators were found." else "Possible root indicators were found.")
+            append("\n\n")
+            append("Filesystem indicators: ").append(if (found.isEmpty()) "none" else found.joinToString())
+            append("\nBuild tags include test-keys: ").append(if (testKeys) "yes" else "no")
+            append("\n\nThis is a limited, read-only heuristic. It can produce false positives or miss rooted configurations. Rustite does not request or execute su commands, cannot grant root, and does not modify protected files in this release.")
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Root Mode · Read-only status")
+            .setMessage(details)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun showDeveloperEnvironmentReport() {
+        val version: String
+        try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            val versionName = info.versionName ?: "unknown"
+            val versionCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+            version = "$versionName ($versionCode)"
+        } catch (_: Exception) { version = "unavailable" }
+        val details = "Rustite version: " + version +
+            "\nAndroid API: " + Build.VERSION.SDK_INT +
+            "\nDevice ABI: " + Build.SUPPORTED_ABIS.joinToString() +
+            "\nBuild tags: " + (Build.TAGS ?: "unknown") +
+            "\nPackage: " + packageName +
+            "\nDeveloper tools: read-only mode"
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Developer environment report")
+            .setMessage(details)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
@@ -605,6 +819,9 @@ class ComponentStoreActivity : ComponentActivity() {
 
 5. Rustite cannot guarantee the behaviour of independently developed software. Nothing in these terms removes rights or protections that cannot legally be excluded."""
 
+        // Easter-egg gate only; APK contents are inspectable and this is not a security boundary.
+        private const val DEVELOPER_ACCESS_CODE = "M2823\\DD"
+        private const val DEVELOPER_TOS_VERSION = 1
         private const val KEY_ID = "rustite-marketplace-2026-12"
         private const val PINNED_PUBLIC_KEY = "MCowBQYDK2VwAyEAzSPRd1TMs62NQFvv4ah5tvBZirVhQLdqewDHMlT8rQo="
         private const val CATALOG_URL = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite-Modules/main/index.json"
