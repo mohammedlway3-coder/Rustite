@@ -29,7 +29,9 @@ The marketplace catalog is maintained separately from the browser release. See [
 - Rustite Relay: send a page link to the inbox shared by your own signed-in devices, then open or remove it on another device.
 - Developer console and keyboard shortcuts.
 - Address/search navigation and the usual browser navigation controls.
-- Rust-backed native filesystem scanning and budget-aware cleanup for Rustite-owned temporary files.\n- Built-in update delivery for supported device architectures.
+- Rust-backed native filesystem scanning and budget-aware cleanup for Rustite-owned temporary files.
+- Sentinel security diagnostics for package metadata, permissions, authenticator-vault readability, recent recorded errors, and storage health.
+- Built-in update delivery for supported device architectures.
 
 ### Void workspace
 
