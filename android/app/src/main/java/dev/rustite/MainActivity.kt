@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var pageOverlay: LinearLayout
     private lateinit var loadingLabel: TextView
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val browserSessionSaveRunnable = Runnable { persistBrowserSession(forceDisk = false) }
     private var loadingAnimator: AnimatorSet? = null
     private var pageLoadFailed = false
     private var detectedQrPayload: String? = null
@@ -774,7 +775,27 @@ browser = RustiteGeckoBrowserView(
      * disk before Android can reclaim this process. Ordinary navigation updates
      * stay asynchronous to avoid blocking the UI thread.
      */
+    /**
+     * Navigation callbacks can fire several times during one page load. Coalesce
+     * their session writes so JSON/window snapshots and preference updates happen
+     * once after the UI settles instead of repeatedly on the main thread.
+     */
     private fun saveBrowserSession(forceDisk: Boolean = false) {
+        uiHandler.removeCallbacks(browserSessionSaveRunnable)
+        if (forceDisk) {
+            persistBrowserSession(forceDisk = true)
+        } else {
+            uiHandler.postDelayed(browserSessionSaveRunnable, BROWSER_SESSION_SAVE_DEBOUNCE_MS)
+        }
+    }
+
+    /** Flush pending metadata before code that immediately reads the stored window list. */
+    private fun flushBrowserSession() {
+        uiHandler.removeCallbacks(browserSessionSaveRunnable)
+        persistBrowserSession(forceDisk = false)
+    }
+
+    private fun persistBrowserSession(forceDisk: Boolean) {
         if (tabs.isEmpty()) {
             tabs.add(TabState())
             activeTab = 0
@@ -868,7 +889,7 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun showWindowManager() {
-        saveBrowserSession()
+        flushBrowserSession()
         var windows = windowsJson()
         if (windows.length() == 0) {
             val id = java.util.UUID.randomUUID().toString()
@@ -892,7 +913,7 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun createBrowserWindow() {
-        saveBrowserSession()
+        flushBrowserSession()
         val oldSessions = tabs.mapNotNull { it.engineSession }
         val windows = windowsJson()
         val id = java.util.UUID.randomUUID().toString()
@@ -4148,6 +4169,7 @@ browser = RustiteGeckoBrowserView(
     }
 
     companion object {
+        private const val BROWSER_SESSION_SAVE_DEBOUNCE_MS = 350L
         private const val HOME_URL = "https://rustite.local/"
         private val HOME_HTML = """
             <!doctype html>
