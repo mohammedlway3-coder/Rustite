@@ -1863,7 +1863,7 @@ class VoidActivity : ComponentActivity() {
             array.put(copy)
         }
         val netArray = JSONArray()
-        nets.values.forEach { netArray.put(JSONObject(net.toString())) }
+        nets.values.forEach { net -> netArray.put(JSONObject(net.toString())) }
         boardPrefs.edit()
             .putString("void_board", array.toString())
             .putString("void_nets", netArray.toString())
