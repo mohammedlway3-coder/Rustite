@@ -2697,42 +2697,57 @@ browser = RustiteGeckoBrowserView(
     }
 
     private fun showStorageReport() {
-        val root = java.io.File(applicationInfo.dataDir)
-        val files = filesDir
-        val geckoProfile = java.io.File(files, "mozilla")
-        val knownTopLevel = setOf(
-            "files", "app_webview", "databases", "shared_prefs",
-            "cache", "code_cache", "no_backup"
-        )
-        val rows = listOf(
-            "Gecko profile (site data, engine cache)" to directoryBytes(geckoProfile),
-            "Other app files" to directoryBytesExcept(files, setOf("mozilla")),
-            "Android WebView data" to directoryBytes(java.io.File(root, "app_webview")),
-            "App databases" to directoryBytes(java.io.File(root, "databases")),
-            "Shared preferences" to directoryBytes(java.io.File(root, "shared_prefs")),
-            "App cache" to directoryBytes(cacheDir),
-            "Code cache" to directoryBytes(codeCacheDir),
-            "No-backup files" to directoryBytes(noBackupFilesDir),
-            "Other app data" to directoryBytesExcept(root, knownTopLevel),
-            "TOTAL app data directory" to directoryBytes(root)
-        )
-        val message = buildString {
-            rows.forEach { (label, size) ->
-                append(label).append(": ").append(formatStorageBytes(size)).append('\n')
-            }
-            append("\nThis report only measures folder sizes. It does not open, upload, or delete your data.")
-        }
-        recordDevEvent(
-            "Storage",
-            "Measured app data: total=" + formatStorageBytes(directoryBytes(root)) +
-                ", Gecko=" + formatStorageBytes(directoryBytes(geckoProfile)) +
-                ", WebView=" + formatStorageBytes(directoryBytes(java.io.File(root, "app_webview")))
-        )
-        android.app.AlertDialog.Builder(this)
+        val measuring = android.app.AlertDialog.Builder(this)
             .setTitle("Rustite storage breakdown")
-            .setMessage(message)
-            .setPositiveButton("Close", null)
-            .show()
+            .setMessage("Measuring storage directories…")
+            .setNegativeButton("Close", null)
+            .create()
+        measuring.show()
+        Thread {
+            val report = try {
+                RustiteStorageManager.measure(this)
+            } catch (error: Exception) {
+                null
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || !measuring.isShowing) return@runOnUiThread
+                measuring.dismiss()
+                if (report == null) {
+                    recordDevError("Storage", "Could not measure Rustite storage directories.")
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Storage measurement unavailable")
+                        .setMessage("Rustite could not measure its storage directories. No files were changed.")
+                        .setPositiveButton("Close", null)
+                        .show()
+                    return@runOnUiThread
+                }
+                val message = buildString {
+                    append("ANDROID CACHE DIRECTORIES\n")
+                    append("Internal cache: ").append(formatStorageBytes(report.internalCacheBytes)).append('\n')
+                    append("External cache: ").append(formatStorageBytes(report.externalCacheBytes)).append("\n\n")
+                    append("BROWSER ENGINE DATA · COUNTED AS APP DATA\n")
+                    append("GeckoView profile: ").append(formatStorageBytes(report.geckoProfileBytes)).append('\n')
+                    append("Android WebView data: ").append(formatStorageBytes(report.webViewDataBytes)).append('\n')
+                    append("WebView resource cache: ").append(formatStorageBytes(report.websiteResourceCacheBytes)).append("\n\n")
+                    append("OTHER RUSTITE DATA\n")
+                    append("Other app files: ").append(formatStorageBytes(report.otherFilesBytes)).append('\n')
+                    append("Databases: ").append(formatStorageBytes(report.databaseBytes)).append('\n')
+                    append("Shared preferences: ").append(formatStorageBytes(report.sharedPreferencesBytes))
+                    append("\n\nMeasurements are read-only. WebView resource cache is included in WebView data. GeckoView and WebView profiles can contain persistent website data as well as engine resources, so their full directories must not be treated as disposable cache.")
+                }
+                recordDevEvent(
+                    "Storage",
+                    "Measured profile and app storage: Gecko=" + formatStorageBytes(report.geckoProfileBytes) +
+                        ", WebView=" + formatStorageBytes(report.webViewDataBytes) +
+                        ", internalCache=" + formatStorageBytes(report.internalCacheBytes)
+                )
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Rustite storage breakdown")
+                    .setMessage(message)
+                    .setPositiveButton("Close", null)
+                    .show()
+            }
+        }.start()
     }
 
     private fun requestWebAuthnActivity(pendingIntent: PendingIntent): GeckoResult<Intent> {
