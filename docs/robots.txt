@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://mohammedlway3-coder.github.io/Rustite/sitemap.xml
