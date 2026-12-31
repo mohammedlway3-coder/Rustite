@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.widget.PopupMenu
 import android.widget.PopupWindow
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
