@@ -694,9 +694,131 @@ browser = RustiteGeckoBrowserView(
                 if (tabs[activeTab].url == "rustite://home") loadHome()
             }
         } else loadTabAt(activeTab)
+        intent.getStringExtra("rustite_open_url")?.trim()?.takeIf {
+            (it.startsWith("https://") || it.startsWith("http://")) && Uri.parse(it).host != null
+        }?.let { requestedUrl ->
+            root.post {
+                if (!isFinishing && !isDestroyed) {
+                    addTab()
+                    navigate(requestedUrl)
+                }
+            }
+        }
         if (intent.getBooleanExtra("rustite_open_settings", false)) {
             root.post { showSettings() }
         }
+    }
+
+    /**
+     * Searchable tab switcher. It snapshots the live tab URL before rendering,
+     * so the overview never displays a stale address for the active session.
+     */
+    private fun showTabOverview() {
+        if (tabs.isEmpty()) return
+        if (activeTab in tabs.indices && ::browser.isInitialized) {
+            tabs[activeTab].url = normalizedTabUrl(browser.url)
+            tabs[activeTab].engineSession = browser.currentSession
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(6), dp(14), dp(8))
+        }
+        val search = EditText(this).apply {
+            hint = "Search tabs by title, address, or group"
+            setSingleLine(true)
+            textSize = 14f
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(panelColor, 12)
+        }
+        container.addView(search, LinearLayout.LayoutParams(-1, dp(48)))
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(rows)
+        }
+        container.addView(scroll, LinearLayout.LayoutParams(-1, dp(390)).apply { topMargin = dp(10) })
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Tab overview · ${tabs.size}")
+            .setView(container)
+            .setNegativeButton("Done", null)
+            .setPositiveButton("＋ New tab", null)
+            .create()
+        fun renderRows(query: String = "") {
+            rows.removeAllViews()
+            val needle = query.trim().lowercase()
+            val matches = tabs.mapIndexedNotNull { index, tab ->
+                val url = if (index == activeTab) normalizedTabUrl(browser.url) else tab.url
+                val haystack = "${tab.title} $url ${tab.group}".lowercase()
+                if (needle.isBlank() || haystack.contains(needle)) Triple(index, tab, url) else null
+            }
+            if (matches.isEmpty()) {
+                rows.addView(TextView(this).apply {
+                    text = "No tabs match that search."
+                    setTextColor(mutedColor)
+                    textSize = 13f
+                    setPadding(dp(8), dp(18), dp(8), dp(18))
+                })
+            }
+            matches.forEach { (index, tab, url) ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(8), dp(7), dp(8))
+                    background = rounded(if (index == activeTab) Color.rgb(45, 24, 32) else panelColor, 12)
+                }
+                val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                details.addView(TextView(this).apply {
+                    text = (if (index == activeTab) "●  " else "") + tab.title.ifBlank { "New tab" }
+                    textSize = 13f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(textColor)
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                })
+                details.addView(TextView(this).apply {
+                    text = (if (tab.group.isBlank()) "Ungrouped" else "Group · ${tab.group}") + "  ·  " + url
+                    textSize = 10f
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    setTextColor(mutedColor)
+                })
+                row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(makeButton("Open", accentColor, Color.WHITE, 58).apply {
+                    textSize = 10f
+                    setOnClickListener {
+                        switchTab(index)
+                        dialog.dismiss()
+                    }
+                }, LinearLayout.LayoutParams(dp(60), dp(38)).apply { leftMargin = dp(5) })
+                row.addView(makeButton("×", backgroundColor, textColor, 38).apply {
+                    textSize = 18f
+                    contentDescription = "Close tab"
+                    setOnClickListener {
+                        closeTab(index)
+                        dialog.setTitle("Tab overview · ${tabs.size}")
+                        renderRows(search.text.toString())
+                    }
+                }, LinearLayout.LayoutParams(dp(40), dp(38)).apply { leftMargin = dp(4) })
+                row.setOnClickListener {
+                    switchTab(index)
+                    dialog.dismiss()
+                }
+                rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+            }
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = renderRows(s?.toString().orEmpty())
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        renderRows()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                dialog.dismiss()
+                addTab()
+            }
+        }
+        dialog.show()
     }
 
     private fun showTabActionPopup() {
@@ -1497,8 +1619,15 @@ browser = RustiteGeckoBrowserView(
         entries.add("Bookmark this page" to { addCurrentBookmark() })
         entries.add("Saved bookmarks" to { showBookmarks() })
         entries.add("Homepage shortcuts" to { showHomeShortcutsManager() })
+        entries.add("Tab overview" to { showTabOverview() })
         entries.add("Tab management popup" to { showTabActionPopup() })
         entries.add("Duplicate current tab" to { duplicateCurrentTab() })
+        entries.add("Pin current page to Void" to {
+            val target = browser.url.orEmpty()
+            if (target.startsWith("https://") || target.startsWith("http://")) {
+                startActivity(Intent(this, VoidActivity::class.java).putExtra("rustite_void_add_url", target))
+            } else Toast.makeText(this, "Open a website before pinning it to Void.", Toast.LENGTH_SHORT).show()
+        })
         entries.add("Copy current URL" to { copyCurrentUrl() })
         entries.add("Keyboard shortcuts" to { showKeyboardShortcuts() })
         entries.add("Browser windows" to { showWindowManager() })
