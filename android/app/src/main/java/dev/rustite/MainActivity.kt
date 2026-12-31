@@ -1694,19 +1694,49 @@ browser = RustiteGeckoBrowserView(
             }
         }
         screen.addView(debugToggle)
+        val filterField = EditText(this).apply {
+            hint = "Search source, message, exception, or stack trace"
+            setSingleLine(true)
+            setTextColor(textColor); setHintTextColor(mutedColor)
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(panelColor, 12)
+        }
+        screen.addView(filterField, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(8) })
+        val levelFilter = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("ALL LEVELS", "ERROR", "FATAL", "WARN", "INFO"))
+        }
+        screen.addView(levelFilter, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(4) })
         val body = TextView(this).apply { textSize = 12f; setTextColor(textColor); typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true); setPadding(dp(12), dp(12), dp(12), dp(12)); background = rounded(panelColor, 12) }
         fun readLogs(): String {
             val logs = try { org.json.JSONArray(getSharedPreferences("rustite_dev_console", MODE_PRIVATE).getString("entries", "[]") ?: "[]") } catch (_: Exception) { org.json.JSONArray() }
-            if (logs.length() == 0) return "No diagnostic entries yet. Captured errors will appear here."
-            return (0 until logs.length()).joinToString("\n\n") { i ->
-                val item = logs.optJSONObject(i) ?: org.json.JSONObject()
+            val query = filterField.text.toString().trim()
+            val selectedLevel = levelFilter.selectedItem?.toString().orEmpty()
+            val matches = (0 until logs.length()).mapNotNull { logs.optJSONObject(it) }
+                .filter { item ->
+                    val levelMatches = selectedLevel == "ALL LEVELS" || item.optString("level", "ERROR").equals(selectedLevel, true)
+                    val searchable = item.optString("time") + " " + item.optString("level") + " " + item.optString("source") + " " + item.optString("detail")
+                    levelMatches && (query.isBlank() || searchable.contains(query, ignoreCase = true))
+                }
+            if (matches.isEmpty()) return if (logs.length() == 0) "No diagnostic entries yet. Captured errors will appear here." else "No entries match the current filters."
+            return matches.joinToString("\n\n") { item ->
                 "[" + item.optString("time") + "] [" + item.optString("level", "ERROR") + "] " + item.optString("source") + "\n" + item.optString("detail")
             }
         }
         body.text = readLogs()
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = true; addView(body) }
+        val refreshLogs = { body.text = readLogs() }
+        filterField.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { refreshLogs() }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        levelFilter.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) { refreshLogs() }
+        }
         screen.addView(makeButton("Refresh log view", panelColor, textColor, 38).apply {
-            setOnClickListener { body.text = readLogs(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+            setOnClickListener { refreshLogs(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
         }, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(6) })
         screen.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
         copy.setOnClickListener {
