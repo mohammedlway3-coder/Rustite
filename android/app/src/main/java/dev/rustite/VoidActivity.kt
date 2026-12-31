@@ -782,7 +782,7 @@ class VoidActivity : ComponentActivity() {
     }
 
     private fun fitAllCards() {
-        if (cards.isEmpty() || viewport.width <= 0 || viewport.height <= 0) {
+        if (cards.isEmpty() || cardViews.isEmpty() || viewport.width <= 0 || viewport.height <= 0) {
             boardScale = 1f
             boardX = viewport.width / 2f - dp(2500)
             boardY = viewport.height / 2f - dp(2500)
@@ -1260,7 +1260,7 @@ class VoidActivity : ComponentActivity() {
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(45, 45, 55))
             visibility = View.GONE
         }
-        card.second.addView(pageProgress, LinearLayout.LayoutParams(-1, dp(3)))
+        card.second.addView(pageProgress!!, LinearLayout.LayoutParams(-1, dp(3)))
         val navigationBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1283,8 +1283,8 @@ class VoidActivity : ComponentActivity() {
             backButton?.let { it.isEnabled = web.canGoBack(); it.alpha = if (it.isEnabled) 1f else .38f }
             forwardButton?.let { it.isEnabled = web.canGoForward(); it.alpha = if (it.isEnabled) 1f else .38f }
         }
-        navigationBar.addView(backButton, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
-        navigationBar.addView(forwardButton, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
+        navigationBar.addView(backButton!!, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
+        navigationBar.addView(forwardButton!!, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
         navigationBar.addView(toolButton("↻") { web.reload() }.apply {
             contentDescription = "Reload website card"
         }, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
