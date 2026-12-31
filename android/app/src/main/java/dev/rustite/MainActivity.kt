@@ -123,6 +123,7 @@ class MainActivity : ComponentActivity() {
     private var selectionMode = false
     private var tabActionPopup: android.widget.PopupWindow? = null
     private var updateReceiverRegistered = false
+    private var settingsOnlyMode = false
     private var unlockedThisLaunch = false
     private var versionTapCount = 0
     private var versionTapReset = Handler(Looper.getMainLooper())
@@ -264,6 +265,21 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = backgroundColor
         window.attributes = window.attributes.apply { screenBrightness = prefs.getFloat("brightness", -1f) }
         window.decorView.systemUiVisibility = 0
+
+        // Void opens Settings as a lightweight screen. Do not construct GeckoView,
+        // create a GeckoSession, or allocate browser-only views for this task.
+        settingsOnlyMode = intent.getBooleanExtra("rustite_open_settings", false)
+        if (settingsOnlyMode) {
+            val settingsRoot = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(backgroundColor)
+            }
+            browserRoot = settingsRoot
+            setContentView(settingsRoot)
+            recordDevEvent("Settings", "Opened lightweight Settings mode without initializing GeckoView")
+            showSettings()
+            return
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -775,6 +791,7 @@ browser = RustiteGeckoBrowserView(
      * before Android reclaims the process.
      */
     private fun saveBrowserSession(forceDisk: Boolean = false) {
+        if (settingsOnlyMode) return
         uiHandler.removeCallbacks(browserSessionSaveRunnable)
         if (forceDisk) {
             persistBrowserSession(forceDisk = true)
@@ -1582,7 +1599,10 @@ browser = RustiteGeckoBrowserView(
     private fun showDeveloperConsole() {
         val screen = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(16)); setBackgroundColor(backgroundColor) }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(makeButton("‹", panelColor, textColor, 44).apply { contentDescription = "Back to browser"; setOnClickListener { setContentView(browserRoot) } })
+        header.addView(makeButton("‹", panelColor, textColor, 44).apply {
+            contentDescription = "Back to browser"
+            setOnClickListener { if (settingsOnlyMode) finish() else setContentView(browserRoot) }
+        })
         header.addView(TextView(this).apply { text = "  DEVELOPER CONSOLE"; textSize = 18f; setTextColor(textColor); typeface = android.graphics.Typeface.DEFAULT_BOLD }, LinearLayout.LayoutParams(0, -2, 1f))
         screen.addView(header)
         screen.addView(TextView(this).apply { text = "On-device diagnostic history · newest entries last · maximum 250 entries"; textSize = 12f; setTextColor(mutedColor); setPadding(0, dp(10), 0, dp(12)) })
@@ -1948,8 +1968,19 @@ browser = RustiteGeckoBrowserView(
                 Toast.makeText(this, if (task.isSuccessful) "Verification email sent." else task.exception?.localizedMessage ?: "Could not send verification email.", Toast.LENGTH_LONG).show()
             }
         }
+        syncNow.isEnabled = !settingsOnlyMode
+        syncNow.alpha = if (syncNow.isEnabled) 1f else 0.45f
         syncNow.setOnClickListener { showCloudSyncChoices() }
-        relaySend.setOnClickListener { restoreBrowserScreen(); sendCurrentPageToRelay() }
+        relaySend.isEnabled = relaySend.isEnabled && !settingsOnlyMode
+        relaySend.alpha = if (relaySend.isEnabled) 1f else 0.45f
+        relaySend.setOnClickListener {
+            if (settingsOnlyMode) {
+                Toast.makeText(this, "Open browser mode to send the current page.", Toast.LENGTH_SHORT).show()
+            } else {
+                restoreBrowserScreen()
+                sendCurrentPageToRelay()
+            }
+        }
         relayInbox.setOnClickListener { showRelayInbox() }
         signOut.setOnClickListener {
             cloudSyncEnabled = false
@@ -2407,7 +2438,7 @@ browser = RustiteGeckoBrowserView(
 
     private fun restoreBrowserScreen() {
         accountStatusRefresh = null
-        setContentView(browserRoot)
+        if (settingsOnlyMode) finish() else setContentView(browserRoot)
     }
 
 
@@ -3029,7 +3060,7 @@ browser = RustiteGeckoBrowserView(
             setBackgroundColor(backgroundColor)
         }
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        header.addView(makeButton("‹", panelColor, textColor, 44).apply { setOnClickListener { setContentView(browserRoot) } })
+        header.addView(makeButton("‹", panelColor, textColor, 44).apply { setOnClickListener { if (settingsOnlyMode) finish() else setContentView(browserRoot) } })
         header.addView(TextView(this).apply { text = "  SETTINGS"; textSize = 20f; setTextColor(textColor) })
         screen.addView(header)
         val scroll = ScrollView(this)
@@ -3051,7 +3082,14 @@ browser = RustiteGeckoBrowserView(
         content.addView(makeButton("Rustite account", panelColor, textColor, 50).apply { setOnClickListener { showAccountScreen() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         content.addView(makeButton("Check for updates", panelColor, textColor, 50).apply { setOnClickListener { checkForUpdates() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         content.addView(makeButton("Clear cached website files", panelColor, textColor, 50).apply {
-            setOnClickListener { browser.clearCache(); Toast.makeText(this@MainActivity, "Temporary web cache cleared.", Toast.LENGTH_SHORT).show() }
+            setOnClickListener {
+                if (::browser.isInitialized) {
+                    browser.clearCache()
+                    Toast.makeText(this@MainActivity, "Temporary web cache cleared.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "Open browser mode to clear the GeckoView cache.", Toast.LENGTH_SHORT).show()
+                }
+            }
         }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         content.addView(makeButton("Open Android Private DNS settings ↗", panelColor, textColor, 50).apply {
             setOnClickListener { openSecureDnsSettings() }
@@ -3062,7 +3100,10 @@ browser = RustiteGeckoBrowserView(
             row.addView(TextView(this@MainActivity).apply { text = label; textSize = 14f; setTextColor(textColor) }, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(android.widget.Switch(this@MainActivity).apply {
                 isChecked = prefs.getBoolean(key, true)
-                setOnCheckedChangeListener { _, _ -> prefs.edit().putBoolean(key, isChecked).apply(); applyToolbarVisibility() }
+                setOnCheckedChangeListener { _, _ ->
+                    prefs.edit().putBoolean(key, isChecked).apply()
+                    if (!settingsOnlyMode) applyToolbarVisibility()
+                }
             })
             content.addView(row, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(6) })
         }
@@ -3073,7 +3114,12 @@ browser = RustiteGeckoBrowserView(
         toolbarToggle("Site protection button", "toolbar_protection")
         toolbarToggle("Fullscreen button", "toolbar_fullscreen")
         heading("USER FEATURES")
-        content.addView(makeButton("Manage tab groups", panelColor, textColor, 50).apply { setOnClickListener { showTabGroups() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
+        content.addView(makeButton("Manage tab groups", panelColor, textColor, 50).apply {
+            setOnClickListener {
+                if (::browser.isInitialized) showTabGroups()
+                else Toast.makeText(this@MainActivity, "Open browser mode to manage tab groups.", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
         content.addView(makeButton("Accountmark · encrypted saved logins", panelColor, textColor, 50).apply { setOnClickListener { showAccountmarkManager() } }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
         note("Accountmark stores credentials encrypted with Android Keystore on this device. Saved logins are never included in cloud sync.")
                 heading("CUSTOMIZATION")
@@ -3146,17 +3192,26 @@ browser = RustiteGeckoBrowserView(
             })
             content.addView(row, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
         }
-        toggle("JavaScript", "javascript", true) { browser.setJavaScriptEnabledForAllTabs(it); browser.reload() }
-        toggle("Desktop site", "desktop", false) { browser.settings.desktopMode = it; browser.reload() }
-        toggle("Show side tabs", "tabs_visible", true) { tabsVisible = it; tabRail.visibility = if (it) View.VISIBLE else View.GONE }
+        toggle("JavaScript", "javascript", true) {
+            if (::browser.isInitialized) { browser.setJavaScriptEnabledForAllTabs(it); browser.reload() }
+        }
+        toggle("Desktop site", "desktop", false) {
+            if (::browser.isInitialized) { browser.settings.desktopMode = it; browser.reload() }
+        }
+        toggle("Show side tabs", "tabs_visible", true) {
+            tabsVisible = it
+            if (::tabRail.isInitialized) tabRail.visibility = if (it) View.VISIBLE else View.GONE
+        }
         heading("GESTURES")
         toggle("Pull down to refresh", "pull_refresh_enabled", true)
         note("Swipe down from the top of a webpage to reload it.")
         heading("PRIVACY & PERFORMANCE")
         toggle("Block ads & trackers", "ad_block_enabled", true) {
-            browser.setTrackingProtectionEnabledForAllTabs(it)
-            syncProtectionSettings()
-            browser.reload()
+            if (::browser.isInitialized) {
+                browser.setTrackingProtectionEnabledForAllTabs(it)
+                syncProtectionSettings()
+                browser.reload()
+            }
         }
         note("Filters requests to known ad and tracking domains. Site exceptions are available below.")
         val currentHost = try { Uri.parse(browser.url ?: "").host?.lowercase().orEmpty() } catch (_: Exception) { "" }
@@ -3175,13 +3230,21 @@ browser = RustiteGeckoBrowserView(
             })
             content.addView(exceptionRow, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(8) })
         }
-        toggle("Load images", "load_images", true) { browser.settings.loadsImagesAutomatically = it; browser.reload() }
+        toggle("Load images", "load_images", true) {
+            if (::browser.isInitialized) { browser.settings.loadsImagesAutomatically = it; browser.reload() }
+        }
         toggle("Block third-party cookies", "block_third_party_cookies", true) {
-            browser.settings.thirdPartyCookiesBlocked = it
-            browser.reload()
+            if (::browser.isInitialized) {
+                browser.settings.thirdPartyCookiesBlocked = it
+                browser.reload()
+            }
         }
         content.addView(makeButton("Clear browsing cookies", panelColor, textColor, 50).apply {
             setOnClickListener {
+                if (!::browser.isInitialized) {
+                    Toast.makeText(this@MainActivity, "Open browser mode to clear GeckoView cookies.", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
                 android.app.AlertDialog.Builder(this@MainActivity)
                     .setTitle("Clear browsing cookies?")
                     .setMessage("This may sign you out of websites. Rustite's saved passwords are not deleted.")
