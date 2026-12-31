@@ -830,6 +830,8 @@ class VoidActivity : ComponentActivity() {
             Toast.makeText(this, "Docker isolation is unavailable in the installed WebView provider.", Toast.LENGTH_LONG).show()
             return
         }
+        var pageProgress: ProgressBar? = null
+        var updateNavigationButtons: () -> Unit = {}
         val web = WebView(this).apply {
             if (dockerId != null) WebViewCompat.setProfile(this, dockerProfileName(dockerId))
             setBackgroundColor(Color.WHITE)
@@ -976,8 +978,10 @@ class VoidActivity : ComponentActivity() {
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    pageProgress.progress = newProgress
-                    pageProgress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                    pageProgress?.let { bar ->
+                        bar.progress = newProgress
+                        bar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                    }
                     super.onProgressChanged(view, newProgress)
                 }
 
@@ -1137,7 +1141,7 @@ class VoidActivity : ComponentActivity() {
         web.isFocusableInTouchMode = true
         webViews.add(web)
         cardWebViews[id] = web
-        val pageProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        pageProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = android.content.res.ColorStateList.valueOf(accent)
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(45, 45, 55))
@@ -1150,16 +1154,8 @@ class VoidActivity : ComponentActivity() {
             setPadding(dp(5), dp(3), dp(5), dp(3))
             setBackgroundColor(Color.rgb(21, 23, 31))
         }
-        lateinit var backButton: Button
-        lateinit var forwardButton: Button
-        fun updateNavigationButtons() {
-            if (::backButton.isInitialized) {
-                backButton.isEnabled = web.canGoBack()
-                backButton.alpha = if (backButton.isEnabled) 1f else .38f
-                forwardButton.isEnabled = web.canGoForward()
-                forwardButton.alpha = if (forwardButton.isEnabled) 1f else .38f
-            }
-        }
+        var backButton: Button? = null
+        var forwardButton: Button? = null
         backButton = toolButton("‹") { if (web.canGoBack()) web.goBack() }.apply {
             contentDescription = "Go back"
             isEnabled = false
@@ -1169,6 +1165,10 @@ class VoidActivity : ComponentActivity() {
             contentDescription = "Go forward"
             isEnabled = false
             alpha = .38f
+        }
+        updateNavigationButtons = {
+            backButton?.let { it.isEnabled = web.canGoBack(); it.alpha = if (it.isEnabled) 1f else .38f }
+            forwardButton?.let { it.isEnabled = web.canGoForward(); it.alpha = if (it.isEnabled) 1f else .38f }
         }
         navigationBar.addView(backButton, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
         navigationBar.addView(forwardButton, LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) })
