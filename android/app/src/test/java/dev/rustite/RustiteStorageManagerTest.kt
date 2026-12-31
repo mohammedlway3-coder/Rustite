@@ -6,6 +6,14 @@ import org.junit.Test
 
 class RustiteStorageManagerTest {
     @Test
+    fun formatsStorageMeasurementsAtUsefulBoundaries() {
+        assertEquals("0 B", RustiteStorageManager.formatBytes(0L))
+        assertEquals("1.0 KB", RustiteStorageManager.formatBytes(1024L))
+        assertEquals("1.0 MB", RustiteStorageManager.formatBytes(1024L * 1024L))
+        assertEquals("1.00 GB", RustiteStorageManager.formatBytes(1024L * 1024L * 1024L))
+    }
+
+    @Test
     fun usesSuccessfulNativeMeasurement() {
         var fallbackCalled = false
 
