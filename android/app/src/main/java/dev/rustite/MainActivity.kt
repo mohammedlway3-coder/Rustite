@@ -768,17 +768,11 @@ browser = RustiteGeckoBrowserView(
     }
 
     /**
-     * Persist only browser-owned tab metadata. A transient null/blank Gecko URL
-     * must never replace the last known tab URL with the home page.
-     *
-     * Lifecycle checkpoints use commit() so the latest user tab state reaches
-     * disk before Android can reclaim this process. Ordinary navigation updates
-     * stay asynchronous to avoid blocking the UI thread.
-     */
-    /**
-     * Navigation callbacks can fire several times during one page load. Coalesce
-     * their session writes so JSON/window snapshots and preference updates happen
-     * once after the UI settles instead of repeatedly on the main thread.
+     * Persist browser-owned tab metadata without allowing a transient null/blank
+     * Gecko URL to replace the last known tab URL. Navigation callbacks can fire
+     * several times during one page load, so coalesce their writes until the UI
+     * settles. Lifecycle checkpoints can still force a synchronous disk write
+     * before Android reclaims the process.
      */
     private fun saveBrowserSession(forceDisk: Boolean = false) {
         uiHandler.removeCallbacks(browserSessionSaveRunnable)
