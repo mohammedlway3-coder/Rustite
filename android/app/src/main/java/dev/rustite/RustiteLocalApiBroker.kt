@@ -25,6 +25,17 @@ internal class RustiteLocalApiBroker(
     )
 
     private val registrations = ConcurrentHashMap<String, Registration>()
+    private val hostHandlers = ConcurrentHashMap<String, Handler>()
+
+    /** Register a Rustite-owned host service, such as browser.open or component.list. */
+    fun registerHostService(service: String, handler: Handler) {
+        require(service in HOST_SERVICES) { "unsupported_host_service" }
+        hostHandlers[service] = handler
+    }
+
+    fun unregisterHostService(service: String) {
+        hostHandlers.remove(service)
+    }
 
     /** Register Rustite-owned handlers for a verified, installed component. */
     fun register(
@@ -74,8 +85,11 @@ internal class RustiteLocalApiBroker(
             val result = if (request.service == "component.call") {
                 routeComponentCall(componentId, request.params)
             } else {
-                val handler = registrations[componentId]?.handlers?.get(request.service)
-                    ?: return RustiteLocalApiProtocol.error(request.requestId, "service_unavailable", "This service is not registered")
+                val handler = if (request.service in HOST_SERVICES) {
+                    hostHandlers[request.service]
+                } else {
+                    registrations[componentId]?.handlers?.get(request.service)
+                } ?: return RustiteLocalApiProtocol.error(request.requestId, "service_unavailable", "This service is not registered")
                 handler.handle(componentId, request.params)
             }
             RustiteLocalApiProtocol.success(request.requestId, result)
@@ -97,6 +111,13 @@ internal class RustiteLocalApiBroker(
     }
 
     companion object {
+        private val HOST_SERVICES = setOf(
+            "browser.open",
+            "browser.context.read",
+            "component.list",
+            "file.share",
+            "device.info.read"
+        )
         private val COMPONENT_ID_PATTERN = Regex("^[a-z][a-z0-9]*(\\.[a-z0-9-]+){1,5}$")
         private val SERVICE_PATTERN = Regex("^[a-z][a-z0-9]*(\\.[a-z][a-z0-9-]*){0,5}$")
     }
