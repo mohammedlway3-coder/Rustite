@@ -8,6 +8,7 @@ import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderF
 class RustiteApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        RustiteLocalApiRuntime.configure(this)
         FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
             PlayIntegrityAppCheckProviderFactory.getInstance()
         )
