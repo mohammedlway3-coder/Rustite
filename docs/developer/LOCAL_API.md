@@ -52,3 +52,20 @@ The host API exposes component-specific operations rather than requiring extensi
 - `component.list`: discover installed Rustite components.
 
 Each operation is separately capability-gated. A grant does not authorize other services. File contents are not read by the broker, clipboard contents are never read, and the network API does not inspect traffic or destinations.
+
+## Rolling companion authentication (security design)
+
+The Local API must not use one identical secret or API key across every companion. A shared secret creates a single compromise point: extracting it from one app would impersonate every app.
+
+The intended design uses synchronized two-second time slots but unique, per-component credentials:
+
+- Each companion generates a P-256 signing key pair in Android Keystore. The private key is non-exportable and unique to that installation/component.
+- During explicit user approval, Rustite associates the companion's public key with the verified Binder UID, package name, signing-certificate digest, and component ID.
+- Each request includes the protocol version, component ID, service, request ID, current two-second time-slot counter, and a signature over the canonical request bytes.
+- Rustite verifies the signature with that component's registered public key, checks a narrow clock-skew allowance, and rejects reused request IDs/time-slot nonces.
+- A new time slot changes the signed request authenticator. The underlying private key never rotates or leaves Android Keystore.
+- Reinstall, signing-identity changes, revocation, or explicit reset invalidates the registration and requires approval again.
+
+The two-second value is an authentication freshness window, not an obscurity mechanism. It does not hide network metadata or make an exposed endpoint untrackable. Binder UID verification, signature-level Android permission, package/certificate validation, capability grants, and user approval remain mandatory.
+
+**Implementation status:** this is a security design, not yet an implemented wire-protocol change. The current Local API still uses Binder caller verification and Rustite-issued, component-scoped, in-memory bearer grants. Do not describe the rolling signature system as active until both Rustite and the companion SDK implement and pass replay, expiry, revocation, and cross-component isolation tests.
