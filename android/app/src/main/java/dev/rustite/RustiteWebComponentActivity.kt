@@ -2,6 +2,8 @@ package dev.rustite
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.net.Uri
 import android.os.Bundle
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -9,24 +11,32 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.File
 import java.io.ByteArrayInputStream
+import org.json.JSONObject
 
 /**
  * Rustite-owned HTML component host.
  *
- * It never resolves an HTML file through ACTION_VIEW or an external viewer.
- * Only a component already installed in Rustite's private extension directory
- * can be opened, and all document/network navigation is blocked.
+ * The extension runs only from Rustite's private installation directory.
+ * Network/document navigation is blocked. The JS bridge is main-frame only,
+ * origin checked, and grants only component.list for the current launch.
  */
 class RustiteWebComponentActivity : Activity() {
     private lateinit var webView: WebView
+    private var componentId: String = ""
+    private var sessionToken: String? = null
+    private var consentPending = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val componentId = intent.getStringExtra(EXTRA_COMPONENT_ID).orEmpty()
+        componentId = intent.getStringExtra(EXTRA_COMPONENT_ID).orEmpty()
         if (!componentId.matches(COMPONENT_ID)) {
             finishWithMessage("Invalid Rustite component identifier.")
             return
@@ -56,17 +66,26 @@ class RustiteWebComponentActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val uri = request.url
-                    if (uri.scheme == "https" && uri.host == ASSET_DOMAIN &&
-                        uri.path?.startsWith("/extensions/$componentId/") == true
-                    ) return loader.shouldInterceptRequest(uri)
+                    if (isAllowedExtensionUrl(uri)) return loader.shouldInterceptRequest(uri)
                     return blockedResponse()
                 }
 
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val uri = request.url
-                    return !(uri.scheme == "https" && uri.host == ASSET_DOMAIN &&
-                        uri.path?.startsWith("/extensions/$componentId/") == true)
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    !isAllowedExtensionUrl(request.url)
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (isAllowedExtensionUrl(Uri.parse(url))) injectBridgeShim()
                 }
+            }
+        }
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(
+                webView,
+                BRIDGE_OBJECT,
+                setOf("https://$ASSET_DOMAIN"),
+            ) { view, message, sourceOrigin, isMainFrame, replyProxy ->
+                handleBridgeMessage(view, message, sourceOrigin, isMainFrame, replyProxy)
             }
         }
 
@@ -85,6 +104,112 @@ class RustiteWebComponentActivity : Activity() {
         webView.loadUrl("https://$ASSET_DOMAIN/extensions/$componentId/index.html")
     }
 
+    private fun isAllowedExtensionUrl(uri: Uri): Boolean =
+        uri.scheme == "https" && uri.host == ASSET_DOMAIN &&
+            uri.path?.startsWith("/extensions/$componentId/") == true
+
+    private fun injectBridgeShim() {
+        val script = """
+            (() => {
+              if (window.Rustite) return;
+              let seq = 0;
+              const pending = new Map();
+              window.addEventListener('message', event => {
+                if (event.source !== window || typeof event.data !== 'string') return;
+                let response;
+                try { response = JSON.parse(event.data); } catch (_) { return; }
+                const item = pending.get(response.requestId);
+                if (!item) return;
+                pending.delete(response.requestId);
+                response.ok ? item.resolve(response.result) : item.reject(new Error(response.error?.code || 'request_failed'));
+              });
+              window.Rustite = Object.freeze({
+                protocol: 'rustite.local.v1',
+                request(service, params = {}) {
+                  const requestId = 'html-' + (++seq) + '-' + Date.now();
+                  return new Promise((resolve, reject) => {
+                    pending.set(requestId, {resolve, reject});
+                    window.RustiteBridge.postMessage(JSON.stringify({
+                      protocol: 'rustite.local.v1', requestId, service, params
+                    }));
+                    setTimeout(() => {
+                      const item = pending.get(requestId);
+                      if (item) { pending.delete(requestId); item.reject(new Error('request_timeout')); }
+                    }, 10000);
+                  });
+                }
+              });
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(script, null)
+    }
+
+    private fun handleBridgeMessage(
+        view: WebView,
+        message: String,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+        replyProxy: JavaScriptReplyProxy
+    ) {
+        if (!isMainFrame || sourceOrigin.scheme != "https" || sourceOrigin.host != ASSET_DOMAIN ||
+            !isAllowedExtensionUrl(Uri.parse(view.url ?: ""))
+        ) {
+            replyProxy.postMessage(errorResponse("unknown", "origin_denied"))
+            return
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            replyProxy.postMessage(errorResponse("unknown", "bridge_unavailable"))
+            return
+        }
+
+        val parsed = RustiteLocalApiProtocol.parse(message)
+        if (parsed.isFailure) {
+            replyProxy.postMessage(errorResponse("unknown", "invalid_request"))
+            return
+        }
+        val request = parsed.getOrThrow()
+        if (request.service != "component.list") {
+            replyProxy.postMessage(errorResponse(request.requestId, "permission_denied"))
+            return
+        }
+
+        val token = sessionToken
+        if (token != null) {
+            val response = RustiteLocalApiRuntime.broker.dispatch(componentId, token, message)
+            replyProxy.postMessage(response.toString())
+        } else if (!consentPending) {
+            consentPending = true
+            AlertDialog.Builder(this)
+                .setTitle("Rustite extension permission")
+                .setMessage("$componentId requests permission to view the list of components registered with Rustite. This access is limited to this launch.")
+                .setNegativeButton("Deny") { _, _ ->
+                    consentPending = false
+                    replyProxy.postMessage(errorResponse(request.requestId, "permission_denied"))
+                }
+                .setPositiveButton("Allow once") { _, _ ->
+                    consentPending = false
+                    sessionToken = RustiteLocalApiRuntime.sessions.issue(
+                        componentId,
+                        setOf("component.list")
+                    )
+                    val response = RustiteLocalApiRuntime.broker.dispatch(
+                        componentId, sessionToken!!, message
+                    )
+                    replyProxy.postMessage(response.toString())
+                }
+                .setOnCancelListener {
+                    consentPending = false
+                    replyProxy.postMessage(errorResponse(request.requestId, "permission_denied"))
+                }
+                .show()
+        } else {
+            replyProxy.postMessage(errorResponse(request.requestId, "approval_pending"))
+        }
+    }
+
+    private fun errorResponse(requestId: String, code: String): String =
+        RustiteLocalApiProtocol.error(requestId, code, "Rustite did not approve this request").toString()
+
     private fun finishWithMessage(message: String) {
         setContentView(TextView(this).apply {
             text = message
@@ -101,6 +226,8 @@ class RustiteWebComponentActivity : Activity() {
     )
 
     override fun onDestroy() {
+        sessionToken?.let { RustiteLocalApiRuntime.sessions.revoke(it) }
+        sessionToken = null
         if (::webView.isInitialized) {
             webView.stopLoading()
             webView.loadUrl("about:blank")
@@ -113,6 +240,7 @@ class RustiteWebComponentActivity : Activity() {
     companion object {
         const val EXTRA_COMPONENT_ID = "dev.rustite.extra.WEB_COMPONENT_ID"
         private const val ASSET_DOMAIN = "appassets.androidplatform.net"
+        private const val BRIDGE_OBJECT = "RustiteBridge"
         private val COMPONENT_ID = Regex("^[a-z][a-z0-9]*(\\.[a-z0-9-]+){1,5}$")
     }
 }

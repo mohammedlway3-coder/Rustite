@@ -27,7 +27,7 @@
                 android:resource="@xml/rustite_file_paths" />
         </provider>
         <activity android:name=".ComponentStoreActivity" android:exported="false" />
-        <activity android:name=".RustiteWebComponentActivity" android:exported="false" android:process=":extensions" />
+        <activity android:name=".RustiteWebComponentActivity" android:exported="false" />
         <activity android:name=".RustiteAuthenticatorActivity" android:exported="false" />
         <activity android:name=".RustiteSentinelActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="false" android:resizeableActivity="true" />
