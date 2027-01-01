@@ -1,149 +1,226 @@
 # Rustite
 
-**[Visit the Rustite project website](https://mohammedlway3-coder.github.io/Rustite/)** · [Features](https://mohammedlway3-coder.github.io/Rustite/features.html) · [Security](https://mohammedlway3-coder.github.io/Rustite/security.html) · [Downloads](https://mohammedlway3-coder.github.io/Rustite/downloads.html)
+**An Android browser with a second place to put the web.**
 
-**Rustite is an experimental Android browser with a second space called Void: a visual workspace for collecting websites, notes, and images.**
+[![Android](https://img.shields.io/badge/platform-Android%208.0%2B-3ddc84?logo=android&logoColor=white)](#getting-started)
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![Development](https://img.shields.io/badge/status-experimental-orange)](#project-status)
 
-This is an independent, actively developed project. It is built for Android phones and tablets, and feedback from browser developers and everyday users is very welcome. In particular, I want honest reports about rough edges, missing browser features, compatibility problems, and design decisions that do not make sense.
+Rustite brings a conventional browser and a spatial workspace into one Android app. Use regular tabs for everyday browsing, or move pages into **Void**, a board where websites, notes, and images can live side by side. Around those two surfaces is a growing ecosystem of account features, security diagnostics, an authenticator, and a verified component marketplace.
 
-> **Project status:** Experimental and under active development. Expect bugs and incomplete edges. Please back up important data before testing.
+> **Project status:** Rustite is independent, experimental software under active development. It is not a finished replacement for every browser workflow. Expect rough edges, changing features, and device-specific behavior. Back up important data before testing.
 
-## What is Rustite?
+## Start here
 
-Rustite has two connected experiences:
+- **[Download Rustite](https://github.com/mohammedlway3-coder/Rustite/releases)** · Android APK releases
+- **[Explore the source](https://github.com/mohammedlway3-coder/Rustite)** · Kotlin, Rust, issues, commits, and build workflows
+- **[Feature tour](https://mohammedlway3-coder.github.io/Rustite/features.html)** · What the app can do
+- **[Engineering notes](https://mohammedlway3-coder.github.io/Rustite/engineering.html)** · Architecture and storage boundaries
+- **[Security overview](https://mohammedlway3-coder.github.io/Rustite/security.html)** · Sentinel, local protections, and limitations
+- **[Roadmap](https://mohammedlway3-coder.github.io/Rustite/roadmap.html)** · Current direction, not delivery promises
+- **[Report a bug or suggest a feature](https://github.com/mohammedlway3-coder/Rustite/issues)**
 
-- **Browser:** a tabbed web browser powered by Mozilla GeckoView.
-- **Void:** a visual, card-based workspace. Website cards use Android WebView, while the main browser uses GeckoView.
+## The idea: browser + workspace
 
-## Rustite Marketplace
+### 1. Regular browser
 
-Rustite includes a verified component marketplace for independently published Android companion apps and future restricted web components. Components have their own publisher identity, version, compatibility requirements, and signed release metadata. Android apps are downloaded only after verification and are handed to Android's system installer for explicit approval.
+The main browser uses **Mozilla GeckoView**. It provides the familiar tab-based browsing experience, with features including:
 
-The marketplace catalog is maintained separately from the browser release. See [the marketplace publishing and security guide](docs/MARKETPLACE.md).
+- Tab groups, a searchable tab overview, and recently closed-tab restoration.
+- Multiple browser windows, split-screen browsing, and a floating pop-up browser.
+- Downloads, address/search navigation, and browser controls.
+- QR-code detection and authenticator provisioning support.
+- Rustite Relay, which can send a page link to the inbox shared by your own signed-in devices.
+- A Developer Console for inspecting local diagnostic events.
+- Browser-to-Void handoff: pin a page into the workspace without losing the regular browser flow.
 
-### Browser features
+### 2. Void workspace
 
-- Tabbed browsing, side-tab visibility controls, and recently closed-tab restoration.
-- Browser windows, split-screen browsing, and a floating pop-up browser.
-- Downloads.
-- Rustite Relay: send a page link to the inbox shared by your own signed-in devices, then open or remove it on another device.
-- Developer console and keyboard shortcuts.
-- Address/search navigation and the usual browser navigation controls.
-- Rust-backed native filesystem scanning and budget-aware cleanup for Rustite-owned temporary files.
-- Sentinel security diagnostics for package metadata, permissions, authenticator-vault readability, recent recorded errors, and storage health.
-- Built-in update delivery for supported device architectures.
+**Void** is a spatial board rather than another tab list. Arrange useful parts of the web and your own material in one workspace:
 
-### Void workspace
+- Live website cards, plus note and image cards.
+- Moveable and resizable cards, board navigation, zoom, and connected workspace items.
+- Docker containers that can group website cards into separate browsing profiles.
+- Searchable card finding and a fit-all-cards view.
+- Website-card Back, Forward, Reload, loading progress, and one-tap handoff to regular browser tabs.
+- Persistent workspace state and encrypted `.void` export/import, including workspace assets.
 
-Void is a board for arranging web content and personal workspace items:
+Void website cards use **Android System WebView**. They do not use the same engine or site-data store as regular GeckoView tabs.
 
-- Website cards.
-- Notes and image cards.
-- Docker containers that can group website cards into isolated browsing profiles.
-- Moveable/resizable cards and connections between workspace items.
-- Encrypted .void workspace export and import, including workspace assets.
+### Why two browser engines?
 
-The .void format is Rustite's own encrypted workspace format. Keep a separate backup of anything important while the feature is evolving.
+Rustite deliberately uses different Android web runtimes for different surfaces:
 
-## Download
+| Surface | Engine | What that means |
+| --- | --- | --- |
+| Regular browser tabs | Mozilla GeckoView | Main browser engine and tab experience |
+| Void website cards | Android System WebView | Embedded website cards, with provider-dependent behavior |
 
-**[Get Rustite from GitHub Releases](https://github.com/mohammedlway3-coder/Rustite/releases)**
+A website may work in one surface and behave differently in the other. When reporting a browser issue, say whether it happened in a **regular tab**, a **Void website card**, or both. This one detail can save a lot of debugging time.
 
-Rustite is distributed as Android APKs. Releases may contain separate APKs for these CPU architectures:
+## The Rustite ecosystem
 
-| APK architecture | Typical device |
-| --- | --- |
-| arm64-v8a | Most modern Android phones and tablets |
-| armeabi-v7a | Older 32-bit ARM devices |
-| x86 | Some older x86 Android devices/emulators |
-| x86_64 | 64-bit x86 Android emulators/devices |
+Rustite is being developed as more than a single browser screen. Its surrounding systems have distinct jobs and trust boundaries.
 
-Choose the APK matching your device's ABI. If you are unsure which one your device needs, check its system information before installing. Do not install an APK just because its filename looks familiar.
+### Rustite account and cloud services
+
+Rustite uses Firebase Authentication for account identity and Cloud Firestore for supported account-linked cloud features and sync. **Relay** uses the account inbox to move page links between Rustite devices signed in to the same account. It is not currently a public, user-to-user messaging service, and it does not transmit a full webpage.
+
+Cloud features require network access and a signed-in account. Do not assume that every local browser profile, cookie, password, or piece of workspace data is uploaded or synchronized. Check the feature's own description and the app's current settings.
+
+### Authenticator
+
+The built-in authenticator supports time-based one-time passwords (TOTP), including supported provisioning QR codes and manual setup. Its local vault uses Android Keystore-backed encryption. Authenticator setup QR codes and secret keys are credentials: never share them in screenshots, issues, or messages.
+
+### Sentinel and Rustite Fortress
+
+**Sentinel** provides local, read-only security and health diagnostics. Its checks include selected package identity and signer metadata, security flags, permissions, authenticator-vault readability, recent Rustite errors, and storage health. It reports coverage limits rather than claiming that a clean scan proves a device is safe.
+
+**Rustite Fortress** is the broader reliability and security workstream: improving diagnostics, storage accounting, crash visibility, and safe recovery. It is a development direction, not a claim that Rustite can detect every malicious app or compromise.
+
+### Rustite Marketplace and Rustite-Modules
+
+The in-app Marketplace discovers independently published Android companion components from the separate **[Rustite-Modules repository](https://github.com/mohammedlway3-coder/Rustite-Modules)**.
+
+The publishing pipeline is designed around review and verifiable provenance:
+
+1. A publisher contributes a module manifest and versioned artifact.
+2. Automated checks validate the submission's structure and artifact hash.
+3. A maintainer reviews and accepts the change.
+4. A maintainer-controlled workflow signs the accepted metadata and rebuilds the catalog.
+5. Rustite verifies the signed catalog and module metadata before offering the artifact.
+6. Android's own installer handles APK installation and asks the user for approval.
+
+Signatures and hashes help establish provenance and file integrity. They do **not** prove that a component is harmless. Third-party modules are independently created software and should be reviewed before installation. Web components may appear in metadata, but they do not currently run in a restricted execution environment.
+
+Read the [Marketplace publishing and security guide](docs/MARKETPLACE.md).
+
+### Developer tools and Root Mode
+
+Rustite includes a local Developer Console and a gated Developer category with advanced diagnostics and a **Root Mode control centre**.
+
+Here, “Root Mode” means deeper administration of Rustite and its supported components. It does **not** grant Android root access, escape Android's application sandbox, or bypass operating-system permissions. Operations that need Android-level authority still rely on Android's own system interfaces and permission model. Some views are diagnostic or read-only; available controls depend on the component and Android version.
+
+Developer features can affect app stability or data. Read the in-app terms and warnings before enabling them.
+
+## Getting started
 
 ### Requirements
 
 - Android 8.0 (API 26) or newer.
 - Internet access for normal browsing and online features.
-- A verified Rustite email account and Firestore access for cloud sync and Rustite Relay. Relay currently sends links between devices signed in to the same account; it does not send pages to other users.
+- A matching APK for your device's CPU architecture.
+- A Rustite account for account-linked cloud features such as Relay.
 
-Rustite is not currently documented as a Google Play release. Install APKs only if you are comfortable testing software from GitHub Releases, and review Android's install confirmation before proceeding.
+### Install
 
-## Feedback wanted
+1. Open [GitHub Releases](https://github.com/mohammedlway3-coder/Rustite/releases).
+2. Choose the latest release and the APK matching your device ABI.
+3. Review the release notes and install the APK through Android.
+4. Launch Rustite and explore the browser and Void workspace.
 
-This project needs real-world testing and informed criticism. If you are a browser engineer, Android developer, security-minded tester, or simply someone who uses browsers heavily, I would value your review.
+| APK architecture | Typical device |
+| --- | --- |
+| `arm64-v8a` | Most modern Android phones and tablets |
+| `armeabi-v7a` | Older 32-bit ARM devices |
+| `x86` | Some older x86 Android devices or emulators |
+| `x86_64` | 64-bit x86 Android emulators or devices |
 
-Useful things to test and report:
+If you are unsure which architecture your device uses, check its system information rather than guessing. Rustite is distributed through GitHub Releases and is not currently documented as a Google Play release. Only install builds you are comfortable testing.
 
-1. **Compatibility:** sites that fail, render incorrectly, or behave differently from other Android browsers.
-2. **Tabs and sessions:** tab restoration, multiple windows, split-screen, and background/foreground behavior.
-3. **Downloads:** file types, interrupted downloads, and where files are saved.
-4. **Media and permissions:** camera, microphone, playback, and permission prompts.
-5. **Void:** website cards, Docker/profile behavior, card gestures, workspace persistence, and .void export/import.
-6. **Performance:** startup, memory use, battery use, scrolling, and behavior on lower-end devices.
-7. **Security and privacy:** anything that looks unsafe, confusing, or inconsistent with expected browser behavior.
+## What feedback is useful?
 
-### How to report a useful bug
+Rustite needs real-world testing, especially from people who know Android, browser engines, security, and accessibility. Specific criticism is welcome. The goal is to find what breaks and improve it, not to pretend every feature is finished.
 
-Please open a [GitHub Issue](https://github.com/mohammedlway3-coder/Rustite/issues) and include as much of the following as you can. You do not need to know which browser engine is responsible.
+Good areas to investigate:
 
-- **Rustite version/build number:**
-- **Android version:**
-- **Device model:**
-- **Where did it happen?** Regular browser tab / Void website card / Both / Not sure
-- **Website or page:** Include the URL if it is safe to share.
-- **What were you trying to do?**
-- **Steps to reproduce:** List the actions that lead to the problem.
-- **Expected result:** What did you think would happen?
-- **Actual result:** What happened instead?
-- **If it involved signing in:** Where did you start the sign-in flow, and where did you end up afterward? For example, did it return to the original page, open another page, show an error, or fail to return to the app?
-- **Frequency:** Every time / Sometimes / Happened once
-- **Evidence:** Screenshot, screen recording, or relevant error message, if available.
+- **Web compatibility:** pages that fail, render incorrectly, or behave differently across browser engines.
+- **Tabs and sessions:** restoration, groups, multiple windows, split-screen, and lifecycle behavior.
+- **Void:** website cards, profiles/containers, gestures, workspace persistence, and encrypted export/import.
+- **Authentication:** sign-in flows, account continuity, and Relay between the same account's devices.
+- **Downloads and media:** file handling, interrupted downloads, playback, camera/microphone prompts, and permissions.
+- **Performance:** startup, memory use, battery use, scrolling, and lower-end devices.
+- **Security:** permission boundaries, module verification, storage handling, and unexpected data exposure.
+- **Usability:** confusing controls, accessibility gaps, and workflows that take too many steps.
 
-If you know which engine was involved, you can mention it, but please do not spend time trying to identify it. The location (regular tab or Void card) is the useful detail.
+### Bug report checklist
 
-**Privacy:** Never post passwords, authentication tokens, session cookies, private browsing data, or personal information. Redact sensitive details from screenshots and recordings. For security-sensitive findings, avoid publishing exploit details in a public issue; contact the maintainer privately through GitHub first.
+Open a [GitHub Issue](https://github.com/mohammedlway3-coder/Rustite/issues) and include what you can:
 
-Blunt technical feedback is welcome. Specific, reproducible criticism is much more useful than a general “it is broken”.
+- Rustite version/build number.
+- Android version and device model.
+- **Where it happened:** regular browser tab / Void website card / settings / authenticator / Marketplace / other.
+- Website or page, if safe to share.
+- What you were trying to do.
+- Short, repeatable steps.
+- Expected result and actual result.
+- Whether it happens every time or intermittently.
+- Sanitized screenshots or error messages, if useful.
 
-## Building from source
-
-The Android project is in android/.
-
-### Requirements
-
-- JDK 17.
-- Android SDK with the platform/build tools required by the project.
-- Gradle 9.6.0 (the version used by Android CI).
-
-Build a debug APK from the Android project:
-
-    gradle :app:assembleDebug
-
-The output is:
-
-    android/app/build/outputs/apk/debug/app-debug.apk
-
-Release builds use signing credentials supplied through the release build environment. Do not put signing keys or passwords in source control.
+Never post passwords, authentication tokens, session cookies, authenticator secrets, private browsing data, or personal information. For security-sensitive findings, use the private reporting route described in [SECURITY.md](SECURITY.md), rather than publishing exploit details in a public issue.
 
 ## Technology
 
-- Kotlin for the Android application.
-- Mozilla GeckoView for the main browser engine.
-- Android WebView for Void website cards.
-- A small Rust native component for selected platform work.
-- AndroidX libraries and Firebase services used by app features.
+| Layer | Technology | Responsibility |
+| --- | --- | --- |
+| Android application | Kotlin | UI, lifecycle, app integration, and feature orchestration |
+| Main browser engine | Mozilla GeckoView | Regular browser tabs |
+| Void website runtime | Android System WebView | Embedded website cards |
+| Native component | Rust + JNI | Selected native/platform operations |
+| Account services | Firebase Authentication + Cloud Firestore | Identity and supported cloud features |
+| Marketplace trust | Ed25519 signatures + SHA-256 verification | Authenticating catalog/metadata and checking artifact integrity |
+| Android packaging | Gradle + GitHub Actions | Build, validation, and release automation |
+
+Rust is used where native functionality is appropriate. The project is not claiming that every operation is Rust-powered; performance work should be guided by measurement rather than language fashion.
+
+## Build from source
+
+The Android project lives in `android/`.
+
+Requirements:
+
+- JDK 17.
+- Android SDK and the platform/build tools required by the project.
+- Gradle 9.6.0, as used by Android CI.
+
+Build a debug APK from the repository root:
+
+```bash
+gradle :app:assembleDebug
+```
+
+Expected output:
+
+```text
+android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Release builds require signing credentials supplied by the release environment. Never commit signing keys, passwords, Firebase service credentials, or other secrets to source control.
+
+## Project status and direction
+
+Current development themes include:
+
+- **Browser reliability:** session persistence, engine lifecycle, updater behavior, and clear GeckoView/WebView boundaries.
+- **Rustite Fortress:** better local diagnostics, storage accounting, crash visibility, and safe recovery.
+- **Marketplace maturity:** clearer component inventory, verification visibility, and safer user-controlled management.
+- **Account usefulness:** practical continuity features built around supported cloud sync.
+- **Rust performance:** move suitable operations into Rust when profiling shows a measurable benefit.
+- **Better documentation:** make features, limitations, architecture, and contribution paths easy to understand.
+
+The [public roadmap](https://mohammedlway3-coder.github.io/Rustite/roadmap.html) describes direction, not guaranteed delivery dates. The repository's current code, release notes, and issue tracker are the source of truth for what is actually shipped.
 
 ## Project links
 
-- [Rustite public website](https://mohammedlway3-coder.github.io/Rustite/)
-- [Security and Sentinel overview](https://mohammedlway3-coder.github.io/Rustite/security.html)
-- [Engineering and storage architecture](https://mohammedlway3-coder.github.io/Rustite/engineering.html)
-
-- [Source code](https://github.com/mohammedlway3-coder/Rustite)
-- [Releases](https://github.com/mohammedlway3-coder/Rustite/releases)
-- [Bug reports and feature requests](https://github.com/mohammedlway3-coder/Rustite/issues)
-- [Pull requests](https://github.com/mohammedlway3-coder/Rustite/pulls)
+- [Rustite project website](https://mohammedlway3-coder.github.io/Rustite/)
+- [Rustite-Modules ecosystem repository](https://github.com/mohammedlway3-coder/Rustite-Modules)
+- [All releases](https://github.com/mohammedlway3-coder/Rustite/releases)
+- [Issues and feature requests](https://github.com/mohammedlway3-coder/Rustite/issues)
+- [Discussions](https://github.com/mohammedlway3-coder/Rustite/discussions)
+- [Build history](https://github.com/mohammedlway3-coder/Rustite/actions)
+- [Security policy](SECURITY.md)
+- [License](LICENSE)
 
 ---
 
-Rustite is a work in progress. The goal of sharing it is to learn what breaks, what feels awkward, and what deserves to be built next.
+Rustite is built in the open. Try it, inspect it, question its design, and tell us where it falls short. A reproducible bug report or a thoughtful technical critique is a contribution.
