@@ -95,4 +95,40 @@ class RustiteLocalApiBrokerTest {
             assertEquals("handler_service_mismatch", expected.message)
         }
     }
+    @Test
+    fun hostServicesAreHandledByRustiteRatherThanComponentHandlers() {
+        val sessions = RustiteLocalApiSessions()
+        val broker = RustiteLocalApiBroker(sessions)
+        broker.registerHostService("browser.open") { caller, params ->
+            JSONObject()
+                .put("openedBy", caller)
+                .put("url", params.getString("url"))
+        }
+        val token = sessions.issue("dev.rustite.extension", setOf("browser.open"))
+        val params = JSONObject()
+            .put("url", "https://example.org/")
+            .put("destination", "tab")
+
+        val response = broker.dispatch(
+            "dev.rustite.extension",
+            token,
+            request("browser.open", params)
+        )
+        assertTrue(response.getBoolean("ok"))
+        assertEquals(
+            "dev.rustite.extension",
+            response.getJSONObject("result").getString("openedBy")
+        )
+        assertEquals(
+            "https://example.org/",
+            response.getJSONObject("result").getString("url")
+        )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun arbitraryHostServicesCannotBeRegistered() {
+        RustiteLocalApiBroker(RustiteLocalApiSessions())
+            .registerHostService("filesystem.root") { _, _ -> JSONObject() }
+    }
+
 }
