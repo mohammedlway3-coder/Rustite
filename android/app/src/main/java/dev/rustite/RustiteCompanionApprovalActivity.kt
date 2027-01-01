@@ -13,16 +13,17 @@ class RustiteCompanionApprovalActivity : Activity() {
         val uid = intent.getIntExtra(EXTRA_UID, -1)
         val pkg = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
         val id = intent.getStringExtra(EXTRA_COMPONENT).orEmpty()
+        val service = intent.getStringExtra(EXTRA_SERVICE).orEmpty()
         val packages = packageManager.getPackagesForUid(uid)?.toSet().orEmpty()
         val digest = certificateDigest(packageName)
-        if (uid < 0 || pkg !in packages || digest == null ||
+        if (uid < 0 || pkg !in packages || service !in setOf("component.list", "browser.open") || digest == null ||
             !RustiteCallerIdentity.verify(this, uid, pkg, digest) ||
             RustiteCompanionRegistry.componentId(pkg) != id) { finish(); return }
         AlertDialog.Builder(this)
             .setTitle("Allow Rustite companion?")
-            .setMessage("$pkg requests access to the list of components registered with Rustite. This temporary grant is limited to that read-only capability.")
+            .setMessage("$pkg requests the ${service} capability. component.list is read-only; browser.open can open an HTTP or HTTPS URL in Rustite. This temporary grant is limited to the requested capability.")
             .setNegativeButton("Deny") { _, _ -> RustiteCompanionGrants.revoke("$uid:$pkg"); finish() }
-            .setPositiveButton("Allow once") { _, _ -> RustiteCompanionGrants.approve("$uid:$pkg", id); finish() }
+            .setPositiveButton("Allow once") { _, _ -> RustiteCompanionGrants.approve("$uid:$pkg", id, service); finish() }
             .setOnCancelListener { finish() }
             .show()
     }
@@ -41,5 +42,6 @@ class RustiteCompanionApprovalActivity : Activity() {
         const val EXTRA_UID = "dev.rustite.extra.CALLER_UID"
         const val EXTRA_PACKAGE = "dev.rustite.extra.CALLER_PACKAGE"
         const val EXTRA_COMPONENT = "dev.rustite.extra.COMPONENT_ID"
+        const val EXTRA_SERVICE = "dev.rustite.extra.SERVICE"
     }
 }
