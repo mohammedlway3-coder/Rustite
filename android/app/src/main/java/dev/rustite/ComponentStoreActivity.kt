@@ -380,7 +380,14 @@ class ComponentStoreActivity : ComponentActivity() {
             })
 
             if (component.componentType == "web_component") {
-                card.addView(infoText("This web component is listed and verified. Its restricted hosting runtime is not enabled in this Store build."))
+                val installed = webComponentInstalled(component.id)
+                if (installed) {
+                    addAction(card, "Open in Rustite") { openWebComponent(component.id) }
+                    addAction(card, "Reinstall extension") { installWebComponent(component) }
+                } else {
+                    addAction(card, "Install in Rustite") { installWebComponent(component) }
+                }
+                card.addView(infoText("Runs only inside Rustite's isolated extension host. It is not handed to Chrome or an external HTML viewer."))
             } else {
                 val installed = installedComponent(component.packageName)
                 when {
@@ -395,6 +402,95 @@ class ComponentStoreActivity : ComponentActivity() {
             body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         }
         status.text = "Catalog verified · ${components.size} component(s)"
+    }
+
+    private fun webComponentInstalled(componentId: String): Boolean {
+        if (!componentId.matches(Regex("^[a-z][a-z0-9]*(\\.[a-z0-9-]+){1,5}$"))) return false
+        val root = File(filesDir, "rustite-extensions/$componentId").canonicalFile
+        val entry = File(root, "index.html").canonicalFile
+        return entry.isFile && entry.toPath().startsWith(root.toPath())
+    }
+
+    private fun openWebComponent(componentId: String) {
+        if (!webComponentInstalled(componentId)) {
+            status.text = "Extension is not installed."
+            return
+        }
+        startActivity(Intent(this, RustiteWebComponentActivity::class.java)
+            .putExtra(RustiteWebComponentActivity.EXTRA_COMPONENT_ID, componentId))
+    }
+
+    private fun installWebComponent(component: VerifiedComponent) {
+        if (busy) return
+        busy = true
+        status.text = "Downloading and verifying Rustite extension…"
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { downloadAndExtractWebComponent(component) }
+            }
+            busy = false
+            result.onSuccess {
+                status.text = "Extension installed inside Rustite."
+                renderCatalog()
+                openWebComponent(component.id)
+            }.onFailure {
+                status.text = "Extension installation failed: ${it.message ?: "verification error"}"
+            }
+        }
+    }
+
+    private fun downloadAndExtractWebComponent(component: VerifiedComponent) {
+        val bytes = httpsGet(component.artifactUrl, MAX_ARTIFACT_BYTES)
+        require(bytes.size.toLong() == component.artifactSize) { "Extension archive size mismatch" }
+        require(sha256(bytes) == component.artifactSha256) { "Extension archive checksum mismatch" }
+        val parent = File(filesDir, "rustite-extensions").apply { mkdirs() }.canonicalFile
+        val staging = File(parent, ".install-${component.id.replace('.', '_')}-${System.nanoTime()}").canonicalFile
+        require(staging.toPath().startsWith(parent.toPath())) { "Invalid extension staging path" }
+        staging.mkdirs()
+        var total = 0L
+        var count = 0
+        try {
+            java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
+                while (true) {
+                    val item = zip.nextEntry ?: break
+                    count++
+                    require(count <= MAX_WEB_ENTRIES) { "Extension contains too many files" }
+                    val name = item.name
+                    require(name.isNotBlank() && !name.startsWith("/") && !name.startsWith("\\\\") &&
+                        !name.split('/').any { it == ".." || it.isBlank() }) { "Unsafe extension archive path" }
+                    val output = File(staging, name).canonicalFile
+                    require(output.toPath().startsWith(staging.toPath())) { "Extension archive path escaped its directory" }
+                    if (item.isDirectory) output.mkdirs() else {
+                        output.parentFile?.mkdirs()
+                        output.outputStream().buffered().use { stream ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val read = zip.read(buffer)
+                                if (read < 0) break
+                                total += read
+                                require(total <= MAX_WEB_UNPACKED_BYTES) { "Unpacked extension exceeds size limit" }
+                                stream.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                    zip.closeEntry()
+                }
+            }
+            require(File(staging, "index.html").isFile) { "Extension archive must contain index.html at its root" }
+            val destination = File(parent, component.id).canonicalFile
+            require(destination.toPath().startsWith(parent.toPath())) { "Invalid extension destination" }
+            val previous = File(parent, ".previous-${component.id.replace('.', '_')}")
+            if (previous.exists()) previous.deleteRecursively()
+            if (destination.exists()) require(destination.renameTo(previous)) { "Could not stage existing extension" }
+            if (!staging.renameTo(destination)) {
+                if (previous.exists()) previous.renameTo(destination)
+                error("Could not activate installed extension")
+            }
+            previous.deleteRecursively()
+        } catch (error: Exception) {
+            staging.deleteRecursively()
+            throw error
+        }
     }
 
     private fun downloadAndInstall(component: VerifiedComponent) {
@@ -896,6 +992,8 @@ By continuing, you confirm that you have reached the end of these terms and unde
         private const val PINNED_PUBLIC_KEY = "MCowBQYDK2VwAyEAzSPRd1TMs62NQFvv4ah5tvBZirVhQLdqewDHMlT8rQo="
         private const val CATALOG_URL = "https://raw.githubusercontent.com/mohammedlway3-coder/Rustite-Modules/main/index.json"
         private const val MAX_METADATA_BYTES = 256L * 1024L
+        private const val MAX_WEB_ENTRIES = 120
+        private const val MAX_WEB_UNPACKED_BYTES = 20L * 1024L * 1024L
         private const val MAX_ARTIFACT_BYTES = 120L * 1024L * 1024L
         private const val MAX_REDIRECTS = 5
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
