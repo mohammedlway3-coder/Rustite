@@ -456,8 +456,13 @@ class ComponentStoreActivity : ComponentActivity() {
                     count++
                     require(count <= MAX_WEB_ENTRIES) { "Extension contains too many files" }
                     val name = item.name
+                    val pathParts = name.split('/').let { parts ->
+                        if (parts.lastOrNull().isNullOrEmpty()) parts.dropLast(1) else parts
+                    }
                     require(name.isNotBlank() && !name.startsWith("/") && !name.startsWith("\\\\") &&
-                        !name.split('/').any { it == ".." || it.isBlank() }) { "Unsafe extension archive path" }
+                        pathParts.isNotEmpty() && pathParts.none { it == ".." || it.isBlank() }) {
+                        "Unsafe extension archive path"
+                    }
                     val output = File(staging, name).canonicalFile
                     require(output.toPath().startsWith(staging.toPath())) { "Extension archive path escaped its directory" }
                     if (item.isDirectory) output.mkdirs() else {
