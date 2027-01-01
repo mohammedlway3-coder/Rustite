@@ -53,19 +53,22 @@ The host API exposes component-specific operations rather than requiring extensi
 
 Each operation is separately capability-gated. A grant does not authorize other services. File contents are not read by the broker, clipboard contents are never read, and the network API does not inspect traffic or destinations.
 
-## Rolling companion authentication (security design)
+## Rolling companion authentication
 
-The Local API must not use one identical secret or API key across every companion. A shared secret creates a single compromise point: extracting it from one app would impersonate every app.
+Companion requests now use unique per-installation P-256 signing keys, not a shared API secret:
 
-The intended design uses synchronized two-second time slots but unique, per-component credentials:
+- Each companion generates a P-256 key pair in Android Keystore. Its private key is non-exportable and remains on that installation.
+- During explicit Rustite approval, the companion's public key is registered against the verified Binder UID/package and fixed component ID.
+- Each request signs the protocol, component ID, request ID, service, serialized parameters, and current two-second time-slot counter using ECDSA with SHA-256.
+- Rustite checks the registered public key, verifies the signature, accepts only the current or immediately adjacent two-second slot, and rejects reused request IDs.
+- Replay identifiers are retained in a bounded, time-limited local cache across Rustite process restarts.
+- A changed key requires explicit approval again. The existing capability grant and Binder identity checks remain in force.
 
-- Each companion generates a P-256 signing key pair in Android Keystore. The private key is non-exportable and unique to that installation/component.
-- During explicit user approval, Rustite associates the companion's public key with the verified Binder UID, package name, signing-certificate digest, and component ID.
-- Each request includes the protocol version, component ID, service, request ID, current two-second time-slot counter, and a signature over the canonical request bytes.
-- Rustite verifies the signature with that component's registered public key, checks a narrow clock-skew allowance, and rejects reused request IDs/time-slot nonces.
-- A new time slot changes the signed request authenticator. The underlying private key never rotates or leaves Android Keystore.
-- Reinstall, signing-identity changes, revocation, or explicit reset invalidates the registration and requires approval again.
+The two-second slot is a freshness window, not an obscurity mechanism. It does not hide traffic metadata or make an endpoint untrackable. The underlying private key does not rotate every two seconds; the request signature does. A shared identical secret across companions is deliberately not used.
 
-The two-second value is an authentication freshness window, not an obscurity mechanism. It does not hide network metadata or make an exposed endpoint untrackable. Binder UID verification, signature-level Android permission, package/certificate validation, capability grants, and user approval remain mandatory.
+The signing proof is an additional layer, not a replacement for Android's signature-level permission, Binder UID verification, package/certificate checks, per-capability user approval, or short-lived capability grants.
 
-**Implementation status:** this is a security design, not yet an implemented wire-protocol change. The current Local API still uses Binder caller verification and Rustite-issued, component-scoped, in-memory bearer grants. Do not describe the rolling signature system as active until both Rustite and the companion SDK implement and pass replay, expiry, revocation, and cross-component isolation tests.
+
+## Sentinel companion ping
+
+The five first-party Android companions include a small Local API-independent Sentinel responder. Sentinel checks the installed package signer against Rustite, sends an explicit ordered broadcast protected by the signature-level Local API permission, and includes a fresh random challenge. The companion response must echo the exact nonce and expected package/component identity with the supported protocol marker. Only a valid response permits Sentinel's follow-up Android package checks. Missing, unresponsive, mismatched, or malformed responses are reported and skipped, never counted as clean. This is a liveness and identity check, not proof that the module is harmless.
