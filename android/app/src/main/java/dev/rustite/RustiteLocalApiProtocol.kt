@@ -62,6 +62,8 @@ internal object RustiteLocalApiProtocol {
         "component.call" -> "component.call"
         "file.share" -> "file.share"
         "device.info.read" -> "device.info.read"
+        "network.status.read" -> "network.status.read"
+        "clipboard.write" -> "clipboard.write"
         else -> null
     }
 
@@ -71,7 +73,9 @@ internal object RustiteLocalApiProtocol {
         "component.list",
         "component.call",
         "file.share",
-        "device.info.read"
+        "device.info.read",
+        "network.status.read",
+        "clipboard.write"
     )
 
     private fun validateParams(service: String, params: JSONObject) {
@@ -104,7 +108,12 @@ internal object RustiteLocalApiProtocol {
                 val uri = params.optString("contentUri")
                 require(uri.startsWith("content://") && uri.length <= 2048) { "invalid_content_uri" }
             }
-            "browser.context.read", "component.list", "device.info.read" -> Unit
+            "browser.context.read", "component.list", "device.info.read", "network.status.read" -> Unit
+            "clipboard.write" -> {
+                val text = params.optString("text")
+                require(text.length <= 16 * 1024) { "clipboard_text_too_large" }
+                require(text.isNotEmpty()) { "clipboard_text_empty" }
+            }
         }
     }
 }
