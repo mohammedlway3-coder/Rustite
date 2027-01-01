@@ -103,7 +103,9 @@ internal class RustiteLocalApiSessions(
             "component.list",
             "component.call",
             "file.share",
-            "device.info.read"
+            "device.info.read",
+            "network.status.read",
+            "clipboard.write"
         )
     }
 }
