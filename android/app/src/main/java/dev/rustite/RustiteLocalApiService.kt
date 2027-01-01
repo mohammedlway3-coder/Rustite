@@ -39,13 +39,30 @@ class RustiteLocalApiService : Service() {
         val service = request.optString("service")
         if (service !in setOf("component.list", "browser.open", "file.share", "device.info.read", "network.status.read", "clipboard.write")) return error(id, "service_not_enabled")
         val key = "$uid:$packageName"
+        val auth = request.optJSONObject("auth") ?: return error(id, "missing_request_proof")
+        val publicKey = auth.optString("publicKey")
+        val registeredKey = RustiteCompanionAuthentication.registeredKey(this, key)
+        if (registeredKey == null || registeredKey != publicKey) {
+            startActivity(Intent(this, RustiteCompanionApprovalActivity::class.java)
+                .putExtra(RustiteCompanionApprovalActivity.EXTRA_UID, uid)
+                .putExtra(RustiteCompanionApprovalActivity.EXTRA_PACKAGE, packageName)
+                .putExtra(RustiteCompanionApprovalActivity.EXTRA_COMPONENT, componentId)
+                .putExtra(RustiteCompanionApprovalActivity.EXTRA_SERVICE, service)
+                .putExtra(RustiteCompanionApprovalActivity.EXTRA_PUBLIC_KEY, publicKey)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            return error(id, "approval_required")
+        }
+        if (!RustiteCompanionAuthentication.verify(this, key, componentId, request))
+            return error(id, "request_proof_invalid_or_replayed")
+
         val token = RustiteCompanionGrants.token(key)
         if (token == null || RustiteLocalApiRuntime.sessions.authorize(token, componentId, service) == null) {
             startActivity(Intent(this, RustiteCompanionApprovalActivity::class.java)
                 .putExtra(RustiteCompanionApprovalActivity.EXTRA_UID, uid)
                 .putExtra(RustiteCompanionApprovalActivity.EXTRA_PACKAGE, packageName)
-                 .putExtra(RustiteCompanionApprovalActivity.EXTRA_COMPONENT, componentId)
+                .putExtra(RustiteCompanionApprovalActivity.EXTRA_COMPONENT, componentId)
                 .putExtra(RustiteCompanionApprovalActivity.EXTRA_SERVICE, service)
+                .putExtra(RustiteCompanionApprovalActivity.EXTRA_PUBLIC_KEY, publicKey)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             return error(id, "approval_required")
         }
