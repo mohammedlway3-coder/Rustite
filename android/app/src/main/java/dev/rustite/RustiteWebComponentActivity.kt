@@ -30,6 +30,7 @@ class RustiteWebComponentActivity : Activity() {
     private lateinit var webView: WebView
     private var componentId: String = ""
     private var sessionToken: String? = null
+    private val grantedCapabilities = mutableSetOf<String>()
     private var consentPending = false
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -167,29 +168,36 @@ class RustiteWebComponentActivity : Activity() {
             return
         }
         val request = parsed.getOrThrow()
-        if (request.service != "component.list") {
+        if (request.service !in setOf("component.list", "browser.open")) {
             replyProxy.postMessage(errorResponse(request.requestId, "permission_denied"))
             return
         }
 
         val token = sessionToken
-        if (token != null) {
+        if (token != null && RustiteLocalApiRuntime.sessions.authorize(token, componentId, request.service) != null) {
             val response = RustiteLocalApiRuntime.broker.dispatch(componentId, token, message)
             replyProxy.postMessage(response.toString())
         } else if (!consentPending) {
             consentPending = true
             AlertDialog.Builder(this)
                 .setTitle("Rustite extension permission")
-                .setMessage("$componentId requests permission to view the list of components registered with Rustite. This access is limited to this launch.")
+                .setMessage(
+                    if (request.service == "component.list")
+                        "$componentId requests permission to view the list of installed Rustite components. This access is limited to this launch."
+                    else
+                        "$componentId requests permission to open an HTTP or HTTPS URL in Rustite. This access is limited to this launch."
+                )
                 .setNegativeButton("Deny") { _, _ ->
                     consentPending = false
                     replyProxy.postMessage(errorResponse(request.requestId, "permission_denied"))
                 }
                 .setPositiveButton("Allow once") { _, _ ->
                     consentPending = false
+                    grantedCapabilities.add(request.service)
+                    sessionToken?.let(RustiteLocalApiRuntime.sessions::revoke)
                     sessionToken = RustiteLocalApiRuntime.sessions.issue(
                         componentId,
-                        setOf("component.list")
+                        grantedCapabilities.toSet()
                     )
                     val response = RustiteLocalApiRuntime.broker.dispatch(
                         componentId, sessionToken!!, message
