@@ -37,7 +37,7 @@ class RustiteLocalApiService : Service() {
         val componentId = RustiteCompanionRegistry.componentId(packageName)
             ?: return error(id, "component_not_registered")
         val service = request.optString("service")
-        if (service !in setOf("component.list", "browser.open")) return error(id, "service_not_enabled")
+        if (service !in setOf("component.list", "browser.open", "file.share", "device.info.read", "network.status.read", "clipboard.write")) return error(id, "service_not_enabled")
         val key = "$uid:$packageName"
         val token = RustiteCompanionGrants.token(key)
         if (token == null || RustiteLocalApiRuntime.sessions.authorize(token, componentId, service) == null) {
