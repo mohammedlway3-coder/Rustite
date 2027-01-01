@@ -139,6 +139,8 @@ This example is a protocol illustration, not a claim that the endpoint is alread
 - [x] Shared strict request/response validator added in `RustiteLocalApiProtocol.kt`.
 - [x] Component-scoped, high-entropy, short-lived in-memory grant sessions added in `RustiteLocalApiSessions.kt`.
 - [x] Unit tests added for capability isolation, component isolation, expiry, revocation, and invalid grants.
+- [x] In-process component service registry and capability-checked request router added in `RustiteLocalApiBroker.kt`.
+- [x] Component-to-component routing checks caller grants and target-declared services; broker tests cover routing, denial, unregister/revocation, and invalid declarations.
 - [x] Initial capability/service names documented.
 - [ ] Android loopback broker and lifecycle.
 - [ ] User-facing component registration and approval flow. The session primitive exists, but no production caller is currently allowed to issue grants.
@@ -148,3 +150,20 @@ This example is a protocol illustration, not a claim that the endpoint is alread
 - [ ] Integration tests and Marketplace manifest validation.
 
 Do not publish a component as Local API-compatible until its relevant checklist items are implemented and tested in a Rustite release.
+
+
+### Broker core (implemented)
+
+`RustiteLocalApiBroker` is the in-process routing layer. Rustite registers
+handlers against a verified component ID and the services that component
+declares. A caller must present a live session token with the capability
+required by the requested service. For `component.call`, the broker also
+checks that the target component is registered and that the target declared
+the requested service. The target handler receives the caller component ID,
+not an anonymous request.
+
+Unregistering a component removes its service registrations and revokes all
+sessions issued to that component. The broker does not itself establish Android
+caller identity or display consent UI. Those are mandatory prerequisites for
+the future exported IPC transport; until that work is complete, the broker is
+an in-process foundation and is not a third-party app endpoint.
