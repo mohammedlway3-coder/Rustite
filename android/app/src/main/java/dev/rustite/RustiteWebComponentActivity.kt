@@ -84,7 +84,7 @@ class RustiteWebComponentActivity : Activity() {
                 BRIDGE_OBJECT,
                 setOf("https://$ASSET_DOMAIN"),
             ) { view, message, sourceOrigin, isMainFrame, replyProxy ->
-                handleBridgeMessage(view, message, sourceOrigin, isMainFrame, replyProxy)
+                handleBridgeMessage(view, message.data, sourceOrigin, isMainFrame, replyProxy)
             }
         }
 
