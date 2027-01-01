@@ -80,6 +80,7 @@ internal object RustiteCompanionRegistry {
         "dev.rustite.companion.networkobservatory" to "dev.rustite.modules.network-observatory"
     )
     fun componentId(packageName: String): String? = packageToComponent[packageName]
+    fun entries(): Map<String, String> = packageToComponent.toMap()
 }
 
 internal object RustiteCompanionGrants {
