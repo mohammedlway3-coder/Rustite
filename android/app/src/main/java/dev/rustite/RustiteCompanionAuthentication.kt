@@ -51,7 +51,8 @@ internal object RustiteCompanionAuthentication {
         val service = request.optString("service")
         val protocol = request.optString("protocol")
         val params = request.optJSONObject("params") ?: JSONObject()
-        if (requestId.isBlank() || requestId.length > 128 || protocol != "rustite.local.v1") return false
+        if (requestId.isBlank() || requestId.length > 128 || protocol != "rustite.local.v1" ||
+            request.optString("componentId") != componentId) return false
         val canonical = listOf(protocol, componentId, requestId, service, params.toString(), slot.toString())
             .joinToString("\n")
         val signatureBytes = runCatching {
