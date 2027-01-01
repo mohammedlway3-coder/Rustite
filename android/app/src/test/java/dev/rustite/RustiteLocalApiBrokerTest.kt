@@ -131,4 +131,36 @@ class RustiteLocalApiBrokerTest {
             .registerHostService("filesystem.root") { _, _ -> JSONObject() }
     }
 
+    @Test
+    fun clipboardAndNetworkServicesAreRoutedThroughRustiteHostHandlers() {
+        val sessions = RustiteLocalApiSessions()
+        val broker = RustiteLocalApiBroker(sessions)
+        var clipboardText = ""
+        broker.registerHostService("clipboard.write") { _, params ->
+            clipboardText = params.getString("text")
+            JSONObject().put("written", true).put("characters", clipboardText.length)
+        }
+        broker.registerHostService("network.status.read") { _, _ ->
+            JSONObject().put("wifi", true).put("validatedInternet", true)
+        }
+
+        val clipboardToken = sessions.issue("dev.rustite.extension", setOf("clipboard.write"))
+        val clipboard = broker.dispatch(
+            "dev.rustite.extension",
+            clipboardToken,
+            request("clipboard.write", JSONObject().put("text", "Rustite integration"))
+        )
+        assertTrue(clipboard.getBoolean("ok"))
+        assertEquals("Rustite integration", clipboardText)
+
+        val networkToken = sessions.issue("dev.rustite.network-observatory", setOf("network.status.read"))
+        val network = broker.dispatch(
+            "dev.rustite.network-observatory",
+            networkToken,
+            request("network.status.read")
+        )
+        assertTrue(network.getBoolean("ok"))
+        assertTrue(network.getJSONObject("result").getBoolean("wifi"))
+    }
+
 }
