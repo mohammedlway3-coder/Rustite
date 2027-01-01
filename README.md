@@ -20,6 +20,10 @@ Rustite brings a conventional browser and a spatial workspace into one Android a
 - **[Roadmap](https://mohammedlway3-coder.github.io/Rustite/roadmap.html)** · Current direction, not delivery promises
 - **[Report a bug or suggest a feature](https://github.com/mohammedlway3-coder/Rustite/issues)**
 
+## Build with Rustite
+
+The Local API protocol and its security model are documented in [`docs/developer/LOCAL_API.md`](docs/developer/LOCAL_API.md). The protocol validator is being added ahead of the broker, extension runtime, and companion-app SDK. The documented transport is a design contract, not a currently shipped endpoint.
+
 ## The idea: browser + workspace
 
 ### 1. Regular browser
