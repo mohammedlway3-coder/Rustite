@@ -136,6 +136,7 @@ This example is a protocol illustration, not a claim that the endpoint is alread
 ## Implementation status
 
 - [x] Protocol envelope and trust-boundary contract documented.
+- [x] Shared strict request/response validator added in `RustiteLocalApiProtocol.kt`.
 - [x] Initial capability/service names documented.
 - [ ] Android loopback broker and lifecycle.
 - [ ] Component registration and short-lived grant issuance.
