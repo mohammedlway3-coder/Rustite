@@ -140,7 +140,8 @@ This example is a protocol illustration, not a claim that the endpoint is alread
 - [x] Component-scoped, high-entropy, short-lived in-memory grant sessions added in `RustiteLocalApiSessions.kt`.
 - [x] Unit tests added for capability isolation, component isolation, expiry, revocation, and invalid grants.
 - [x] In-process component service registry and capability-checked request router added in `RustiteLocalApiBroker.kt`.
-- [x] Component-to-component routing checks caller grants and target-declared services; broker tests cover routing, denial, unregister/revocation, and invalid declarations.
+- [x] Rustite-owned host service registration added, separating browser/device/file host operations from component-provided services.
+- [x] Component-to-component routing checks caller grants and target-declared services; Rustite host services use a separate allowlisted handler registry. Broker tests cover routing, denial, unregister/revocation, invalid declarations, and host-service dispatch.
 - [x] Initial capability/service names documented.
 - [ ] Android loopback broker and lifecycle.
 - [ ] User-facing component registration and approval flow. The session primitive exists, but no production caller is currently allowed to issue grants.
