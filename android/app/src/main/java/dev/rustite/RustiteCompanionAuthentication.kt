@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal object RustiteCompanionAuthentication {
     private const val PREFS = "rustite_companion_authentication"
     private const val MAX_SLOT_SKEW = 1L
-    private val usedRequests = ConcurrentHashMap<String, Long>()
+    private val replayLock = Any()
 
     fun registeredKey(context: Context, callerKey: String): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(prefKey(callerKey), null)
@@ -27,7 +27,8 @@ internal object RustiteCompanionAuthentication {
     fun revoke(context: Context, callerKey: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove(prefKey(callerKey)).apply()
-        usedRequests.keys.removeAll { it.startsWith("$callerKey:") }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove("replay_" + prefKey(callerKey)).commit()
     }
 
     fun verify(context: Context, callerKey: String, componentId: String, request: JSONObject): Boolean {
@@ -38,7 +39,7 @@ internal object RustiteCompanionAuthentication {
 
         val slot = auth.optLong("timeSlot", Long.MIN_VALUE)
         val currentSlot = System.currentTimeMillis() / 2_000L
-        if (slot == Long.MIN_VALUE || kotlin.math.abs(currentSlot - slot) > MAX_SLOT_SKEW) return false
+        if (slot < currentSlot - MAX_SLOT_SKEW || slot > currentSlot + MAX_SLOT_SKEW) return false
 
         val requestId = request.optString("requestId")
         val service = request.optString("service")
@@ -60,9 +61,23 @@ internal object RustiteCompanionAuthentication {
         }.getOrDefault(false)
         if (!valid) return false
 
-        pruneReplayCache()
-        val replayKey = "$callerKey:$requestId"
-        return usedRequests.putIfAbsent(replayKey, System.currentTimeMillis()) == null
+        return synchronized(replayLock) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val replayPref = "replay_" + prefKey(callerKey)
+            val now = System.currentTimeMillis()
+            val existing = runCatching { JSONObject(prefs.getString(replayPref, "{}") ?: "{}") }
+                .getOrElse { JSONObject() }
+            val keys = existing.keys()
+            val retained = JSONObject()
+            while (keys.hasNext()) {
+                val oldId = keys.next()
+                val seenAt = existing.optLong(oldId, 0L)
+                if (now - seenAt in 0L..60_000L) retained.put(oldId, seenAt)
+            }
+            if (retained.has(requestId) || retained.length() >= 512) return@synchronized false
+            retained.put(requestId, now)
+            prefs.edit().putString(replayPref, retained.toString()).commit()
+        }
     }
 
     private fun decodePublicKey(value: String) = runCatching {
@@ -78,8 +93,4 @@ internal object RustiteCompanionAuthentication {
     private fun constantTimeEquals(a: String, b: String): Boolean =
         MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
 
-    private fun pruneReplayCache() {
-        val cutoff = System.currentTimeMillis() - 60_000L
-        usedRequests.entries.removeAll { it.value < cutoff }
-    }
 }
