@@ -87,10 +87,20 @@ internal object RustiteCompanionRegistry {
 
 internal object RustiteCompanionGrants {
     private val tokens = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val capabilities = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+    private val lock = Any()
+
     fun token(key: String): String? = tokens[key]
-    fun approve(key: String, id: String, service: String) {
+
+    fun approve(key: String, id: String, service: String) = synchronized(lock) {
+        val granted = capabilities.getOrPut(key) { mutableSetOf() }
+        granted.add(service)
         tokens.remove(key)?.let(RustiteLocalApiRuntime.sessions::revoke)
-        tokens[key] = RustiteLocalApiRuntime.sessions.issue(id, setOf(service))
+        tokens[key] = RustiteLocalApiRuntime.sessions.issue(id, granted.toSet())
     }
-    fun revoke(key: String) { tokens.remove(key)?.let(RustiteLocalApiRuntime.sessions::revoke) }
+
+    fun revoke(key: String) = synchronized(lock) {
+        capabilities.remove(key)
+        tokens.remove(key)?.let(RustiteLocalApiRuntime.sessions::revoke)
+    }
 }
