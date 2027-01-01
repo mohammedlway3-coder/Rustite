@@ -6,6 +6,7 @@ import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
+import java.security.interfaces.ECPublicKey
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
@@ -18,8 +19,13 @@ internal object RustiteCompanionAuthentication {
     fun registeredKey(context: Context, callerKey: String): String? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(prefKey(callerKey), null)
 
+    fun isValidPublicKey(encoded: String): Boolean {
+        val key = decodePublicKey(encoded) as? ECPublicKey ?: return false
+        return key.params.curve.field.fieldSize == 256
+    }
+
     fun register(context: Context, callerKey: String, publicKey: String) {
-        require(decodePublicKey(publicKey) != null) { "invalid_companion_public_key" }
+        require(isValidPublicKey(publicKey)) { "invalid_companion_public_key" }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(prefKey(callerKey), publicKey).apply()
     }
