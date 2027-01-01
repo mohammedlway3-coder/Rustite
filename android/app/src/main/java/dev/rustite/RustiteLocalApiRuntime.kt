@@ -1,6 +1,7 @@
 package dev.rustite
 
 import android.content.Context
+import android.content.Intent
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -26,6 +27,22 @@ internal object RustiteLocalApiRuntime {
             JSONObject()
                 .put("caller", caller)
                 .put("components", JSONArray(installed.sorted()))
+        }
+
+        broker.registerHostService("browser.open") { caller, params ->
+            val url = params.getString("url")
+            val destination = params.optString("destination", "tab")
+            val launch = if (destination == "void") {
+                Intent(app, VoidActivity::class.java)
+                    .putExtra("rustite_void_add_url", url)
+            } else {
+                Intent(app, MainActivity::class.java)
+                    .putExtra("rustite_open_browser", true)
+                    .putExtra("rustite_open_url", url)
+            }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            app.startActivity(launch)
+            JSONObject().put("opened", true).put("destination", destination).put("caller", caller)
         }
     }
 }
