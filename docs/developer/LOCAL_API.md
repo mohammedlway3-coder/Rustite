@@ -35,9 +35,11 @@ The first request for a capability can return `approval_required`. Approve it in
 
 ## Implementation status
 
-Implemented and wired: protocol validation, broker, host-service registry, caller identity verifier, Rustite-only HTML host and bridge, HTML `component.list`, authenticated companion Binder endpoint, per-capability companion approval, companion SDK, installed-component listing, and companion `browser.open`.
+Implemented in source: protocol validation, broker, host-service registry, caller identity verifier, Rustite-only HTML host and origin-scoped bridge, companion Binder endpoint, per-capability approval, and the shared companion SDK. The five first-party Android companions can request `component.list`, `browser.open`, `device.info.read`, `network.status.read`, `file.share`, and `clipboard.write` where their UI exposes the relevant workflow. Companion requests now include per-installation P-256 signatures generated in Android Keystore, a two-second time slot, and replay-resistant request IDs.
 
-Still not enabled: companion file sharing, device data APIs, and production component-to-component service registrations. The signed APK build and Marketplace publication workflows are now automated, but their current runs and publication pull requests must complete review before the ecosystem can be called fully released. End-to-end Binder approval and navigation behavior still need device testing.
+The Sentinel ping responder is included in the shared SDK and declared by the five companion apps. Sentinel checks package signer identity, challenges each known companion, and only performs follow-up package checks after a valid response.
+
+Production component-to-component service registrations and third-party module discovery beyond the fixed first-party companion registry remain future work. CI builds and device-level end-to-end testing are still required before treating the complete flow as release-verified.
 
 
 ## Useful component actions
