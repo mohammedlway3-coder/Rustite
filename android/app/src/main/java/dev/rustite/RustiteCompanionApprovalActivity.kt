@@ -22,7 +22,7 @@ class RustiteCompanionApprovalActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Allow Rustite companion?")
             .setMessage("$pkg requests the ${service} capability. component.list is read-only; browser.open can open an HTTP or HTTPS URL in Rustite. This temporary grant is limited to the requested capability.")
-            .setNegativeButton("Deny") { _, _ -> RustiteCompanionGrants.revoke("$uid:$pkg"); finish() }
+            .setNegativeButton("Deny") { _, _ -> finish() }
             .setPositiveButton("Allow once") { _, _ -> RustiteCompanionGrants.approve("$uid:$pkg", id, service); finish() }
             .setOnCancelListener { finish() }
             .show()
