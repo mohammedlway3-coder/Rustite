@@ -113,7 +113,7 @@ class RustiteSentinelActivity : ComponentActivity() {
             "• Encrypted local authenticator vault readability\n" +
             "• First-party companion discovery using fresh, permission-protected pings\n" +
             "• Companion package signer, enabled state, APK presence, and debug/backup flags after a valid response\n\n" +
-            "A module that is missing, unresponsive, or fails identity checks is reported separately and is never treated as clean. A clean result is not a guarantee that the device or app is malware-free.",
+            "A module that is missing, unresponsive, or fails identity checks is reported separately and is never treated as clean. Sentinel does not yet inventory every third-party Marketplace module, and deeper third-party analysis is not included in this first Sentinel scan. A clean result is not a guarantee that the device or app is malware-free.",
             12f, muted
         ).apply { setPadding(0, dp(8), 0, 0) })
         content.addView(scope)
