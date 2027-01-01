@@ -110,8 +110,10 @@ class RustiteSentinelActivity : ComponentActivity() {
             "• Debug, backup and cleartext-network flags\n" +
             "• Rustite APK file presence\n" +
             "• Camera and microphone permission state\n" +
-            "• Encrypted local authenticator vault readability\n\n" +
-            "This first version does not yet deeply inspect marketplace modules, other installed apps, website content, or every update artifact. A clean result is not a guarantee that the device or app is malware-free.",
+            "• Encrypted local authenticator vault readability\n" +
+            "• First-party companion discovery using fresh, permission-protected pings\n" +
+            "• Companion package signer, enabled state, APK presence, and debug/backup flags after a valid response\n\n" +
+            "A module that is missing, unresponsive, or fails identity checks is reported separately and is never treated as clean. A clean result is not a guarantee that the device or app is malware-free.",
             12f, muted
         ).apply { setPadding(0, dp(8), 0, 0) })
         content.addView(scope)
@@ -351,10 +353,44 @@ class RustiteSentinelActivity : ComponentActivity() {
             }
         }
 
-        checks += Check("MARKETPLACE MODULES", "Installed module audit", "NOT SCANNED",
-            "Publisher signatures and APK hashes are checked during Marketplace installation. Sentinel does not yet inventory and rescan all installed modules.")
+        // Sentinel first challenges each known first-party companion with a
+        // fresh nonce. Only a valid response from the expected signed package
+        // permits the lightweight installed-package checks below.
+        val moduleResults = RustiteSentinelModuleProbe.scan(this)
+        moduleResults.forEach { result ->
+            checks += Check("MARKETPLACE MODULES", "${result.componentId} · liveness", result.state,
+                result.detail, result.risk)
+            if (result.state == "PING VERIFIED") {
+                val moduleInfo = try {
+                    packageManager.getApplicationInfo(result.packageName, 0)
+                } catch (_: Exception) { null }
+                if (moduleInfo == null) {
+                    checks += Check("MARKETPLACE MODULES", "${result.componentId} · package metadata",
+                        "FAILED", "The module answered its ping but Android could not read its installed package metadata.", 2)
+                } else {
+                    val enabled = moduleInfo.enabled
+                    checks += Check("MARKETPLACE MODULES", "${result.componentId} · enabled state",
+                        if (enabled) "PASS" else "DISABLED",
+                        if (enabled) "Android reports the companion package enabled." else "Android reports the companion package disabled.", if (enabled) 0 else 1)
+                    val debugModule = moduleInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+                    checks += Check("MARKETPLACE MODULES", "${result.componentId} · debuggable",
+                        if (debugModule) "WARNING" else "PASS",
+                        if (debugModule) "The installed companion is marked debuggable." else "The installed companion is not marked debuggable.", if (debugModule) 1 else 0)
+                    val backupModule = moduleInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP != 0
+                    checks += Check("MARKETPLACE MODULES", "${result.componentId} · backup policy",
+                        if (backupModule) "WARNING" else "PASS",
+                        if (backupModule) "Android reports backup enabled for this companion." else "Android backup is disabled for this companion.", if (backupModule) 1 else 0)
+                    val apkPresent = moduleInfo.sourceDir?.let { File(it).isFile } == true
+                    checks += Check("MARKETPLACE MODULES", "${result.componentId} · APK file",
+                        if (apkPresent) "PASS" else "WARNING",
+                        if (apkPresent) "Android's reported base APK path exists." else "Could not confirm the companion base APK file.", if (apkPresent) 0 else 1)
+                }
+            }
+        }
+        checks += Check("MARKETPLACE MODULES", "Scan boundary", "LIMITED",
+            "Sentinel checks the five first-party companion packages using signer matching, a fresh nonce challenge, and read-only Android package metadata. It does not execute module code, inspect private module data, or prove a module is harmless.")
         checks += Check("UPDATE SECURITY", "Update-chain audit", "NOT SCANNED",
-            "A full audit of cached update metadata, delta artifacts and release-key pinning is not included in this first Sentinel scan.")
+            "A full audit of cached update metadata, delta artifacts and release-key pinning is not included in this Sentinel scan.")
         return checks
     }
 
