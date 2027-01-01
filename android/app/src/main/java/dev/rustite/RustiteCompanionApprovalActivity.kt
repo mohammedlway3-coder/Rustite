@@ -16,12 +16,12 @@ class RustiteCompanionApprovalActivity : Activity() {
         val service = intent.getStringExtra(EXTRA_SERVICE).orEmpty()
         val packages = packageManager.getPackagesForUid(uid)?.toSet().orEmpty()
         val digest = certificateDigest(packageName)
-        if (uid < 0 || pkg !in packages || service !in setOf("component.list", "browser.open") || digest == null ||
+        if (uid < 0 || pkg !in packages || service !in setOf("component.list", "browser.open", "file.share", "device.info.read", "network.status.read", "clipboard.write") || digest == null ||
             !RustiteCallerIdentity.verify(this, uid, pkg, digest) ||
             RustiteCompanionRegistry.componentId(pkg) != id) { finish(); return }
         AlertDialog.Builder(this)
             .setTitle("Allow Rustite companion?")
-            .setMessage("$pkg requests the ${service} capability. component.list is read-only; browser.open can open an HTTP or HTTPS URL in Rustite. This temporary grant is limited to the requested capability.")
+            .setMessage("$pkg requests the ${service} capability. component.list and device/network status are read-only; browser.open opens a URL; file.share shares a selected file; clipboard.write replaces clipboard text. This temporary grant is limited to the requested capability.")
             .setNegativeButton("Deny") { _, _ -> finish() }
             .setPositiveButton("Allow once") { _, _ -> RustiteCompanionGrants.approve("$uid:$pkg", id, service); finish() }
             .setOnCancelListener { finish() }
