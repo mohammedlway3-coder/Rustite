@@ -1,5 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries>
+        <package android:name="dev.rustite.companion.deviceobservatory" />
+        <package android:name="dev.rustite.companion.qrstudio" />
+        <package android:name="dev.rustite.companion.filepilot" />
+        <package android:name="dev.rustite.companion.voicenotes" />
+        <package android:name="dev.rustite.companion.networkobservatory" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
