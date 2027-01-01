@@ -108,7 +108,7 @@ If the bridge is absent, an extension should display a clear compatibility messa
 
 A companion app must declare its component ID, protocol version, and provided/required services in its signed Marketplace manifest. Rustite must explicitly register and grant the component before it can make broker requests. Android package identity and signing-certificate identity must be checked against the verified manifest.
 
-The exact Android client SDK and grant handshake are not yet published. Third-party developers must not guess a port, scrape Rustite private preferences, or attempt to bypass the broker.
+The exact Android client SDK and grant handshake are not yet published. The in-memory session primitive is implemented, but it is not connected to a transport or user-approval screen. Third-party developers must not guess a port, scrape Rustite private preferences, or attempt to bypass the broker.
 
 ## Example: browser open
 
@@ -137,9 +137,11 @@ This example is a protocol illustration, not a claim that the endpoint is alread
 
 - [x] Protocol envelope and trust-boundary contract documented.
 - [x] Shared strict request/response validator added in `RustiteLocalApiProtocol.kt`.
+- [x] Component-scoped, high-entropy, short-lived in-memory grant sessions added in `RustiteLocalApiSessions.kt`.
+- [x] Unit tests added for capability isolation, component isolation, expiry, revocation, and invalid grants.
 - [x] Initial capability/service names documented.
 - [ ] Android loopback broker and lifecycle.
-- [ ] Component registration and short-lived grant issuance.
+- [ ] User-facing component registration and approval flow. The session primitive exists, but no production caller is currently allowed to issue grants.
 - [ ] HTML extension runtime and restricted JavaScript bridge.
 - [ ] Companion-app SDK and package/certificate verification.
 - [ ] Component-to-component routing.
