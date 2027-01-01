@@ -108,7 +108,7 @@ If the bridge is absent, an extension should display a clear compatibility messa
 
 A companion app must declare its component ID, protocol version, and provided/required services in its signed Marketplace manifest. Rustite must explicitly register and grant the component before it can make broker requests. Android package identity and signing-certificate identity must be checked against the verified manifest.
 
-The exact Android client SDK and grant handshake are not yet published. The in-memory session primitive is implemented, but it is not connected to a transport or user-approval screen. Third-party developers must not guess a port, scrape Rustite private preferences, or attempt to bypass the broker.
+The Android caller-identity verification primitive is implemented, but no exported Binder transport invokes it yet. The in-memory session primitive is also not connected to a transport or user-approval screen. The expected package name and certificate digest must be taken from Rustite's verified Marketplace manifest, never from caller-supplied fields. Third-party developers must not guess a port, scrape Rustite private preferences, or attempt to bypass the broker.
 
 ## Example: browser open
 
@@ -146,7 +146,7 @@ This example is a protocol illustration, not a claim that the endpoint is alread
 - [ ] Android loopback broker and lifecycle.
 - [ ] User-facing component registration and approval flow. The session primitive exists, but no production caller is currently allowed to issue grants.
 - [ ] HTML extension runtime and restricted JavaScript bridge.
-- [ ] Companion-app SDK and package/certificate verification.
+- [x] Android caller identity verifier added: it checks the Binder UID-to-package mapping and the installed package signing-certificate SHA-256 against an expected Marketplace identity. The Binder transport, verified-manifest lookup, user approval, and companion SDK are still pending.
 - [ ] Component-to-component routing.
 - [ ] Integration tests and Marketplace manifest validation.
 
