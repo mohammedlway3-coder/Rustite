@@ -36,14 +36,16 @@ class RustiteLocalApiService : Service() {
             return error(id, "caller_identity_denied")
         val componentId = RustiteCompanionRegistry.componentId(packageName)
             ?: return error(id, "component_not_registered")
-        if (request.optString("service") != "component.list") return error(id, "service_not_enabled")
+        val service = request.optString("service")
+        if (service !in setOf("component.list", "browser.open")) return error(id, "service_not_enabled")
         val key = "$uid:$packageName"
         val token = RustiteCompanionGrants.token(key)
-        if (token == null || RustiteLocalApiRuntime.sessions.authorize(token, componentId, "component.list") == null) {
+        if (token == null || RustiteLocalApiRuntime.sessions.authorize(token, componentId, service) == null) {
             startActivity(Intent(this, RustiteCompanionApprovalActivity::class.java)
                 .putExtra(RustiteCompanionApprovalActivity.EXTRA_UID, uid)
                 .putExtra(RustiteCompanionApprovalActivity.EXTRA_PACKAGE, packageName)
-                .putExtra(RustiteCompanionApprovalActivity.EXTRA_COMPONENT, componentId)
+                 .putExtra(RustiteCompanionApprovalActivity.EXTRA_COMPONENT, componentId)
+                .putExtra(RustiteCompanionApprovalActivity.EXTRA_SERVICE, service)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             return error(id, "approval_required")
         }
@@ -86,9 +88,9 @@ internal object RustiteCompanionRegistry {
 internal object RustiteCompanionGrants {
     private val tokens = java.util.concurrent.ConcurrentHashMap<String, String>()
     fun token(key: String): String? = tokens[key]
-    fun approve(key: String, id: String) {
+    fun approve(key: String, id: String, service: String) {
         tokens.remove(key)?.let(RustiteLocalApiRuntime.sessions::revoke)
-        tokens[key] = RustiteLocalApiRuntime.sessions.issue(id, setOf("component.list"))
+        tokens[key] = RustiteLocalApiRuntime.sessions.issue(id, setOf(service))
     }
     fun revoke(key: String) { tokens.remove(key)?.let(RustiteLocalApiRuntime.sessions::revoke) }
 }
