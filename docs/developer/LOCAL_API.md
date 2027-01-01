@@ -38,3 +38,17 @@ The first request for a capability can return `approval_required`. Approve it in
 Implemented and wired: protocol validation, broker, host-service registry, caller identity verifier, Rustite-only HTML host and bridge, HTML `component.list`, authenticated companion Binder endpoint, per-capability companion approval, companion SDK, installed-component listing, and companion `browser.open`.
 
 Still not enabled: companion file sharing, device data APIs, and production component-to-component service registrations. The signed APK build and Marketplace publication workflows are now automated, but their current runs and publication pull requests must complete review before the ecosystem can be called fully released. End-to-end Binder approval and navigation behavior still need device testing.
+
+
+## Useful component actions
+
+The host API exposes component-specific operations rather than requiring extensions and companion apps to use a generic component search:
+
+- `device.info.read`: read Rustite's host-device model and Android version.
+- `network.status.read`: read the host device's connection type, validated-internet state, and metered state.
+- `clipboard.write`: place text deliberately submitted by a component on the Android clipboard. The component must ask for this capability, and its own UI should make the action explicit.
+- `file.share`: open Android's share sheet for a user-selected `content://` URI. The companion must grant Rustite temporary read access to that URI first.
+- `browser.open`: open a validated HTTP(S) URL in a regular Rustite tab or Void.
+- `component.list`: discover installed Rustite components.
+
+Each operation is separately capability-gated. A grant does not authorize other services. File contents are not read by the broker, clipboard contents are never read, and the network API does not inspect traffic or destinations.
