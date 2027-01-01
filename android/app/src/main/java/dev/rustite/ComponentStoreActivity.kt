@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
 import android.widget.EditText
-import java.io.File
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -653,15 +652,15 @@ A modification may request Android permissions, inspect information that Android
 Experimental modifications can cause crashes, battery use, increased storage use, loss of unsaved Rustite state, corrupted app configuration, or loss of data they are explicitly permitted to change. Back up important Rustite data before testing. Rustite's verification checks do not prove that a modification is harmless.
 
 4. ROOT MODE
-Root access is a device-level privilege that Android does not grant to an ordinary app. Rustite cannot enable root on a device. A root-capable modification, if one is ever provided in a future release, could access or alter protected files, private application data, system settings and other device resources on an already-rooted device. A mistake or malicious operation could make the device or apps unstable or unusable and could expose private data. This release provides only a read-only root-indicator check. It does not run privileged commands, change system partitions, or grant root access.
+Root Mode is not Android root. It is a higher-control administration area for Rustite and its installed components. It cannot bypass Android's sandbox, grant itself system privileges, or silently modify protected resources. Controls that require Android privileges must be approved through Android's own interfaces. Future features that require genuine device root would be clearly labelled and separately reviewed.
 
 5. SCANNERS
 Advanced scanners inspect only the areas and metadata explicitly described on their screen. A clean result is not proof that the device is malware-free. Scans in this release are read-only and do not delete, quarantine, repair or disable apps.
 
-6. USER CONTROL
+7. USER CONTROL
 You choose whether to enable each available tool. You can leave this category at any time. Do not use experimental tools on a device or data you do not own or have permission to inspect.
 
-7. NO SAFETY GUARANTEE
+8. NO SAFETY GUARANTEE
 Developer modifications are provided as experimental software. Keep Android updated, review permission prompts, and stop using a tool if its behaviour is unexpected. These terms do not remove rights or protections that cannot legally be excluded.
 
 By continuing, you confirm that you have reached the end of these terms and understand the risks described above."""
@@ -676,7 +675,7 @@ By continuing, you confirm that you have reached the end of these terms and unde
         }
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("Developer Modifications · Terms of Use")
-            .setView(scroll, dp(8), dp(4), dp(8), dp(4))
+            .setView(scroll)
             .setNegativeButton("Decline") { _, _ ->
                 developerPrefs.edit().putBoolean("developer_mods_enabled", false).apply()
             }
@@ -739,19 +738,22 @@ By continuing, you confirm that you have reached the end of these terms and unde
             letterSpacing = 0.08f
             setTextColor(0xFFFF829B.toInt())
         })
-        card.addView(infoText("Experimental Rustite developer tools. Read-only diagnostics are available in this release."))
+        card.addView(infoText("Advanced diagnostics and administrative controls for Rustite and its installed components."))
+        addAction(card, "Open Root Mode control centre") { showRootModeDashboard() }
         addAction(card, "Run Advanced Sentinel Scan") {
             startActivity(Intent(this, RustiteSentinelActivity::class.java))
         }
-        addAction(card, "Root Mode · Check device status") { showRootModeStatus() }
         addAction(card, "Developer environment report") { showDeveloperEnvironmentReport() }
         addAction(card, "Disable developer category") {
             android.app.AlertDialog.Builder(this)
                 .setTitle("Disable developer tools?")
-                .setMessage("The hidden Developer category will be locked again. You can unlock it later from the Store title.")
+                .setMessage("The hidden Developer category will be locked again. Root Mode will also be locked.")
                 .setNegativeButton("Keep enabled", null)
                 .setPositiveButton("Disable") { _, _ ->
-                    developerPrefs.edit().putBoolean("developer_mods_enabled", false).apply()
+                    developerPrefs.edit()
+                        .putBoolean("developer_mods_enabled", false)
+                        .putBoolean("root_mode_enabled", false)
+                        .apply()
                     renderCatalog()
                 }
                 .show()
@@ -759,25 +761,94 @@ By continuing, you confirm that you have reached the end of these terms and unde
         body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
     }
 
-    private fun showRootModeStatus() {
-        val candidates = listOf(
-            "/system/bin/su",
-            "/system/xbin/su",
-            "/sbin/su",
-            "/system/app/Superuser.apk",
-            "/system/priv-app/Superuser/Superuser.apk"
-        )
-        val found = candidates.filter { File(it).exists() }
-        val testKeys = Build.TAGS?.contains("test-keys", ignoreCase = true) == true
-        val details = buildString {
-            append(if (found.isEmpty() && !testKeys) "No common root indicators were found." else "Possible root indicators were found.")
-            append("\n\n")
-            append("Filesystem indicators: ").append(if (found.isEmpty()) "none" else found.joinToString())
-            append("\nBuild tags include test-keys: ").append(if (testKeys) "yes" else "no")
-            append("\n\nThis is a limited, read-only heuristic. It can produce false positives or miss rooted configurations. Rustite does not request or execute su commands, cannot grant root, and does not modify protected files in this release.")
+    private fun showRootModeDashboard() {
+        val enabled = developerPrefs.getBoolean("root_mode_enabled", false)
+        if (!enabled) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Enable Root Mode?")
+                .setMessage(
+                    "Root Mode unlocks deeper controls over Rustite itself and components installed through Rustite Store. " +
+                    "It does not grant Android root privileges or bypass Android's app sandbox. Some controls open Android's own settings screens."
+                )
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Enable Root Mode") { _, _ ->
+                    developerPrefs.edit().putBoolean("root_mode_enabled", true).apply()
+                    showRootModeDashboard()
+                }
+                .show()
+            return
+        }
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+        }
+        panel.addView(infoText("ROOT MODE ACTIVE · Rustite-level administration. Android still controls protected system operations."))
+        val installed = components.filter {
+            it.componentType == "android_app" && installedComponent(it.packageName) != null
+        }
+        panel.addView(infoText("Installed Store components: ${installed.size}"))
+        installed.forEach { component ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFF19191F.toInt())
+                    cornerRadius = dp(10).toFloat()
+                }
+            }
+            row.addView(TextView(this).apply {
+                text = component.name + " · " + component.packageName
+                textSize = 13f
+                setTextColor(0xFFF0F0F3.toInt())
+            })
+            addAction(row, "Manage component in Android") { openPackageControls(component.packageName) }
+            panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+        }
+        if (installed.isEmpty()) panel.addView(infoText("No Android app components from the current Store catalog are installed."))
+
+        addAction(panel, "Rustite app controls and permissions") { openPackageControls(packageName) }
+        addAction(panel, "Rustite storage overview") { showRustiteStorageOverview() }
+        addAction(panel, "Refresh component inventory") { showRootModeDashboard() }
+        addAction(panel, "Lock Root Mode") {
+            developerPrefs.edit().putBoolean("root_mode_enabled", false).apply()
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Root Mode locked")
+                .setMessage("The Root Mode dashboard is locked. The Developer category remains available.")
+                .setPositiveButton("OK", null)
+                .show()
         }
         android.app.AlertDialog.Builder(this)
-            .setTitle("Root Mode · Read-only status")
+            .setTitle("Root Mode · Control Centre")
+            .setView(panel)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun openPackageControls(targetPackage: String) {
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$targetPackage")))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Android app controls are unavailable on this device.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showRustiteStorageOverview() {
+        fun sizeOf(file: File): Long {
+            if (!file.exists()) return 0L
+            if (file.isFile) return file.length()
+            return file.listFiles()?.sumOf { sizeOf(it) } ?: 0L
+        }
+        val internal = sizeOf(filesDir)
+        val cache = sizeOf(cacheDir)
+        val external = getExternalFilesDir(null)?.let { sizeOf(it) } ?: 0L
+        val details = "Rustite internal files: ${android.text.format.Formatter.formatFileSize(this, internal)}" +
+            "\\nRustite cache: ${android.text.format.Formatter.formatFileSize(this, cache)}" +
+            "\\nRustite external app files: ${android.text.format.Formatter.formatFileSize(this, external)}" +
+            "\\n\\nThis is an inventory only. No files were changed or deleted."
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Rustite storage overview")
             .setMessage(details)
             .setPositiveButton("Close", null)
             .show()
