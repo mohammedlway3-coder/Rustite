@@ -12,7 +12,6 @@ import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.webkit.JavaScriptReplyProxy
-import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -114,15 +113,15 @@ class RustiteWebComponentActivity : Activity() {
               if (window.Rustite) return;
               let seq = 0;
               const pending = new Map();
-              window.addEventListener('message', event => {
-                if (event.source !== window || typeof event.data !== 'string') return;
+              window.RustiteBridge.onmessage = event => {
+                if (typeof event.data !== 'string') return;
                 let response;
                 try { response = JSON.parse(event.data); } catch (_) { return; }
                 const item = pending.get(response.requestId);
                 if (!item) return;
                 pending.delete(response.requestId);
                 response.ok ? item.resolve(response.result) : item.reject(new Error(response.error?.code || 'request_failed'));
-              });
+              };
               window.Rustite = Object.freeze({
                 protocol: 'rustite.local.v1',
                 request(service, params = {}) {
