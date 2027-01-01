@@ -116,7 +116,9 @@ internal class RustiteLocalApiBroker(
             "browser.context.read",
             "component.list",
             "file.share",
-            "device.info.read"
+            "device.info.read",
+            "network.status.read",
+            "clipboard.write"
         )
         private val COMPONENT_ID_PATTERN = Regex("^[a-z][a-z0-9]*(\\.[a-z0-9-]+){1,5}$")
         private val SERVICE_PATTERN = Regex("^[a-z][a-z0-9]*(\\.[a-z][a-z0-9-]*){0,5}$")
