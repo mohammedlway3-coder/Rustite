@@ -75,7 +75,8 @@ internal object RustiteSentinelModuleProbe {
 
         val response = runCatching { JSONObject(raw.orEmpty()) }.getOrNull()
         val valid = code == 731 &&
-            response?.optString("protocol") == "rustite.sentinel.ping.v1" &&
+            response != null &&
+            response.optString("protocol") == "rustite.sentinel.ping.v1" &&
             response.optString("nonce") == nonce &&
             response.optString("package") == target.packageName &&
             response.optString("componentId") == target.componentId &&
@@ -95,7 +96,7 @@ internal object RustiteSentinelModuleProbe {
                 PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
         } else {
             @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            context.packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
         }
         val certs = if (Build.VERSION.SDK_INT >= 28) {
             info.signingInfo?.apkContentsSigners?.map { it.toByteArray() }.orEmpty()
