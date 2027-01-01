@@ -19,7 +19,8 @@ class RustiteCompanionApprovalActivity : Activity() {
         val digest = certificateDigest(packageName)
         if (uid < 0 || pkg !in packages || service !in setOf("component.list", "browser.open", "file.share", "device.info.read", "network.status.read", "clipboard.write") || digest == null ||
             !RustiteCallerIdentity.verify(this, uid, pkg, digest) ||
-            RustiteCompanionRegistry.componentId(pkg) != id || publicKey.isBlank()) { finish(); return }
+            RustiteCompanionRegistry.componentId(pkg) != id ||
+            !RustiteCompanionAuthentication.isValidPublicKey(publicKey)) { finish(); return }
         AlertDialog.Builder(this)
             .setTitle("Allow Rustite companion?")
             .setMessage("$pkg requests the ${service} capability and wants to register its installation-specific Android Keystore signing key. component.list and device/network status are read-only; browser.open opens a URL; file.share shares a selected file; clipboard.write replaces clipboard text. Future requests will require a fresh signed proof every two seconds. This grant is limited to the requested capability.")
