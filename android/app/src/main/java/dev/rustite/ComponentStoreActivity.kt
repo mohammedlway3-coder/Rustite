@@ -855,13 +855,12 @@ By continuing, you confirm that you have reached the end of these terms and unde
     }
 
     private fun showDeveloperEnvironmentReport() {
-        val version: String
-        try {
+        val version = try {
             val info = packageManager.getPackageInfo(packageName, 0)
             val versionName = info.versionName ?: "unknown"
             val versionCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-            version = "$versionName ($versionCode)"
-        } catch (_: Exception) { version = "unavailable" }
+            "$versionName ($versionCode)"
+        } catch (_: Exception) { "unavailable" }
         val details = "Rustite version: " + version +
             "\nAndroid API: " + Build.VERSION.SDK_INT +
             "\nDevice ABI: " + Build.SUPPORTED_ABIS.joinToString() +
